@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.4.2 — Unreleased
+## 1.4.2 — 2026-12-09
 - Fixed: ⌘V pastes a copied image or screenshot into a Codex tab. agterm saves the image and pastes its path, the same as dropping it on the tab, so Codex attaches it. Before, Codex got an empty paste and showed nothing.
 
 ## 1.4.1 — 2026-12-08
