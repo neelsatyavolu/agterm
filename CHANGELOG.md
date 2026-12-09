@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.4.2 — Unreleased
+- Fixed: ⌘V pastes a copied image or screenshot into a Codex tab. agterm saves the image and pastes its path, the same as dropping it on the tab, so Codex attaches it. Before, Codex got an empty paste and showed nothing.
+
 ## 1.4.1 — 2026-12-08
 - Changed: Grok tabs show their model as "Grok 4.7 Build Fast" instead of the raw ID "grok-4.7-build-fast".
 - Fixed: A Claude Code tab no longer shows "needs you" while it works on a message you sent that starts with a numbered list, such as "1. …" in reply to a question.

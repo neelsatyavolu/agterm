@@ -181,12 +181,23 @@ final class AgentTerminalView: TerminalView, TerminalViewDelegate {
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         showDropTarget(false)
-        DropReader.text(from: sender.draggingPasteboard) { [weak self] text in
+        insertDropped(from: sender.draggingPasteboard)
+        return true
+    }
+
+    /// A clipboard with no text (a screenshot, a copied image) pastes like a drop: the image is
+    /// saved and its path pasted. Codex only attaches images it gets as a path; Claude takes both.
+    override func paste(_ sender: Any) {
+        guard NSPasteboard.general.string(forType: .string) == nil else { return super.paste(sender) }
+        insertDropped(from: .general)
+    }
+
+    private func insertDropped(from pasteboard: NSPasteboard) {
+        DropReader.text(from: pasteboard) { [weak self] text in
             guard let self, let text, !text.isEmpty else { return }
             self.send(txt: DropText.wrap(text, bracketed: self.getTerminal().bracketedPasteMode))
             self.window?.makeFirstResponder(self)
         }
-        return true
     }
 
     private func showDropTarget(_ on: Bool) {
