@@ -21,12 +21,11 @@ public enum PermissionPrompt {
     /// True when a numbered choice sits under a selection cursor, next to a question or an Esc hint.
     public static func isVisible(_ lines: [String]) -> Bool {
         let tail = lines.map { $0.trimmingCharacters(in: borders) }.filter { !$0.isEmpty }.suffix(window)
-        let choosing = tail.contains { line in
-            if radioChoice(line)?.selected == true { return true }
-            guard let first = line.first, cursors.contains(first) else { return false }
-            let rest = line.dropFirst().drop { $0 == " " }
-            return rest.prefix { $0.isNumber }.count > 0 && rest.drop { $0.isNumber }.hasPrefix(". ")
-        }
+        // The highlighted answer is the last cursor line: Claude Code echoes a sent message with a ❯
+        // ("❯ 1. do this"), and its empty input box (a bare ❯) sits below that echo, never below a prompt.
+        let lastCursor = tail.last { $0.first.map(cursors.contains) ?? false }
+        let choosing = tail.contains { radioChoice($0)?.selected == true }
+            || lastCursor.map { choice($0)?.selected == true } ?? false
         guard choosing else { return false }
         return tail.contains { line in
             let lower = line.lowercased()
@@ -45,7 +44,7 @@ public enum PermissionPrompt {
         let rows = Array(trimmed.indices.filter { !trimmed[$0].isEmpty }.suffix(window))
         let tail = rows.map { trimmed[$0] }
         let parsed = tail.map(choice)
-        guard let cursor = parsed.firstIndex(where: { $0?.selected == true }) else { return nil }
+        guard let cursor = parsed.lastIndex(where: { $0?.selected == true }) else { return nil }
         // The answers are the run of consecutive numbers around the cursor; numbered output above is not.
         var first = cursor, last = cursor
         while let above = neighbour(of: first, step: -1, in: parsed, tail: tail) { first = above }

@@ -23,6 +23,15 @@
         ],
         "createdAt": "2026-11-09T08:38:29.242Z",
         "reason": "User's global CLAUDE.md design system (Ledger) specifies paper #F7F5EF as the light background; agterm's Paper theme uses it"
+      },
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "site/changelog.html"
+        ],
+        "createdAt": "2026-11-25T08:50:27.271Z",
+        "reason": "Claude: the site uses agterm's Paper theme (#F7F5EF), the same palette as the app's light theme; deliberate design system, not a default"
       }
     ]
   }

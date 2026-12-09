@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.1 — 2026-12-08
+- Changed: Grok tabs show their model as "Grok 4.7 Build Fast" instead of the raw ID "grok-4.7-build-fast".
+- Fixed: A Claude Code tab no longer shows "needs you" while it works on a message you sent that starts with a numbered list, such as "1. …" in reply to a question.
+
 ## 1.4.0 — 2026-11-25
 - Added: Agents can send builds and tests to a Windows PC. Download agterm-worker.exe from Settings → Macs & PCs and open it on the PC, then paste the pairing code it copies into Settings on your Mac. `agterm-remote run --mac <PC> -- "<command>"` copies the repo over and runs the command in PowerShell there, with its output in the tab.
 - Added: When you pair a Mac or PC, agents already running in your tabs get a short note saying it's there and how to use it. Before, only agents started afterwards knew.

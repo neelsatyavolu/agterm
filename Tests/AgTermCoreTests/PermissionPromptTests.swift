@@ -34,6 +34,26 @@ final class PermissionPromptTests: XCTestCase {
         XCTAssertFalse(PermissionPrompt.isVisible(["❯ fix the bug in 1. the parser", "Esc to interrupt"]))
     }
 
+    /// Claude Code echoes a sent message with a ❯, so a numbered reply under its question isn't a prompt.
+    func testSentNumberedReplyIsNotAPrompt() {
+        let screen = """
+              Should I go ahead with 1–4? And should anything in group 5 be included?
+            ✻ Cooked for 5m 20s · done 7:33 PM
+            ❯ 1. should be fetched dynamically like we do
+              3. smartly adjust to match previous years
+              4. fix
+              do all of them
+            ✢ Sautéing… (7s · ↓ 617 tokens · thinking with medium effort)
+            ────────────────────────────────────────
+            ❯
+            ────────────────────────────────────────
+              Opus 5.5 | 200k / 1.0m | master
+            """
+        XCTAssertFalse(PermissionPrompt.isVisible(screen.components(separatedBy: "\n")))
+        let typing = screen.replacingOccurrences(of: "❯ \n", with: "❯ and keep it short\n")
+        XCTAssertFalse(PermissionPrompt.isVisible(typing.components(separatedBy: "\n")))
+    }
+
     func testOnlyTheBottomCounts() {
         let old = ["Do you want to proceed?", "❯ 1. Yes", "  2. No", "Esc to cancel"]
         XCTAssertFalse(PermissionPrompt.isVisible(old + Array(repeating: "output", count: 20)))

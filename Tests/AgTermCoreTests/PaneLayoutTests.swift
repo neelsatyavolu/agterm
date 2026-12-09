@@ -125,8 +125,15 @@ final class ModelNameTests: XCTestCase {
         XCTAssertEqual(ModelName.short("gpt-5"), "GPT-5")
     }
 
+    func testGrokIDs() {
+        XCTAssertEqual(ModelName.short("grok-4.7-build-fast"), "Grok 4.7 Build Fast")
+        XCTAssertEqual(ModelName.short("grok-4.7"), "Grok 4.7")
+        XCTAssertEqual(ModelName.short("grok-4"), "Grok 4")
+        XCTAssertEqual(ModelName.short("grok-4.20-0309-reasoning"), "Grok 4.20 Reasoning")
+        XCTAssertEqual(ModelName.short("grok-4-1-fast-non-reasoning"), "Grok 4.1 Fast Non-Reasoning")
+    }
+
     func testOtherModelsStayAsTheyAre() {
-        XCTAssertEqual(ModelName.short("grok-4"), "grok-4")
         XCTAssertEqual(ModelName.short("o3"), "o3")
     }
 
