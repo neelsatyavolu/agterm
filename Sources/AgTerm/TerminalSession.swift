@@ -31,6 +31,9 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
     /// rollout was last looked for (reading open files is too slow to do on every poll).
     private var loginRecorded: String?
     private var codexRolloutCheckedAt: Date?
+    /// The rollout Codex had open at that last look, and what its end said at the size it had then.
+    private var codexRolloutPath: String?
+    private var codexTurn: (path: String, size: UInt64, busy: Bool?)?
     /// Claude's session name from its transcript, shown when its terminal title is generic.
     private var transcriptTitle: String?
     /// The name given with Rename Tab…; when set it replaces the automatic title.
@@ -426,7 +429,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         } else if agentName == "codex", !isCloud {
             recordCodexLogin(pid: fg)
         }
-        updateBusy(claudeID == nil ? nil : info.claudeBusy)
+        updateBusy(claudeID != nil ? info.claudeBusy : agentName == "codex" ? codexBusy() : nil)
         let dir = info.cwd ?? cwd
         guard name != foregroundName || dir != cwd else { return }
         // Back at the prompt: forget the agent's title so a stale spinner or topic doesn't stick.
@@ -459,6 +462,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         if let last = codexRolloutCheckedAt, now.timeIntervalSince(last) < interval { return }
         codexRolloutCheckedAt = now
         guard let rollout = codexRollout else { return }
+        codexRolloutPath = rollout
         recordLogin(.codex, pid: pid, sessionID: ((rollout as NSString).lastPathComponent as NSString).deletingPathExtension)
     }
 
@@ -468,8 +472,20 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         tick(now: Date())
     }
 
-    /// Claude Code's own busy/idle flag. It stays busy while subagents run, when the title
-    /// spinner can pause, so a subagent finishing doesn't look like the session finishing.
+    /// Codex's own word on whether it's in a turn, from its rollout; re-read only when the file grows.
+    /// Its screen redraws now and then while idle, which would otherwise look like work finishing.
+    private func codexBusy() -> Bool? {
+        guard let path = codexRolloutPath,
+              let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? UInt64 else { return nil }
+        if let turn = codexTurn, turn.path == path, turn.size == size { return turn.busy }
+        let busy = CodexTurn.busy(rolloutAt: path)
+        codexTurn = (path, size, busy)
+        return busy
+    }
+
+    /// The agent's own busy/idle flag (Claude Code's session file, Codex's rollout). Claude stays
+    /// busy while subagents run, when the title spinner can pause, so a subagent finishing doesn't
+    /// look like the session finishing.
     private func updateBusy(_ busy: Bool?) {
         guard busy != signals.agentBusy else { return }
         signals.agentBusy = busy
@@ -492,6 +508,8 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         agentStartedAt = agent == nil ? nil : Date()
         claudeSessionID = nil
         codexRolloutCheckedAt = nil
+        codexRolloutPath = nil
+        codexTurn = nil
         transcriptTitle = nil
         agentBaseline = nil
         agentBaselineRequested = false
