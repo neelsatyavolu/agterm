@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.4.3 — Unreleased
+## 1.4.3 — 2026-12-18
 - Fixed: An idle Codex tab no longer sends a new "Finished" notification minutes after its turn ended. agterm now reads whether Codex is in a turn from Codex's own session file, so a screen redraw no longer looks like work that just finished.
 
 ## 1.4.2 — 2026-12-09
