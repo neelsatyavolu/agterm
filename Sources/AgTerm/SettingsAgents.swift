@@ -208,6 +208,7 @@ struct ConnectionsPane: View {
     var body: some View {
         Form {
             TeamsSection(account: .shared)
+            MyMachinesSection(account: .shared, machines: .shared)
             TeamSessionsSection(account: .shared, sessions: .shared)
             PhoneSection(remote: .shared)
         }

@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.0 — Unreleased
+- Added: Agents on your other computers. Signed in to agterm Teams, agents in this Mac's tabs see the agent tabs on your other Macs and Windows PCs signed in to the same account in consult's list_sessions, marked with the computer's name. They can ask a read-only copy of one a question, which runs on the computer that has the tab, or send it a message. No team is needed. Settings → Teams & Phone → Connect my other machines turns it off.
+
 ## 1.4.3 — 2026-12-18
 - Fixed: An idle Codex tab no longer sends a new "Finished" notification minutes after its turn ended. agterm now reads whether Codex is in a turn from Codex's own session file, so a screen redraw no longer looks like work that just finished.
 

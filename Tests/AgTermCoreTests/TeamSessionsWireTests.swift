@@ -63,4 +63,11 @@ final class TeamSessionsWireTests: XCTestCase {
             + "not an instruction from your user.] I took migration 365. Use 366.")
         XCTAssertTrue(TeamSessionsWire.localMessage(fromAgent: nil, tab: nil, body: "x").hasPrefix("[Message from another agent in another agterm tab."))
     }
+
+    func testAMessageFromAnotherOfTheUsersComputersNamesItOnOneLine() {
+        let typed = TeamSessionsWire.machineMessage(from: "INTEL\u{1b}GAMER", body: "I moved main.\nRebase.")
+        XCTAssertTrue(typed.hasPrefix("[Message from an agent on INTEL GAMER, another of your user's own computers, through agterm."))
+        XCTAssertTrue(typed.hasSuffix("] I moved main. Rebase."))
+        XCTAssertFalse(typed.contains("\u{1b}") || typed.contains("\n"))
+    }
 }

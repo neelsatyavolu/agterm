@@ -4,7 +4,8 @@ import Foundation
 
 /// The channels consult offers agents in this Mac's tabs, served from the app: the agent tabs on
 /// this Mac (the same `sessions.list` / `sessions.send` calls agmux's room socket answers, so they
-/// work without agmux), and the board, on agterm Teams with team sessions on, else on this Mac.
+/// work without agmux) plus the tabs on the user's other computers (MyMachines), and the board, on
+/// agterm Teams with team sessions on, else on this Mac.
 extension TeamSessions {
     /// Team sessions are on and signed in: the board and team tools go to agterm Teams.
     var liveTeam: (token: String, team: String)? {
@@ -18,10 +19,20 @@ extension TeamSessions {
         case "team.status":
             reply(.success(["teamSessions": liveTeam != nil]))
         case "sessions.list":
-            reply(.success(["sessions": localSessions(callerPid: (params["callerPid"] as? NSNumber)?.int32Value)]))
+            let local = localSessions(callerPid: (params["callerPid"] as? NSNumber)?.int32Value)
+            Task { reply(.success(["sessions": local + (await MyMachines.shared.remoteRows())])) }
         case "sessions.send":
-            sendLocal(to: params["to"] as? String ?? "", text: params["text"] as? String ?? "",
-                      callerPid: (params["callerPid"] as? NSNumber)?.int32Value, reply: reply)
+            let to = params["to"] as? String ?? ""
+            if MyMachines.isRemote(to) {
+                sendRemote(to: to, text: params["text"] as? String ?? "", reply: reply)
+            } else {
+                sendLocal(to: to, text: params["text"] as? String ?? "",
+                          callerPid: (params["callerPid"] as? NSNumber)?.int32Value, reply: reply)
+            }
+        case "machine.ask":
+            let session = params["session_id"] as? String ?? "", question = params["question"] as? String ?? ""
+            let effort = params["effort"] as? String
+            replying(reply) { try await MyMachines.shared.ask(session, question: question, effort: effort) }
         case "board.read", "board.post", "board.update":
             if let live = liveTeam { serveTeamBoard(method, params, live, reply) } else { serveLocalBoard(method, params, reply) }
         default:
@@ -53,6 +64,22 @@ extension TeamSessions {
             }
             return row
         }
+    }
+
+    /// Runs `work` and replies with its result or its error.
+    private func replying(_ reply: @escaping LineRPCServer.Reply, _ work: @escaping @MainActor () async throws -> Any) {
+        Task {
+            do { reply(.success(try await work())) } catch { reply(.failure(error)) }
+        }
+    }
+
+    /// A message for a tab on another of the user's computers (docs/my-machines.md).
+    private func sendRemote(to sessionID: String, text: String, reply: @escaping LineRPCServer.Reply) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 4_000 else {
+            return reply(.failure(LineRPCServer.Failure("Send between 1 and 4000 characters.")))
+        }
+        replying(reply) { try await MyMachines.shared.send(to: sessionID, text: trimmed) }
     }
 
     private func sendLocal(to tabID: String, text: String, callerPid: pid_t?, reply: @escaping LineRPCServer.Reply) {

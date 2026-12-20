@@ -41,6 +41,7 @@ final class TeamSessions: ObservableObject {
         } catch {
             NSLog("agterm: couldn't open the team sessions socket: %@", error.localizedDescription)
         }
+        MyMachines.shared.start()
         refresh()
     }
 
@@ -164,20 +165,26 @@ final class TeamSessions: ObservableObject {
             deliver(TeamSessionsWire.typedMessage(from: request.from, body: request.body), to: tab,
                     allowed: { [weak self] in self?.acceptMessages == true }, finish: finish)
         case "ask":
-            tab.pollProcess()
-            guard let agent = tab.agentName, TeamSessionsWire.askableAgents.contains(agent),
-                  let conversation = tab.agentConversationID else {
-                return finish(.failure(Self.failure("That tab's agent can't be copied right now.")))
-            }
-            let input = TeamSessionsWire.answerRequest(agent: agent, conversation: conversation, cwd: tab.cwd,
-                                                       question: request.body, effort: request.effort)
-            let login = loginEnvironment(tab, agent: agent)
-            DispatchQueue.global(qos: .userInitiated).async {
-                let result = Self.answer(input, environment: login)
-                DispatchQueue.main.async { finish(result) }
-            }
+            answerAsk(request, in: tab, finish: finish)
         default:
             finish(.failure(Self.failure("This version of agterm doesn't know that request.")))
+        }
+    }
+
+    /// Answers an ask from a read-only copy of the tab's conversation (team sessions and my machines).
+    func answerAsk(_ request: TeamSessionsWire.InboxRequest, in tab: TerminalSession,
+                   finish: @escaping (Result<String, Error>) -> Void) {
+        tab.pollProcess()
+        guard let agent = tab.agentName, TeamSessionsWire.askableAgents.contains(agent),
+              let conversation = tab.agentConversationID else {
+            return finish(.failure(Self.failure("That tab's agent can't be copied right now.")))
+        }
+        let input = TeamSessionsWire.answerRequest(agent: agent, conversation: conversation, cwd: tab.cwd,
+                                                   question: request.body, effort: request.effort)
+        let login = loginEnvironment(tab, agent: agent)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Self.answer(input, environment: login)
+            DispatchQueue.main.async { finish(result) }
         }
     }
 
