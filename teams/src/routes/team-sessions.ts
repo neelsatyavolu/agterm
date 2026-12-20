@@ -36,7 +36,7 @@ const noStore = (data: unknown, status = 200) => json(data, { status, headers: {
 // C0/C1 controls except tab and newline: none of this text may steer a terminal.
 const CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g;
 
-function text(value: unknown, max: number): string | null {
+export function text(value: unknown, max: number): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== "string") throw badRequest("Expected text.");
   const trimmed = value.replace(CONTROL, " ").trim();

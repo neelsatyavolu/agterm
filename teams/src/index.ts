@@ -28,6 +28,7 @@ import * as knowledge from "./routes/knowledge";
 import * as dev from "./routes/dev";
 import * as providerAccounts from "./routes/provider-accounts";
 import * as teamSessions from "./routes/team-sessions";
+import * as myMachines from "./routes/my-machines";
 import * as teamBoard from "./routes/team-board";
 import { runLeaderboardSyncs } from "./leaderboard/sync";
 import { legacyRedirect } from "./legacy-host";
@@ -515,6 +516,26 @@ const ROUTES: Route[] = [
     handler: (_r, env, _p, pr) => metrics.syncState(env, pr),
   },
 
+  // ── my machines: one user's own desktops (docs/my-machines.md) ────────────
+  { method: "GET", pattern: /^\/api\/me\/live-sessions$/, handler: (_r, env, _p, pr) => myMachines.listLive(env, pr) },
+  { method: "PUT", pattern: /^\/api\/me\/live-sessions$/, handler: (req, env, _p, pr) => myMachines.putLive(req, env, pr) },
+  {
+    method: "POST",
+    pattern: new RegExp(`^/api/me/live-sessions/${seg}/requests$`),
+    handler: (req, env, p, pr) => myMachines.createRequest(req, env, pr, p[0]!),
+  },
+  {
+    method: "GET",
+    pattern: new RegExp(`^/api/me/session-requests/${seg}$`),
+    handler: (_r, env, p, pr) => myMachines.getRequest(env, pr, p[0]!),
+  },
+  {
+    method: "POST",
+    pattern: new RegExp(`^/api/me/session-requests/${seg}/answer$`),
+    handler: (req, env, p, pr) => myMachines.answerRequest(req, env, pr, p[0]!),
+  },
+  { method: "POST", pattern: /^\/api\/me\/session-inbox$/, handler: (_r, env, _p, pr) => myMachines.claimInbox(env, pr) },
+
   // ── local development only ──────────────────────────────────────────────
   // Each handler re-checks DEV_AUTH + localhost and 404s otherwise, so these
   // are inert in a deployed Worker.
@@ -610,7 +631,7 @@ export default {
       }),
     );
     ctx.waitUntil(
-      Promise.all([teamSessions.expire(env), teamBoard.sweepBoard(env)]).catch(() => {
+      Promise.all([teamSessions.expire(env), myMachines.expire(env), teamBoard.sweepBoard(env)]).catch(() => {
         // Team session requests also expire on every poll; the next tick retries.
       }),
     );

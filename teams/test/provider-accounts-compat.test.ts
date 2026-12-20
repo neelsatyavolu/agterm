@@ -101,6 +101,10 @@ describe("provider accounts backward compatibility", () => {
       await env.DB.prepare(`DROP TABLE ${table}`).run();
     }
     await env.DB.prepare("ALTER TABLE sync_state DROP COLUMN accounts_reported_at").run();
+    // My machines (migration 020) adds tables of its own.
+    for (const table of ["my_session_requests", "my_live_sessions"]) {
+      await env.DB.prepare(`DROP TABLE ${table}`).run();
+    }
     // Compare against the actual pre-feature schema, not a slice of the new schema.
     const head = new DatabaseSync(":memory:");
     try {
