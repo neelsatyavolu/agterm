@@ -1,0 +1,53 @@
+[package]
+name = "agterm-windows"
+version = "0.1.0"
+edition = "2021"
+description = "agterm for Windows: a terminal for coding agents"
+license = "Apache-2.0"
+build = "build.rs"
+
+[[bin]]
+name = "agterm"
+path = "src/main.rs"
+
+# The agent wrapper: copied into the tabs' bin folder as claude.exe, codex.exe, … (see shims.rs).
+[[bin]]
+name = "agterm-exec"
+path = "src/exec_main.rs"
+
+[lib]
+name = "agterm_win"
+path = "src/lib.rs"
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
+egui = "0.31"
+alacritty_terminal = "0.25"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sysinfo = { version = "0.33", default-features = false, features = ["system"] }
+ureq = { version = "2", features = ["json"] }
+keyring = { version = "3", features = ["windows-native", "apple-native"] }
+interprocess = "2"
+sha2 = "0.10"
+uuid = { version = "1", features = ["v4"] }
+open = "5"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Threading"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[build-dependencies]
+winresource = "0.1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true

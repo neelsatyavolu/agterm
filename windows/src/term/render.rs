@@ -1,0 +1,232 @@
+//! Draws a terminal's visible grid with egui and turns mouse input into selection and scrolling.
+//! Keys are handled by the app (`ui::keys`), which owns the shortcuts.
+
+use super::backend::Terminal;
+use super::colors::{readable, resolve};
+use crate::theme::{Palette, Rgb};
+use alacritty_terminal::index::Side;
+use alacritty_terminal::selection::SelectionType;
+use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::vte::ansi::CursorShape;
+use egui::{Color32, FontFamily, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+
+pub const PADDING: f32 = 8.0;
+
+pub fn mono(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("mono".into()))
+}
+
+pub fn mono_bold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("mono-bold".into()))
+}
+
+/// What the mouse asked for this frame.
+#[derive(Default)]
+pub struct ViewOutput {
+    pub clicked: bool,
+    /// Right-click with a selection: copy it.
+    pub copy: Option<String>,
+    /// Right-click without one: paste.
+    pub paste: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Style {
+    fg: Rgb,
+    bold: bool,
+    underline: bool,
+    strike: bool,
+}
+
+struct Cell {
+    c: char,
+    style: Style,
+    bg: Option<Rgb>,
+    wide: bool,
+    spacer: bool,
+}
+
+/// The visible cells, read under the terminal's lock and drawn after it is released.
+fn snapshot(t: &Terminal, p: &Palette) -> (Vec<Vec<Cell>>, Option<(usize, usize, CursorShape)>) {
+    let term = t.term.lock();
+    let content = term.renderable_content();
+    let offset = content.display_offset as i32;
+    let minimum = if p.is_dark { 1.0 } else { 3.0 };
+    let mut rows: Vec<Vec<Cell>> = Vec::with_capacity(t.lines);
+    for _ in 0..t.lines {
+        rows.push(Vec::with_capacity(t.cols));
+    }
+    let cursor_point = content.cursor.point;
+    let cursor = {
+        let line = cursor_point.line.0 + offset;
+        (content.cursor.shape != CursorShape::Hidden && line >= 0 && (line as usize) < t.lines)
+            .then(|| (line as usize, cursor_point.column.0, content.cursor.shape))
+    };
+    for indexed in content.display_iter {
+        let line = indexed.point.line.0 + offset;
+        if line < 0 || line as usize >= rows.len() {
+            continue;
+        }
+        let cell = indexed.cell;
+        let mut fg = resolve(p, content.colors, cell.fg, true);
+        let mut bg = resolve(p, content.colors, cell.bg, false);
+        if cell.flags.contains(Flags::INVERSE) {
+            std::mem::swap(&mut fg, &mut bg);
+        }
+        if cell.flags.contains(Flags::DIM) {
+            fg = fg.mixed(bg, 0.34);
+        }
+        let selected = content.selection.is_some_and(|s| s.contains(indexed.point));
+        let bg = if selected { Some(p.accent.mixed(p.bg, 0.65)) } else { (bg != p.bg).then_some(bg) };
+        let hidden = cell.flags.contains(Flags::HIDDEN);
+        let fg = readable(fg, bg.unwrap_or(p.bg), p.fg, minimum);
+        rows[line as usize].push(Cell {
+            c: if hidden { ' ' } else { cell.c },
+            style: Style {
+                fg,
+                bold: cell.flags.contains(Flags::BOLD),
+                underline: cell.flags.intersects(Flags::ALL_UNDERLINES),
+                strike: cell.flags.contains(Flags::STRIKEOUT),
+            },
+            bg,
+            wide: cell.flags.contains(Flags::WIDE_CHAR),
+            spacer: cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER),
+        });
+    }
+    (rows, cursor)
+}
+
+/// Cell width and height for the font.
+pub fn cell_size(ctx: &egui::Context, size: f32) -> Vec2 {
+    let font = mono(size);
+    ctx.fonts(|f| Vec2::new(f.glyph_width(&font, 'M'), f.row_height(&font).ceil()))
+}
+
+pub fn show(ui: &mut egui::Ui, t: &mut Terminal, p: &Palette, font_size: f32, focused: bool) -> ViewOutput {
+    let rect = ui.available_rect_before_wrap();
+    let response = ui.allocate_rect(rect, Sense::click_and_drag());
+    let cell = cell_size(ui.ctx(), font_size);
+    let inner = rect.shrink(PADDING);
+    let cols = (inner.width() / cell.x).floor().max(2.0) as usize;
+    let lines = (inner.height() / cell.y).floor().max(1.0) as usize;
+    t.resize(cols, lines, (cell.x.round() as u16, cell.y as u16));
+    let mut out = ViewOutput { clicked: response.clicked(), ..Default::default() };
+    handle_mouse(ui, t, &response, inner, cell, &mut out);
+
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0.0, p.bg.color());
+    let (rows, cursor) = snapshot(t, p);
+    let origin = inner.min;
+    for (line, row) in rows.iter().enumerate() {
+        let y = origin.y + line as f32 * cell.y;
+        paint_row(&painter, ui.ctx(), row, origin.x, y, cell, font_size);
+    }
+    if let Some((line, col, shape)) = cursor {
+        let at = Pos2::new(origin.x + col as f32 * cell.x, origin.y + line as f32 * cell.y);
+        let block = Rect::from_min_size(at, cell);
+        let color = p.fg.color();
+        match (focused, shape) {
+            (true, CursorShape::Beam) => { painter.rect_filled(Rect::from_min_size(at, Vec2::new(2.0, cell.y)), 0.0, color); }
+            (true, CursorShape::Underline) => {
+                painter.rect_filled(Rect::from_min_size(at + Vec2::new(0.0, cell.y - 2.0), Vec2::new(cell.x, 2.0)), 0.0, color);
+            }
+            (true, _) => {
+                painter.rect_filled(block, 0.0, p.fg.over(p.bg, 0.55));
+                if let Some(c) = rows.get(line).and_then(|r| r.get(col)).map(|c| c.c).filter(|c| *c != ' ') {
+                    painter.text(at, egui::Align2::LEFT_TOP, c, mono(font_size), p.bg.color());
+                }
+            }
+            (false, _) => { painter.rect_stroke(block.shrink(0.5), 0.0, Stroke::new(1.0, p.fg3()), egui::StrokeKind::Inside); }
+        }
+    }
+    out
+}
+
+/// One row: background runs as rectangles, then text runs of one style each. A run ends at a wide
+/// character, so the text after it starts on its own column whatever the fallback font's width.
+fn paint_row(painter: &egui::Painter, ctx: &egui::Context, row: &[Cell], x0: f32, y: f32, cell: Vec2, size: f32) {
+    for (col, c) in row.iter().enumerate() {
+        if let Some(bg) = c.bg {
+            let w = if c.wide { 2.0 } else { 1.0 };
+            painter.rect_filled(Rect::from_min_size(Pos2::new(x0 + col as f32 * cell.x, y), Vec2::new(cell.x * w, cell.y)), 0.0, bg.color());
+        }
+    }
+    let mut col = 0;
+    while col < row.len() {
+        let start = col;
+        let style = row[col].style;
+        let mut text = String::new();
+        while col < row.len() && row[col].style == style {
+            let c = &row[col];
+            col += 1;
+            if c.spacer {
+                break;
+            }
+            text.push(if c.c == '\0' || c.c == '\t' { ' ' } else { c.c });
+            if c.wide {
+                col += usize::from(col < row.len() && row[col].spacer);
+                break;
+            }
+        }
+        if text.trim().is_empty() && !style.underline {
+            continue;
+        }
+        let font = if style.bold { mono_bold(size) } else { mono(size) };
+        let color = style.fg.color();
+        let at = Pos2::new(x0 + start as f32 * cell.x, y);
+        let galley = ctx.fonts(|f| f.layout_no_wrap(text.clone(), font, color));
+        let width = (col - start) as f32 * cell.x;
+        painter.galley(at, galley, color);
+        if style.underline {
+            painter.hline(at.x..=at.x + width, y + cell.y - 1.5, Stroke::new(1.0, color));
+        }
+        if style.strike {
+            painter.hline(at.x..=at.x + width, y + cell.y / 2.0, Stroke::new(1.0, color));
+        }
+    }
+}
+
+fn handle_mouse(ui: &egui::Ui, t: &mut Terminal, response: &egui::Response, inner: Rect, cell: Vec2, out: &mut ViewOutput) {
+    let to_point = |pos: Pos2| {
+        let rel = pos - inner.min;
+        let col = (rel.x / cell.x).max(0.0);
+        let line = ((rel.y / cell.y).max(0.0) as usize).min(t.lines.saturating_sub(1));
+        let side = if col.fract() > 0.5 { Side::Right } else { Side::Left };
+        (t.point(line, col as usize), side)
+    };
+    if let Some(pos) = response.interact_pointer_pos() {
+        let (point, side) = to_point(pos);
+        if response.triple_clicked() {
+            t.start_selection(SelectionType::Lines, point, side);
+        } else if response.double_clicked() {
+            t.start_selection(SelectionType::Semantic, point, side);
+        } else if response.drag_started_by(egui::PointerButton::Primary) {
+            t.start_selection(SelectionType::Simple, point, side);
+        } else if response.dragged_by(egui::PointerButton::Primary) {
+            t.update_selection(point, side);
+        } else if response.clicked() {
+            t.clear_selection();
+        }
+    }
+    if response.secondary_clicked() {
+        match t.selected_text() {
+            Some(text) => {
+                out.copy = Some(text);
+                t.clear_selection();
+            }
+            None => out.paste = true,
+        }
+    }
+    if response.hovered() {
+        let delta = ui.input(|i| i.raw_scroll_delta.y);
+        let lines = (delta / cell.y).round() as i32;
+        if lines != 0 {
+            t.scroll(lines);
+        }
+    }
+}
+
+/// The tab's background, for areas around the grid.
+pub fn background(p: &Palette) -> Color32 {
+    p.bg.color()
+}
