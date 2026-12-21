@@ -1,0 +1,119 @@
+//! WSL tabs. A tab starts `wsl.exe -d <distro> --cd ~` running agterm's start script (in
+//! `%APPDATA%\agterm\wsl`, reached as /mnt/c/… through AGTERM_WSL_DIR), which starts your login
+//! shell with agterm's agent wrappers put first on PATH after your own startup files have run,
+//! the way the Mac app does with zsh. No file in the distro is changed.
+//!
+//! Agent detection: the Windows side only sees wsl.exe, so `poll` runs one small script per
+//! distro that lists the processes carrying a tab's AGTERM_TAB_ID in their environment (every
+//! process the tab's shell started has it), with their parent, folder and command line.
+
+pub mod scripts;
+
+use crate::agents;
+use std::collections::HashMap;
+
+/// The arguments for wsl.exe for a tab in `distro`. Falls back to the plain login shell if
+/// agterm's folder isn't mounted in the distro.
+pub fn launch_args(distro: &str) -> Vec<String> {
+    let script = r#"s="$AGTERM_WSL_DIR/start.sh"; [ -r "$s" ] && exec sh "$s"; exec "${SHELL:-/bin/sh}" -l"#;
+    ["-d", distro, "--cd", "~", "-e", "sh", "-c", script].iter().map(|s| s.to_string()).collect()
+}
+
+/// Prints `tab \t pid \t ppid \t cwd \t claude-session-json \t argv` for each process of a tab.
+pub const POLL_SCRIPT: &str = r#"for f in $(grep -l -s -a -F AGTERM_TAB_ID= /proc/[0-9]*/environ 2>/dev/null); do
+d=${f%/environ}; p=${d#/proc/}
+t=$(tr '\0' '\n' < "$f" 2>/dev/null | sed -n 's/^AGTERM_TAB_ID=//p' | head -n 1)
+[ -n "$t" ] || continue
+pp=$(sed 's/.*) //' "$d/stat" 2>/dev/null | cut -d' ' -f2)
+w=$(readlink "$d/cwd" 2>/dev/null)
+s=""; [ -r "$HOME/.claude/sessions/$p.json" ] && s=$(tr -d '\n\t' < "$HOME/.claude/sessions/$p.json")
+c=$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null)
+printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$t" "$p" "$pp" "$w" "$s" "$c"
+done"#;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WslTab {
+    pub agent: Option<&'static str>,
+    /// The agent's folder, else the shell's.
+    pub cwd: Option<String>,
+    /// Claude Code's session id and whether it's in a turn, from ~/.claude/sessions/<pid>.json.
+    pub claude_session: Option<(String, Option<bool>)>,
+}
+
+struct Row {
+    pid: u32,
+    ppid: u32,
+    cwd: String,
+    session: String,
+    argv: Vec<String>,
+}
+
+/// Each tab's agent from the poll script's output.
+pub fn parse_poll(output: &str) -> HashMap<String, WslTab> {
+    let mut by_tab: HashMap<String, Vec<Row>> = HashMap::new();
+    for line in output.lines() {
+        let f: Vec<&str> = line.splitn(6, '\t').collect();
+        if f.len() < 6 {
+            continue;
+        }
+        let (Ok(pid), Ok(ppid)) = (f[1].parse(), f[2].parse()) else { continue };
+        let argv = f[5].split(' ').filter(|s| !s.is_empty()).map(String::from).collect();
+        by_tab.entry(f[0].to_string()).or_default().push(Row { pid, ppid, cwd: f[3].into(), session: f[4].into(), argv });
+    }
+    by_tab.into_iter().map(|(tab, rows)| (tab, summarize(&rows))).collect()
+}
+
+fn summarize(rows: &[Row]) -> WslTab {
+    let parent: HashMap<u32, u32> = rows.iter().map(|r| (r.pid, r.ppid)).collect();
+    let depth = |mut pid: u32| {
+        let mut d = 0;
+        while let Some(p) = parent.get(&pid) {
+            pid = *p;
+            d += 1;
+            if d > 64 {
+                break;
+            }
+        }
+        d
+    };
+    let root = rows.iter().min_by_key(|r| depth(r.pid));
+    let mut tab = WslTab { cwd: root.map(|r| r.cwd.clone()).filter(|c| !c.is_empty()), ..Default::default() };
+    let agent_rows: Vec<&Row> = rows.iter().filter(|r| agents::agent_for_argv(&r.argv).is_some()).collect();
+    let Some(first) = agent_rows.iter().min_by_key(|r| depth(r.pid)) else { return tab };
+    let agent = agents::agent_for_argv(&first.argv);
+    tab.agent = agent;
+    let same: Vec<&&Row> = agent_rows.iter().filter(|r| agents::agent_for_argv(&r.argv) == agent).collect();
+    if let Some(deepest) = same.iter().max_by_key(|r| depth(r.pid)) {
+        if !deepest.cwd.is_empty() {
+            tab.cwd = Some(deepest.cwd.clone());
+        }
+    }
+    tab.claude_session = same.iter().find_map(|r| crate::claude::parse_session(r.session.as_bytes()));
+    tab
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launch_runs_the_start_script() {
+        let args = launch_args("Ubuntu-24.04");
+        assert_eq!(&args[..6], ["-d", "Ubuntu-24.04", "--cd", "~", "-e", "sh"]);
+        assert!(args[7].contains("start.sh"));
+    }
+
+    #[test]
+    fn parses_tabs_and_their_agents() {
+        let out = "t1\t100\t1\t/home/me\t\t-bash \n\
+                   t1\t200\t100\t/home/me/repo\t\tsh /mnt/c/agterm/wsl/bin/claude \n\
+                   t1\t201\t200\t/home/me/repo\t{\"sessionId\":\"abcd1234-5678\",\"status\":\"busy\"}\t/home/me/.local/bin/claude --mcp-config x \n\
+                   t2\t300\t2\t/tmp\t\tzsh \nbroken line\n";
+        let tabs = parse_poll(out);
+        let t1 = &tabs["t1"];
+        assert_eq!(t1.agent, Some("claude"));
+        assert_eq!(t1.cwd.as_deref(), Some("/home/me/repo"));
+        assert_eq!(t1.claude_session, Some(("abcd1234-5678".into(), Some(true))));
+        assert_eq!(tabs["t2"], WslTab { cwd: Some("/tmp".into()), ..Default::default() });
+    }
+}
