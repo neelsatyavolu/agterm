@@ -90,13 +90,16 @@ impl Poller {
 
 fn native(all: &[procs::Proc], shell: u32) -> Detected {
     let tab = procs::tab_processes(all, shell);
-    let session = if tab.agent == Some("claude") { claude::session_for(&claude::home(), &tab.agent_pids) } else { None };
+    let home = claude::home();
+    let session = if tab.agent == Some("claude") { claude::session_for(&home, &tab.agent_pids) } else { None };
+    // Only a conversation with a transcript can be copied for ask_session.
+    let conversation = session.as_ref().map(|s| s.0.clone()).filter(|id| claude::transcript_exists(&home, id));
     Detected {
         agent: tab.agent,
         branch: tab.cwd.as_deref().and_then(|c| gitinfo::branch(std::path::Path::new(c))),
         cwd: tab.cwd,
         pids: tab.pids,
-        conversation: session.as_ref().map(|s| s.0.clone()),
+        conversation,
         busy: session.and_then(|s| s.1),
     }
 }

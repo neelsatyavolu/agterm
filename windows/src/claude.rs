@@ -27,6 +27,16 @@ pub fn session_for(home: &Path, pids: &[u32]) -> Option<(String, Option<bool>)> 
     })
 }
 
+/// Whether Claude has written conversation `id` yet (`.claude/projects/<folder>/<id>.jsonl`). A session
+/// with no messages has a record but no transcript, and consult can't copy it ("No conversation found").
+pub fn transcript_exists(home: &Path, id: &str) -> bool {
+    let projects = home.join(".claude").join("projects");
+    let file = format!("{id}.jsonl");
+    std::fs::read_dir(projects)
+        .map(|dirs| dirs.flatten().any(|d| d.path().join(&file).is_file()))
+        .unwrap_or(false)
+}
+
 pub fn home() -> std::path::PathBuf {
     std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(Into::into).unwrap_or_default()
 }
@@ -41,6 +51,16 @@ mod tests {
         assert_eq!(parse_session(br#"{"sessionId":"short"}"#), None);
         assert_eq!(parse_session(br#"{"sessionId":"../../etc/passwd"}"#), None);
         assert_eq!(parse_session(b""), None);
+    }
+
+    #[test]
+    fn a_conversation_counts_once_its_transcript_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!transcript_exists(dir.path(), "12345678-abcd"));
+        std::fs::create_dir_all(dir.path().join(".claude/projects/C--Users-neels")).unwrap();
+        assert!(!transcript_exists(dir.path(), "12345678-abcd"));
+        std::fs::write(dir.path().join(".claude/projects/C--Users-neels/12345678-abcd.jsonl"), b"{}").unwrap();
+        assert!(transcript_exists(dir.path(), "12345678-abcd"));
     }
 
     #[test]

@@ -338,12 +338,25 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
     var agentConversationID: String? {
         guard !isCloud, !signals.exited else { return nil }
         switch agentName {
-        case "claude": return claudeSessionID
+        case "claude": return claudeSessionID.flatMap { claudeTranscriptExists($0) ? $0 : nil }
         case "codex": return codexRollout.flatMap(Self.firstLine).flatMap(AgentResume.codexSessionID)
         case "grok":
             // Grok doesn't say which conversation it's in; agterm gave it one when it started.
             return launchRecord(.grok)?.sessionID
         default: return nil
+        }
+    }
+
+    /// Whether Claude has written this conversation yet. A session with no messages has a record but
+    /// no transcript, and consult can't copy it ("No conversation found"). Looks in the tab's own
+    /// login folder (CLAUDE_CONFIG_DIR) and then ~/.claude.
+    private func claudeTranscriptExists(_ id: String) -> Bool {
+        var configDirs = [NSHomeDirectory() + "/.claude"]
+        if let launch = launchRecord(.claude) { configDirs.insert(AccountStore.home(launch.account).path, at: 0) }
+        let files = FileManager.default
+        return configDirs.contains { dir in
+            let projects = dir + "/projects/"
+            return ((try? files.contentsOfDirectory(atPath: projects)) ?? []).contains { files.fileExists(atPath: projects + $0 + "/" + id + ".jsonl") }
         }
     }
 
