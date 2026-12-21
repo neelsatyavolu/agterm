@@ -34,7 +34,8 @@ async function machineName(env: Env, userId: string, deviceId: string): Promise<
     `SELECT device_label FROM device_tokens WHERE user_id = ? AND device_id = ? AND revoked_at IS NULL
      ORDER BY created_at DESC LIMIT 1`,
   ).bind(userId, deviceId).first<{ device_label: string | null }>();
-  return text(row?.device_label, 100) ?? "Another computer";
+  // Desktops link as "agterm on <computer>"; the computer's name is what reads well in a list.
+  return text(row?.device_label?.replace(/^agterm on /i, ""), 100) ?? "Another computer";
 }
 
 async function publicId(userId: string, deviceId: string, sessionKey: string): Promise<string> {

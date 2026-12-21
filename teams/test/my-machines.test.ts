@@ -11,7 +11,7 @@ async function fixture() {
   for (const id of ["neel", "other"]) await seedUser(env, id);
   const tokens: Record<string, string> = {
     mac: await createDeviceToken(env, "neel", "mac-1", "Neel's MacBook Pro"),
-    pc: await createDeviceToken(env, "neel", "pc-1", "INTELGAMER"),
+    pc: await createDeviceToken(env, "neel", "pc-1", "agterm on INTELGAMER"),
     stranger: await createDeviceToken(env, "other", "pc-1", "Someone else"),
     web: await createSession(env, "neel"),
   };
