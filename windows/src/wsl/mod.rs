@@ -20,16 +20,19 @@ pub fn launch_args(distro: &str, cwd: Option<&str>) -> Vec<String> {
     ["-d", distro, "--cd", dir, "-e", "sh", "-c", script].iter().map(|s| s.to_string()).collect()
 }
 
-/// Prints `tab \t pid \t ppid \t cwd \t claude-session-json \t argv` for each process of a tab.
+/// Prints `tab \t pid \t ppid \t fg \t cwd \t claude-session-json \t argv` for each process of a tab.
+/// `fg` is 1 when the process is in its terminal's foreground group (pgrp == tpgid, with a tty).
 pub const POLL_SCRIPT: &str = r#"for f in $(grep -l -s -a -F AGTERM_TAB_ID= /proc/[0-9]*/environ 2>/dev/null); do
 d=${f%/environ}; p=${d#/proc/}
 t=$(tr '\0' '\n' < "$f" 2>/dev/null | sed -n 's/^AGTERM_TAB_ID=//p' | head -n 1)
 [ -n "$t" ] || continue
-pp=$(sed 's/.*) //' "$d/stat" 2>/dev/null | cut -d' ' -f2)
+st=$(sed 's/.*) //' "$d/stat" 2>/dev/null)
+pp=$(echo "$st" | cut -d' ' -f2)
+g=$(echo "$st" | awk '{ print ($3 == $6 && $5 != 0) ? 1 : 0 }')
 w=$(readlink "$d/cwd" 2>/dev/null)
 s=""; [ -r "$HOME/.claude/sessions/$p.json" ] && s=$(tr -d '\n\t' < "$HOME/.claude/sessions/$p.json")
 c=$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null)
-printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$t" "$p" "$pp" "$w" "$s" "$c"
+printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$t" "$p" "$pp" "$g" "$w" "$s" "$c"
 done"#;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -44,6 +47,8 @@ pub struct WslTab {
 struct Row {
     pid: u32,
     ppid: u32,
+    /// In its terminal's foreground group: what the tab is running now.
+    foreground: bool,
     cwd: String,
     session: String,
     argv: Vec<String>,
@@ -53,13 +58,14 @@ struct Row {
 pub fn parse_poll(output: &str) -> HashMap<String, WslTab> {
     let mut by_tab: HashMap<String, Vec<Row>> = HashMap::new();
     for line in output.lines() {
-        let f: Vec<&str> = line.splitn(6, '\t').collect();
-        if f.len() < 6 {
+        let f: Vec<&str> = line.splitn(7, '\t').collect();
+        if f.len() < 7 {
             continue;
         }
         let (Ok(pid), Ok(ppid)) = (f[1].parse(), f[2].parse()) else { continue };
-        let argv = f[5].split(' ').filter(|s| !s.is_empty()).map(String::from).collect();
-        by_tab.entry(f[0].to_string()).or_default().push(Row { pid, ppid, cwd: f[3].into(), session: f[4].into(), argv });
+        let argv = f[6].split(' ').filter(|s| !s.is_empty()).map(String::from).collect();
+        let row = Row { pid, ppid, foreground: f[3] == "1", cwd: f[4].into(), session: f[5].into(), argv };
+        by_tab.entry(f[0].to_string()).or_default().push(row);
     }
     by_tab.into_iter().map(|(tab, rows)| (tab, summarize(&rows))).collect()
 }
@@ -80,7 +86,10 @@ fn summarize(rows: &[Row]) -> WslTab {
     let root = rows.iter().min_by_key(|r| depth(r.pid));
     let mut tab = WslTab { cwd: root.map(|r| r.cwd.clone()).filter(|c| !c.is_empty()), ..Default::default() };
     let agent_rows: Vec<&Row> = rows.iter().filter(|r| agents::agent_for_argv(&r.argv).is_some()).collect();
-    let Some(first) = agent_rows.iter().min_by_key(|r| depth(r.pid)) else { return tab };
+    // The agent in the terminal's foreground is the tab's. An agent another one started in the
+    // background (Claude running Codex) can end up re-parented above it once its parent exits, so
+    // closeness to the top only decides between agents that are all, or all not, in the foreground.
+    let Some(first) = agent_rows.iter().min_by_key(|r| (!r.foreground, depth(r.pid))) else { return tab };
     let agent = agents::agent_for_argv(&first.argv);
     tab.agent = agent;
     let same: Vec<&&Row> = agent_rows.iter().filter(|r| agents::agent_for_argv(&r.argv) == agent).collect();
@@ -108,15 +117,27 @@ mod tests {
 
     #[test]
     fn parses_tabs_and_their_agents() {
-        let out = "t1\t100\t1\t/home/me\t\t-bash \n\
-                   t1\t200\t100\t/home/me/repo\t\tsh /mnt/c/agterm/wsl/bin/claude \n\
-                   t1\t201\t200\t/home/me/repo\t{\"sessionId\":\"abcd1234-5678\",\"status\":\"busy\"}\t/home/me/.local/bin/claude --mcp-config x \n\
-                   t2\t300\t2\t/tmp\t\tzsh \nbroken line\n";
+        let out = "t1\t100\t1\t0\t/home/me\t\t-bash \n\
+                   t1\t200\t100\t1\t/home/me/repo\t\tsh /mnt/c/agterm/wsl/bin/claude \n\
+                   t1\t201\t200\t1\t/home/me/repo\t{\"sessionId\":\"abcd1234-5678\",\"status\":\"busy\"}\t/home/me/.local/bin/claude --mcp-config x \n\
+                   t2\t300\t2\t1\t/tmp\t\tzsh \nbroken line\n";
         let tabs = parse_poll(out);
         let t1 = &tabs["t1"];
         assert_eq!(t1.agent, Some("claude"));
         assert_eq!(t1.cwd.as_deref(), Some("/home/me/repo"));
         assert_eq!(t1.claude_session, Some(("abcd1234-5678".into(), Some(true))));
         assert_eq!(tabs["t2"], WslTab { cwd: Some("/tmp".into()), ..Default::default() });
+    }
+
+    /// Seen on a real PC: Claude started Codex in the background, Codex's parent exited and it was
+    /// re-parented to the WSL session above the tab's shell, closer to the top than Claude.
+    #[test]
+    fn the_foreground_agent_wins_over_a_background_one_started_by_it() {
+        let out = "t\t2807042\t2807040\t0\t/home/f/fl\t\t/bin/bash --rcfile /mnt/c/agterm/wsl/bashrc -i \n\
+                   t\t2815763\t2807042\t1\t/home/f/fl\t{\"sessionId\":\"13caab10-cad3\",\"status\":\"busy\"}\t/home/f/.local/bin/claude --mcp-config x \n\
+                   t\t2842870\t2807040\t0\t/home/f/fl\t\t/home/f/.npm-global/lib/node_modules/@openai/codex/bin/codex exec x \n";
+        let tab = &parse_poll(out)["t"];
+        assert_eq!(tab.agent, Some("claude"));
+        assert_eq!(tab.claude_session.as_ref().map(|s| s.0.as_str()), Some("13caab10-cad3"));
     }
 }
