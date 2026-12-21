@@ -106,9 +106,10 @@ rm -rf "$OUT" && mkdir -p "$OUT"
 # The Windows PC worker (Settings → Macs & PCs links to the latest release's copy).
 scripts/windows-worker.sh >/dev/null
 cp .build/windows/agterm-worker.exe "$OUT/agterm-worker.exe"
-# agterm for Windows (windows/README.md): the app folder, zipped.
+# agterm for Windows (windows/README.md): the app folder, zipped. Kept out of $OUT, where Sparkle's
+# generate_appcast would try to read it as a Mac update.
 scripts/windows-app.sh >/dev/null
-cp .build/windows/agterm-windows.zip "$OUT/agterm-windows.zip"
+WINDOWS_ZIP=.build/windows/agterm-windows.zip
 
 if [ "$DRY_RUN" = 0 ]; then
     echo "Notarizing (a few minutes)…"
@@ -174,10 +175,10 @@ git tag "$TAG"
 git push origin "$TAG"
 if [ "$IS_BETA" = 1 ]; then
     gh release create "$TAG" --repo "$REPO" --title "agterm $VERSION" --notes "$NOTES" --prerelease --latest=false \
-        "$ARCHIVE" "$OUT/agterm-worker.exe" "$OUT/agterm-windows.zip"
+        "$ARCHIVE" "$OUT/agterm-worker.exe" "$WINDOWS_ZIP"
 else
     gh release create "$TAG" --repo "$REPO" --title "agterm $VERSION" --notes "$NOTES" \
-        "$ARCHIVE" "$OUT/agterm.zip" "$OUT/appcast.xml" "$OUT/agterm-worker.exe" "$OUT/agterm-windows.zip"
+        "$ARCHIVE" "$OUT/agterm.zip" "$OUT/appcast.xml" "$OUT/agterm-worker.exe" "$WINDOWS_ZIP"
 fi
 if ! gh release view "$BETA_TAG" --repo "$REPO" >/dev/null 2>&1; then
     gh release create "$BETA_TAG" --repo "$REPO" --title "agterm beta feed" --prerelease --latest=false \
