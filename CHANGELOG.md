@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.1 — 2026-12-20
+- Fixed: agterm for Windows showed a WSL tab running Claude Code as Codex when Claude had started Codex in the background. A tab now shows the agent in its terminal's foreground, so other computers see it as Claude and can ask it questions.
+
 ## 1.5.0 — 2026-12-20
 - Added: Agents on your other computers. Signed in to agterm Teams, agents in this Mac's tabs see the agent tabs on your other Macs and Windows PCs signed in to the same account in consult's list_sessions, marked with the computer's name. They can ask a read-only copy of one a question, which runs on the computer that has the tab, or send it a message. No team is needed. Settings → Teams & Phone → Connect my other machines turns it off.
 - Added: agterm for Windows, a first version. Download agterm-windows.zip from this release, unzip it (for example to %LOCALAPPDATA%\Programs\agterm) and run agterm.exe. It has tabs for PowerShell, Command Prompt and each WSL distro, shows which agent runs in each tab and whether it is working, and gives agents consult (with Node.js 22 or later installed), so they reach the other agents on the PC and, signed in to agterm Teams, the ones on your Macs. Not there yet compared with the Mac app: team sessions, split panes, the Chat view, tabs that keep running after you quit, and automatic updates.
