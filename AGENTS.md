@@ -15,6 +15,7 @@ agterm is a macOS terminal for coding agents (SwiftPM, AppKit), plus agterm Remo
 | `Tests/AgTermSessionKitTests/` | XCTest for the session helper (runs a server in-process) |
 | `site/` | agterm.dev landing page (Vercel) |
 | `windows-worker/` | agterm-worker (Rust): the Windows PC side of Settings → Macs & PCs, speaking the same TLS-PSK link and `SessionWire` frames as a Mac worker; built with `scripts/windows-worker.sh` (cross-compiles with mingw-w64) and attached to each release as `agterm-worker.exe`; see `windows-worker/README.md` |
+| `windows/` | agterm for Windows (Rust, egui, alacritty_terminal): tabs for PowerShell, cmd and WSL, agent detection, consult over a named pipe, My machines; built with `scripts/windows-app.sh` (cross-compiles with mingw-w64); see `windows/README.md` |
 | `agl/` | agl, the local-model coding agent (Rust). agterm.app ships it as `Contents/MacOS/agl` and links it into its bin folder, first on PATH in tabs; see `agl/README.md` |
 | `teams/` | agterm Teams (teams.agterm.dev, formerly agmux Teams): Worker, D1 and web UI, shared with agmux, which still calls teams.agmux.dev; see `teams/README.md` |
 | `cloud/` | agterm Cloud: the machine image (`Dockerfile`, `entrypoint.sh`) and the control plane Worker (`control/`, TypeScript, D1); see `docs/cloud-sessions-plan.md` |
@@ -29,6 +30,7 @@ agterm is a macOS terminal for coding agents (SwiftPM, AppKit), plus agterm Remo
 | Control plane tests | `cd cloud/control && npm test && npm run typecheck` |
 | Cloud image | `docker build -f cloud/Dockerfile .` |
 | Publish the cloud image | `cloud/publish.sh`: a dated tag on Fly's builder, set as the control plane's `CLOUD_IMAGE`; stopped machines move to it within the hour, running ones keep their tabs |
+| Windows app tests | `cd windows && cargo test && cargo clippy --all-targets`; self-test: `AGTERM_SELFTEST=<dir> cargo run --bin agterm` (screenshots and `report.json`) |
 | agl tests | `cd agl && cargo test` |
 | Teams tests | `cd teams && npm test && npm run typecheck` |
 | Deploy Teams | `cd teams && npx wrangler deploy` (apply any new `migrations/` to D1 `agmux-teams` first; agmux and older agterm builds use the same API) |
