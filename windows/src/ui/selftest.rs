@@ -73,13 +73,16 @@ impl SelfTest {
             2 if self.wait(10.0) => {
                 let (socket, rpc) = (app.services.setup.socket.clone(), self.rpc.clone());
                 let caller = app.tabs.first().map(|t| t.id.clone()).unwrap_or_default();
+                // A message from the first tab to the last one, typed into it as consult does.
+                let to = app.tabs.last().filter(|_| app.tabs.len() > 1).map(|t| t.id.clone());
                 std::thread::spawn(move || {
+                    let send = to.map(|to| rpc::call(&socket, "sessions.send", json!({"to": to, "text": "selftest message", "callerThreadId": caller})));
                     let list = rpc::call(&socket, "sessions.list", json!({"callerThreadId": caller}));
                     let post = rpc::call(&socket, "board.post", json!({"project": "selftest", "kind": "note", "text": "self-test note"}));
                     let read = rpc::call(&socket, "board.read", json!({"project": "selftest"}));
                     let status = rpc::call(&socket, "team.status", json!({}));
                     let show = |r: Result<Value, String>| r.unwrap_or_else(|e| json!({"error": e}));
-                    *rpc.lock().unwrap() = json!({"sessions.list": show(list), "board.post": show(post), "board.read": show(read), "team.status": show(status)});
+                    *rpc.lock().unwrap() = json!({"sessions.list": show(list), "board.post": show(post), "board.read": show(read), "team.status": show(status), "sessions.send": send.map(show)});
                 });
                 self.next();
             }

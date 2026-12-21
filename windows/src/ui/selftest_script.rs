@@ -1,12 +1,12 @@
 //! What the self-test types into each tab. Each prints its tab id and where `claude` resolves
 //! (agterm's wrapper should come first), then runs a stand-in agent so detection and status show:
-//! a copy of ping.exe named claude.exe on Windows, a copy of sleep named claude in WSL, and on
+//! a copy of ping.exe named claude.exe on Windows (with its message file, or it prints nothing), a copy of sleep named claude in WSL, and on
 //! macOS small Python scripts named claude and codex that draw like the real ones.
 
 use crate::profiles::{Profile, ProfileKind};
 use std::path::Path;
 
-const POWERSHELL: &str = r#"$d=$env:AGTERM_SELFTEST; "tab=$env:AGTERM_TAB_ID"; "claude -> " + ((Get-Command claude -All -EA 0 | % Source) -join ' | '); $p=New-Object IO.Pipes.NamedPipeClientStream('.',($env:AGTERM_TEAM_SOCK -replace '^\\\\\.\\pipe\\',''),[IO.Pipes.PipeDirection]::InOut); $p.Connect(3000); $w=New-Object IO.StreamWriter($p); $w.AutoFlush=$true; $w.WriteLine('{"id":1,"method":"sessions.list","params":{"callerThreadId":"selftest"}}'); (New-Object IO.StreamReader($p)).ReadLine() | Set-Content "$d\pipe-from-powershell.txt"; $f="$env:TEMP\agterm-fake"; md $f -EA 0 | Out-Null; copy "$env:WINDIR\System32\PING.EXE" "$f\claude.exe"; & "$f\claude.exe" -n 30 127.0.0.1"#;
+const POWERSHELL: &str = r#"$d=$env:AGTERM_SELFTEST; "tab=$env:AGTERM_TAB_ID"; "claude -> " + ((Get-Command claude -All -EA 0 | % Source) -join ' | '); $p=New-Object IO.Pipes.NamedPipeClientStream('.',($env:AGTERM_TEAM_SOCK -replace '^\\\\\.\\pipe\\',''),[IO.Pipes.PipeDirection]::InOut); $p.Connect(3000); $w=New-Object IO.StreamWriter($p); $w.AutoFlush=$true; $w.WriteLine('{"id":1,"method":"sessions.list","params":{"callerThreadId":"selftest"}}'); (New-Object IO.StreamReader($p)).ReadLine() | Set-Content "$d\pipe-from-powershell.txt"; $f="$env:TEMP\agterm-fake"; md $f -EA 0 | Out-Null; md "$f\en-US" -EA 0 | Out-Null; copy "$env:WINDIR\System32\PING.EXE" "$f\claude.exe"; copy "$env:WINDIR\System32\en-US\PING.EXE.mui" "$f\en-US\claude.exe.mui"; & "$f\claude.exe" -n 30 127.0.0.1"#;
 
 const CMD: &str = r#"echo tab=%AGTERM_TAB_ID% & where claude & echo PATH=%PATH:~0,140%"#;
 

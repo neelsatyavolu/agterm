@@ -25,7 +25,9 @@ esac
 
 /// bash: what a login shell reads, then the wrappers first.
 pub const BASHRC: &str = r#"# Added by agterm for Windows. Runs your startup files as a login bash would, then keeps agterm's wrappers first on PATH.
-[ -r /etc/profile ] && . /etc/profile
+# Debian and Ubuntu bash read /etc/bash.bashrc even with --rcfile, and /etc/profile reads it
+# again when PS1 is set, so PS1 is cleared while /etc/profile runs.
+if [ -r /etc/profile ]; then agterm_ps1=$PS1; PS1=; . /etc/profile; PS1=$agterm_ps1; unset agterm_ps1; fi
 if [ -r "$HOME/.bash_profile" ]; then . "$HOME/.bash_profile"
 elif [ -r "$HOME/.bash_login" ]; then . "$HOME/.bash_login"
 elif [ -r "$HOME/.profile" ]; then . "$HOME/.profile"; fi
