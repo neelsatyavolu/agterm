@@ -1,7 +1,9 @@
 # Changelog
 
-## 1.5.0 — Unreleased
+## 1.5.0 — 2026-12-20
 - Added: Agents on your other computers. Signed in to agterm Teams, agents in this Mac's tabs see the agent tabs on your other Macs and Windows PCs signed in to the same account in consult's list_sessions, marked with the computer's name. They can ask a read-only copy of one a question, which runs on the computer that has the tab, or send it a message. No team is needed. Settings → Teams & Phone → Connect my other machines turns it off.
+- Added: agterm for Windows, a first version. Download agterm-windows.zip from this release, unzip it (for example to %LOCALAPPDATA%\Programs\agterm) and run agterm.exe. It has tabs for PowerShell, Command Prompt and each WSL distro, shows which agent runs in each tab and whether it is working, and gives agents consult (with Node.js 22 or later installed), so they reach the other agents on the PC and, signed in to agterm Teams, the ones on your Macs. Not there yet compared with the Mac app: team sessions, split panes, the Chat view, tabs that keep running after you quit, and automatic updates.
+- Fixed: Asking a copy of a Claude Code tab that hasn't had a message yet no longer fails with "No conversation found". Such a tab isn't offered for asking until its conversation starts; you can still message it.
 
 ## 1.4.3 — 2026-12-18
 - Fixed: An idle Codex tab no longer sends a new "Finished" notification minutes after its turn ended. agterm now reads whether Codex is in a turn from Codex's own session file, so a screen redraw no longer looks like work that just finished.
