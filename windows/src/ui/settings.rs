@@ -18,6 +18,8 @@ pub struct Facts<'a> {
     pub wsl_node: Vec<(String, bool)>,
 }
 
+const LABEL_WIDTH: f32 = 110.0;
+
 pub enum Action {
     SignIn,
     CancelLinking,
@@ -32,20 +34,24 @@ fn heading(ui: &mut Ui, p: &Palette, text: &str) {
 
 fn row(ui: &mut Ui, label: &str, body: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
-        ui.allocate_ui_with_layout(egui::vec2(130.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            ui.set_min_width(130.0);
+        ui.allocate_ui_with_layout(egui::vec2(LABEL_WIDTH, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_min_width(LABEL_WIDTH);
             ui.label(label);
         });
-        body(ui);
+        // A column of the remaining width, so long text (paths) wraps inside the window.
+        let rest = ui.available_width();
+        ui.allocate_ui_with_layout(egui::vec2(rest, 20.0), egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true), body);
     });
 }
 
 pub fn show(ctx: &egui::Context, open: &mut bool, settings: &mut Settings, p: &Palette, facts: Facts, actions: &mut Vec<Action>) {
+    let width = (ctx.screen_rect().width() - 40.0).clamp(260.0, 460.0);
     egui::Window::new("Settings")
         .open(open)
         .collapsible(false)
         .resizable(false)
-        .default_width(440.0)
+        .default_width(width)
+        .max_width(width)
         .anchor(egui::Align2::CENTER_TOP, [0.0, 70.0])
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
@@ -80,16 +86,16 @@ pub fn show(ctx: &egui::Context, open: &mut bool, settings: &mut Settings, p: &P
                 (_, false) => "Off: the consult bundle is missing from agterm's folder.".into(),
             };
             row(ui, "consult", |ui| {
-                ui.label(RichText::new(consult).color(p.fg2()));
+                ui.add(egui::Label::new(RichText::new(consult).color(p.fg2())).wrap());
             });
             for (distro, ok) in &facts.wsl_node {
                 row(ui, distro, |ui| {
                     let text = if *ok { "Node.js 22+ found: other machines can ask its agents" } else { "No Node.js 22+: its agents can be messaged, not asked" };
-                    ui.label(RichText::new(text).color(p.fg2()));
+                    ui.add(egui::Label::new(RichText::new(text).color(p.fg2())).wrap());
                 });
             }
             row(ui, "Socket", |ui| {
-                ui.label(RichText::new(facts.socket).monospace().size(11.0).color(p.fg3()));
+                ui.add(egui::Label::new(RichText::new(facts.socket).monospace().size(11.0).color(p.fg3())).wrap());
             });
             heading(ui, p, "agterm Teams");
             teams(ui, p, &facts.teams, facts.teams_error.as_deref(), actions);
