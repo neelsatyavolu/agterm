@@ -1,1 +1,31 @@
-fn main() {}
+//! agterm for Windows: a terminal for coding agents.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+fn size_from_env() -> [f32; 2] {
+    std::env::var("AGTERM_SELFTEST_SIZE")
+        .ok()
+        .and_then(|s| {
+            let (w, h) = s.split_once('x')?;
+            Some([w.parse().ok()?, h.parse().ok()?])
+        })
+        .unwrap_or([1200.0, 760.0])
+}
+
+fn main() -> eframe::Result<()> {
+    // A self-test keeps its own state unless told otherwise, so it never touches your tabs.
+    if let Some(dir) = std::env::var_os("AGTERM_SELFTEST").filter(|d| !d.is_empty()) {
+        if std::env::var_os("AGTERM_STATE_DIR").is_none() {
+            std::env::set_var("AGTERM_STATE_DIR", std::path::Path::new(&dir).join("state"));
+        }
+    }
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png")).ok();
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("agterm")
+        .with_inner_size(size_from_env())
+        .with_min_inner_size([520.0, 320.0]);
+    if let Some(icon) = icon {
+        viewport = viewport.with_icon(icon);
+    }
+    let options = eframe::NativeOptions { viewport, ..Default::default() };
+    eframe::run_native("agterm", options, Box::new(|cc| Ok(Box::new(agterm_win::ui::app::App::new(cc)))))
+}

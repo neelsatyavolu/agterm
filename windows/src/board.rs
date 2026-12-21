@@ -74,7 +74,7 @@ impl Board {
                 item.updated >= since || expired_since
             })
             .collect();
-        rows.sort_by(|a, b| b.updated.cmp(&a.updated));
+        rows.sort_by_key(|r| std::cmp::Reverse(r.updated));
         rows.into_iter()
             .map(|item| {
                 let expired = item.kind == "claim" && item.status == "open" && item.expires.is_some_and(|e| e < now);

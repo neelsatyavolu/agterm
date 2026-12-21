@@ -25,3 +25,6 @@ pub mod answer;
 pub mod handlers;
 pub mod hub;
 pub mod teams;
+pub mod gitinfo;
+pub mod persist;
+pub mod ui;

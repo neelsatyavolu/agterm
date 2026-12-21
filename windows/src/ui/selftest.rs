@@ -1,0 +1,178 @@
+//! `AGTERM_SELFTEST=<dir>`: opens tabs for the profiles in AGTERM_SELFTEST_PROFILES (ids, comma
+//! separated; default: every native profile and the first WSL distro), types a few checks into
+//! each, calls the consult socket, screenshots every tab in Ink and the first in Paper, writes
+//! report.json and quits. It uses a private state folder unless AGTERM_STATE_DIR is set.
+
+use super::app::App;
+use crate::rpc;
+use crate::theme::ThemeId;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub struct SelfTest {
+    dir: PathBuf,
+    started: Instant,
+    stage: usize,
+    stage_at: Instant,
+    shot: usize,
+    pending_shots: usize,
+    rpc: Arc<Mutex<Value>>,
+    pub theme: Option<ThemeId>,
+}
+
+impl SelfTest {
+    pub fn from_env() -> Option<SelfTest> {
+        let dir = PathBuf::from(std::env::var_os("AGTERM_SELFTEST").filter(|d| !d.is_empty())?);
+        let _ = std::fs::create_dir_all(&dir);
+        let now = Instant::now();
+        Some(SelfTest { dir, started: now, stage: 0, stage_at: now, shot: 0, pending_shots: 0, rpc: Arc::new(Mutex::new(json!({}))), theme: Some(ThemeId::Ink) })
+    }
+
+    fn wait(&self, secs: f32) -> bool {
+        self.stage_at.elapsed() >= Duration::from_secs_f32(secs)
+    }
+
+    fn next(&mut self) {
+        self.stage += 1;
+        self.stage_at = Instant::now();
+    }
+
+    pub fn step(&mut self, app: &mut App, ctx: &egui::Context) {
+        self.save_screenshots(ctx);
+        ctx.request_repaint_after(Duration::from_millis(100));
+        if self.started.elapsed() > Duration::from_secs(120) {
+            self.finish(app, ctx, "timed out");
+            return;
+        }
+        let tabs = app.tabs.len();
+        match self.stage {
+            0 => {
+                let wanted = std::env::var("AGTERM_SELFTEST_PROFILES").ok();
+                let ids: Vec<String> = match wanted {
+                    Some(list) => list.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
+                    None => {
+                        let mut ids: Vec<String> = app.profiles.iter().filter(|p| p.wsl_distro().is_none()).map(|p| p.id.clone()).collect();
+                        ids.extend(app.profiles.iter().find(|p| p.wsl_distro().is_some()).map(|p| p.id.clone()));
+                        ids
+                    }
+                };
+                for id in ids {
+                    app.new_tab(Some(&id));
+                }
+                self.next();
+            }
+            1 if self.wait(4.0) => {
+                for (i, tab) in app.tabs.iter().enumerate() {
+                    let script = super::selftest_script::commands(&tab.profile, i, &self.dir);
+                    tab.term.type_bytes(script.into_bytes());
+                }
+                self.next();
+            }
+            2 if self.wait(10.0) => {
+                let (socket, rpc) = (app.services.setup.socket.clone(), self.rpc.clone());
+                let caller = app.tabs.first().map(|t| t.id.clone()).unwrap_or_default();
+                std::thread::spawn(move || {
+                    let list = rpc::call(&socket, "sessions.list", json!({"callerThreadId": caller}));
+                    let post = rpc::call(&socket, "board.post", json!({"project": "selftest", "kind": "note", "text": "self-test note"}));
+                    let read = rpc::call(&socket, "board.read", json!({"project": "selftest"}));
+                    let status = rpc::call(&socket, "team.status", json!({}));
+                    let show = |r: Result<Value, String>| r.unwrap_or_else(|e| json!({"error": e}));
+                    *rpc.lock().unwrap() = json!({"sessions.list": show(list), "board.post": show(post), "board.read": show(read), "team.status": show(status)});
+                });
+                self.next();
+            }
+            // One screenshot per tab, then the first tab in Paper, then Settings.
+            3 if self.wait(1.0) && self.pending_shots == 0 => {
+                if self.shot < tabs {
+                    app.selected = self.shot;
+                    self.stage_at = Instant::now();
+                    self.stage = 4;
+                } else {
+                    self.stage = 5;
+                }
+            }
+            4 if self.wait(1.0) => {
+                let name = format!("tab-{}-{}-ink.png", self.shot + 1, app.tabs[self.shot].profile.id.replace([':', ' ', '\\', '/'], "-"));
+                self.request(ctx, name);
+                self.shot += 1;
+                self.stage = 3;
+                self.stage_at = Instant::now();
+            }
+            5 if self.pending_shots == 0 => {
+                app.selected = 0;
+                app.settings.theme = ThemeId::Paper;
+                self.next();
+            }
+            6 if self.wait(1.0) => {
+                self.request(ctx, "tab-1-paper.png".into());
+                self.next();
+            }
+            7 if self.wait(1.0) && self.pending_shots == 0 => {
+                app.settings_open = true;
+                self.next();
+            }
+            8 if self.wait(1.0) => {
+                self.request(ctx, "settings-paper.png".into());
+                self.next();
+            }
+            9 if self.wait(1.0) && self.pending_shots == 0 => self.finish(app, ctx, "ok"),
+            _ => {}
+        }
+    }
+
+    fn request(&mut self, ctx: &egui::Context, name: String) {
+        self.pending_shots += 1;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(name)));
+    }
+
+    fn save_screenshots(&mut self, ctx: &egui::Context) {
+        let shots: Vec<(String, Arc<egui::ColorImage>)> = ctx.input(|i| {
+            i.raw.events.iter().filter_map(|e| match e {
+                egui::Event::Screenshot { image, user_data, .. } => {
+                    let name = user_data.data.as_ref()?.downcast_ref::<String>()?.clone();
+                    Some((name, image.clone()))
+                }
+                _ => None,
+            }).collect()
+        });
+        for (name, image) in shots {
+            self.pending_shots = self.pending_shots.saturating_sub(1);
+            let [w, h] = image.size;
+            let bytes: Vec<u8> = image.pixels.iter().flat_map(|c| c.to_array()).collect();
+            if let Some(img) = image::RgbaImage::from_raw(w as u32, h as u32, bytes) {
+                if let Err(e) = img.save(self.dir.join(&name)) {
+                    eprintln!("selftest: couldn't save {name}: {e}");
+                }
+            }
+            println!("selftest: screenshot {name} {w}x{h}");
+        }
+    }
+
+    fn finish(&mut self, app: &mut App, ctx: &egui::Context, result: &str) {
+        let tabs: Vec<Value> = app.tabs.iter().map(|t| json!({
+            "id": t.id, "profile": t.profile.id, "title": t.title(), "cwd": t.cwd, "agent": t.agent,
+            "status": t.status.wire(), "conversation": t.conversation, "branch": t.branch, "shell_pid": t.term.pid,
+            "processes": t.pids.len(), "screen": t.term.screen_lines().into_iter().filter(|l| !l.is_empty()).collect::<Vec<_>>(),
+        })).collect();
+        let report = json!({
+            "result": result,
+            "seconds": self.started.elapsed().as_secs_f32(),
+            "os": std::env::consts::OS,
+            "profiles": app.profiles.iter().map(|p| json!({"id": p.id, "name": p.name})).collect::<Vec<_>>(),
+            "tabs": tabs,
+            "socket": app.services.setup.socket,
+            "rpc": *self.rpc.lock().unwrap(),
+            "node": app.services.node.as_ref().map(|n| n.display().to_string()),
+            "consult_bundle": app.services.bundle,
+            "wsl_node": *app.services.machines.wsl_node.lock().unwrap(),
+            "bin": std::fs::read_dir(&app.services.setup.bin).map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>()).unwrap_or_default(),
+            "problems": app.services.problems,
+        });
+        let _ = std::fs::write(self.dir.join("report.json"), serde_json::to_vec_pretty(&report).unwrap_or_default());
+        println!("selftest: {result}, report in {}", self.dir.join("report.json").display());
+        self.stage = usize::MAX;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+}

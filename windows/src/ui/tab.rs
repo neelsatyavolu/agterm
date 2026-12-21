@@ -1,0 +1,162 @@
+//! One tab: its terminal, its profile and what agterm knows about the agent in it.
+
+use super::poller::Detected;
+use crate::hub::TabInfo;
+use crate::persist::SavedTab;
+use crate::profiles::{Profile, ProfileKind};
+use crate::shims::{self, TabSetup};
+use crate::status::{self, Signals};
+use crate::term::backend::{Spawn, Terminal};
+use crate::wire::Status;
+use crate::{prompt, wsl};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+pub struct Tab {
+    pub id: String,
+    pub profile: Profile,
+    /// The name you gave it (double-click the tab).
+    pub name: Option<String>,
+    pub term: Terminal,
+    pub signals: Signals,
+    pub status: Status,
+    pub agent: Option<&'static str>,
+    pub conversation: Option<String>,
+    pub cwd: Option<String>,
+    pub branch: Option<String>,
+    pub pids: Vec<u32>,
+    /// The title it had when saved, until the shell sets one.
+    restored_title: Option<String>,
+}
+
+fn home() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from)
+}
+
+impl Tab {
+    pub fn open(profile: Profile, saved: Option<&SavedTab>, setup: &TabSetup, number: u64,
+                repaint: Arc<dyn Fn() + Send + Sync>) -> std::io::Result<Tab> {
+        let id = saved.map(|s| s.id.clone()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let cwd = saved.and_then(|s| s.cwd.clone());
+        let env = shims::tab_env(&profile, &id, setup);
+        let spawn = match &profile.kind {
+            ProfileKind::Native { program, args } => Spawn {
+                program: program.clone(),
+                args: args.clone(),
+                cwd: cwd.as_ref().map(PathBuf::from).filter(|p| p.is_dir()).or_else(home),
+                env,
+            },
+            ProfileKind::Wsl { distro } => Spawn {
+                program: "wsl.exe".into(),
+                args: wsl::launch_args(distro, cwd.as_deref()),
+                cwd: home(),
+                env,
+            },
+        };
+        let term = Terminal::spawn(spawn, number, repaint)?;
+        Ok(Tab {
+            id,
+            profile,
+            name: saved.and_then(|s| s.name.clone()),
+            term,
+            signals: Signals::default(),
+            status: Status::Idle,
+            agent: None,
+            conversation: None,
+            cwd,
+            branch: None,
+            pids: Vec::new(),
+            restored_title: saved.and_then(|s| s.title.clone()),
+        })
+    }
+
+    /// The tab's title: your name for it, else what the shell or agent set, else the profile's.
+    pub fn title(&self) -> String {
+        if let Some(name) = &self.name {
+            return name.clone();
+        }
+        let set = self.term.title.as_deref().map(clean_title).filter(|t| !t.is_empty());
+        set.or_else(|| self.restored_title.clone()).unwrap_or_else(|| self.profile.name.clone())
+    }
+
+    /// The folder's last component, for the second line.
+    pub fn folder(&self) -> Option<String> {
+        self.cwd.as_deref().and_then(crate::wire::folder_name)
+    }
+
+    /// Takes the poller's findings and recomputes the status. Called twice a second.
+    pub fn refresh(&mut self, found: Option<&Detected>, focused: bool, now: Instant) {
+        if let Some(d) = found {
+            if d.agent != self.agent {
+                self.signals = Signals { last_seen: self.signals.last_seen, ..Signals::default() };
+            }
+            self.agent = d.agent;
+            self.conversation = d.conversation.clone();
+            self.signals.agent_busy = d.busy;
+            self.pids = d.pids.clone();
+            if d.cwd.is_some() {
+                self.cwd = d.cwd.clone();
+            }
+            self.branch = d.branch.clone();
+        }
+        self.signals.focused = focused;
+        if focused {
+            self.signals.last_seen = Some(now);
+        }
+        self.signals.last_output = self.term.last_output;
+        self.signals.prompt_visible = self.agent.is_some() && prompt::is_visible(&self.term.screen_lines());
+        if status::is_working(&self.signals, now) {
+            self.signals.last_working = Some(now);
+        }
+        self.status = if self.agent.is_some() { status::status(&self.signals, now) } else { Status::Idle };
+    }
+
+    pub fn info(&self) -> TabInfo {
+        TabInfo {
+            tab_id: self.id.clone(),
+            title: self.title(),
+            cwd: self.cwd.clone().unwrap_or_default(),
+            agent: self.agent.map(String::from),
+            status: Some(self.status),
+            conversation: self.conversation.clone(),
+            wsl_distro: self.profile.wsl_distro().map(String::from),
+            branch: self.branch.clone(),
+            pids: self.pids.clone(),
+            last_output: self.term.last_output.map(|t| crate::iso::now() - t.elapsed().as_secs() as i64),
+        }
+    }
+
+    pub fn saved(&self) -> SavedTab {
+        SavedTab {
+            id: self.id.clone(),
+            profile: self.profile.id.clone(),
+            name: self.name.clone(),
+            title: Some(self.title()),
+            cwd: self.cwd.clone(),
+        }
+    }
+}
+
+/// Window titles from shells: PowerShell's and cmd's are the program's path; show its name.
+pub fn clean_title(title: &str) -> String {
+    let t = title.trim();
+    let lower = t.to_ascii_lowercase();
+    if lower.ends_with(".exe") && (t.contains('\\') || t.contains('/')) {
+        let name = t.rsplit(['\\', '/']).next().unwrap_or(t);
+        return name[..name.len() - 4].to_string();
+    }
+    t.strip_prefix("Administrator: ").unwrap_or(t).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleans_shell_titles() {
+        assert_eq!(clean_title("C:\\Program Files\\PowerShell\\7\\pwsh.exe"), "pwsh");
+        assert_eq!(clean_title("C:\\WINDOWS\\system32\\cmd.exe"), "cmd");
+        assert_eq!(clean_title("✳ Fix login loop"), "✳ Fix login loop");
+    }
+}

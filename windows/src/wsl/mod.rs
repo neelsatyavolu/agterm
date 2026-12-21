@@ -12,11 +12,12 @@ pub mod scripts;
 use crate::agents;
 use std::collections::HashMap;
 
-/// The arguments for wsl.exe for a tab in `distro`. Falls back to the plain login shell if
-/// agterm's folder isn't mounted in the distro.
-pub fn launch_args(distro: &str) -> Vec<String> {
+/// The arguments for wsl.exe for a tab in `distro`, starting in `cwd` (a Linux path; home when
+/// None). Falls back to the plain login shell if agterm's folder isn't mounted in the distro.
+pub fn launch_args(distro: &str, cwd: Option<&str>) -> Vec<String> {
     let script = r#"s="$AGTERM_WSL_DIR/start.sh"; [ -r "$s" ] && exec sh "$s"; exec "${SHELL:-/bin/sh}" -l"#;
-    ["-d", distro, "--cd", "~", "-e", "sh", "-c", script].iter().map(|s| s.to_string()).collect()
+    let dir = cwd.filter(|c| c.starts_with('/')).unwrap_or("~");
+    ["-d", distro, "--cd", dir, "-e", "sh", "-c", script].iter().map(|s| s.to_string()).collect()
 }
 
 /// Prints `tab \t pid \t ppid \t cwd \t claude-session-json \t argv` for each process of a tab.
@@ -98,9 +99,11 @@ mod tests {
 
     #[test]
     fn launch_runs_the_start_script() {
-        let args = launch_args("Ubuntu-24.04");
+        let args = launch_args("Ubuntu-24.04", None);
         assert_eq!(&args[..6], ["-d", "Ubuntu-24.04", "--cd", "~", "-e", "sh"]);
         assert!(args[7].contains("start.sh"));
+        assert_eq!(launch_args("D", Some("/home/me/repo"))[3], "/home/me/repo");
+        assert_eq!(launch_args("D", Some("C:\\x"))[3], "~");
     }
 
     #[test]

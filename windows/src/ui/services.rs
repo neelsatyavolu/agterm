@@ -1,0 +1,83 @@
+//! Everything started once at launch besides the window: the agent wrappers and WSL scripts,
+//! the local socket for consult, the tab poller, the Teams account and My machines.
+
+use super::poller::Poller;
+use crate::board::BoardFile;
+use crate::handlers::Handlers;
+use crate::hub::Hub;
+use crate::persist::Settings;
+use crate::profiles::Profile;
+use crate::shims::{self, TabSetup};
+use crate::teams::account::Account;
+use crate::teams::machines::Machines;
+use crate::wsl::scripts::{self, WindowsConsult};
+use crate::{answer, node, paths, rpc};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+pub struct Services {
+    pub hub: Arc<Hub>,
+    pub poller: Arc<Poller>,
+    pub account: Arc<Account>,
+    pub machines: Arc<Machines>,
+    pub setup: TabSetup,
+    pub node: Option<PathBuf>,
+    pub bundle: bool,
+    /// Problems worth showing (a wrapper or socket that couldn't be set up).
+    pub problems: Vec<String>,
+}
+
+impl Services {
+    /// Whether `distro` can answer asks (Node.js 22+ inside it), checked once, off the UI thread,
+    /// when its first tab opens (checking at launch would start every distro).
+    pub fn check_wsl_node(&self, distro: &str) {
+        if self.machines.wsl_node.lock().unwrap().contains_key(distro) {
+            return;
+        }
+        self.machines.wsl_node.lock().unwrap().insert(distro.to_string(), false);
+        let (m, distro) = (self.machines.clone(), distro.to_string());
+        std::thread::spawn(move || {
+            let ok = answer::wsl_has_node(&distro);
+            m.wsl_node.lock().unwrap().insert(distro, ok);
+        });
+    }
+}
+
+pub fn start(repaint: Arc<dyn Fn() + Send + Sync>, settings: &Settings, profiles: &[Profile]) -> Services {
+    let mut problems = Vec::new();
+    let node = node::find_node();
+    let bundle = paths::consult_bundle();
+    let setup = shims::default_setup(node.clone());
+    match shims::exec_path() {
+        Some(exec) => {
+            if let Err(e) = shims::install(&exec, &setup.bin) {
+                problems.push(format!("Couldn't set up agent wrappers in {}: {e}", setup.bin.display()));
+            }
+        }
+        None => problems.push("agterm-exec is missing from agterm's folder, so agents don't get consult.".into()),
+    }
+    if profiles.iter().any(|p| p.wsl_distro().is_some()) {
+        let consult = match (&node, &bundle) {
+            (Some(n), Some(b)) => paths::to_wsl_path(n).map(|wsl_node| WindowsConsult {
+                node: wsl_node,
+                bundle: b.to_string_lossy().into_owned(),
+                socket: setup.socket.clone(),
+            }),
+            _ => None,
+        };
+        if let Err(e) = scripts::write_all(&setup.wsl_dir, consult.as_ref()) {
+            problems.push(format!("Couldn't write the WSL scripts in {}: {e}", setup.wsl_dir.display()));
+        }
+    }
+    let hub = Hub::new();
+    let account = Account::load(settings.teams_name.clone(), settings.teams_email.clone());
+    let machines = Machines::new(account.clone(), hub.clone(), node.clone(), settings.connect_machines);
+    machines.start();
+    let handlers = Arc::new(Handlers { hub: hub.clone(), board: BoardFile::new(paths::board_file()), machines: Some(machines.clone()) });
+    let handler: rpc::Handler = Arc::new(move |method, params| handlers.serve(method, params));
+    if let Err(e) = rpc::serve(&setup.socket, handler) {
+        problems.push(format!("Couldn't open the consult socket {}: {e}", setup.socket));
+    }
+    let poller = Poller::start(repaint);
+    Services { hub, poller, account, machines, setup, node, bundle: bundle.is_some(), problems }
+}

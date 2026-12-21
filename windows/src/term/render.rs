@@ -12,6 +12,11 @@ use egui::{Color32, FontFamily, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
 pub const PADDING: f32 = 8.0;
 
+/// The terminal area's widget id: it holds keyboard focus while you type into a tab.
+pub fn view_id() -> egui::Id {
+    egui::Id::new("agterm-terminal-view")
+}
+
 pub fn mono(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("mono".into()))
 }
@@ -47,7 +52,10 @@ struct Cell {
 }
 
 /// The visible cells, read under the terminal's lock and drawn after it is released.
-fn snapshot(t: &Terminal, p: &Palette) -> (Vec<Vec<Cell>>, Option<(usize, usize, CursorShape)>) {
+/// Row, column and shape of the cursor when it is on screen.
+type Cursor = Option<(usize, usize, CursorShape)>;
+
+fn snapshot(t: &Terminal, p: &Palette) -> (Vec<Vec<Cell>>, Cursor) {
     let term = t.term.lock();
     let content = term.renderable_content();
     let offset = content.display_offset as i32;
@@ -60,7 +68,7 @@ fn snapshot(t: &Terminal, p: &Palette) -> (Vec<Vec<Cell>>, Option<(usize, usize,
     let cursor = {
         let line = cursor_point.line.0 + offset;
         (content.cursor.shape != CursorShape::Hidden && line >= 0 && (line as usize) < t.lines)
-            .then(|| (line as usize, cursor_point.column.0, content.cursor.shape))
+            .then_some((line as usize, cursor_point.column.0, content.cursor.shape))
     };
     for indexed in content.display_iter {
         let line = indexed.point.line.0 + offset;
@@ -104,7 +112,8 @@ pub fn cell_size(ctx: &egui::Context, size: f32) -> Vec2 {
 
 pub fn show(ui: &mut egui::Ui, t: &mut Terminal, p: &Palette, font_size: f32, focused: bool) -> ViewOutput {
     let rect = ui.available_rect_before_wrap();
-    let response = ui.allocate_rect(rect, Sense::click_and_drag());
+    let response = ui.interact(rect, view_id(), Sense::click_and_drag());
+    ui.advance_cursor_after_rect(rect);
     let cell = cell_size(ui.ctx(), font_size);
     let inner = rect.shrink(PADDING);
     let cols = (inner.width() / cell.x).floor().max(2.0) as usize;
@@ -162,11 +171,19 @@ fn paint_row(painter: &egui::Painter, ctx: &egui::Context, row: &[Cell], x0: f32
             if c.spacer {
                 break;
             }
-            text.push(if c.c == '\0' || c.c == '\t' { ' ' } else { c.c });
-            if c.wide {
-                col += usize::from(col < row.len() && row[col].spacer);
+            let ch = if c.c == '\0' || c.c == '\t' { ' ' } else { c.c };
+            // Only ASCII is sure to advance exactly one cell; anything else (box drawing,
+            // symbols from a fallback font, wide characters) is placed at its own column.
+            if !ch.is_ascii() {
+                if text.is_empty() {
+                    text.push(ch);
+                    col += usize::from(c.wide && col < row.len() && row[col].spacer);
+                } else {
+                    col -= 1;
+                }
                 break;
             }
+            text.push(ch);
         }
         if text.trim().is_empty() && !style.underline {
             continue;

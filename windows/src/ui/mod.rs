@@ -1,0 +1,24 @@
+//! The egui app.
+
+pub mod app;
+pub mod keys;
+pub mod poller;
+pub mod selftest;
+pub mod selftest_script;
+pub mod services;
+pub mod settings;
+pub mod style;
+pub mod tab;
+pub mod tabbar;
+
+use crate::term::backend::Terminal;
+use crate::term::input;
+use alacritty_terminal::term::TermMode;
+
+/// Right-click without a selection pastes, as in Windows Terminal.
+pub fn clipboard_paste(_ctx: &egui::Context, term: &Terminal) {
+    let text = arboard::Clipboard::new().and_then(|mut c| c.get_text());
+    if let Ok(text) = text {
+        term.type_bytes(input::paste_bytes(&text, term.mode().contains(TermMode::BRACKETED_PASTE)));
+    }
+}

@@ -29,6 +29,7 @@ name = "agterm-windows"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
+ "arboard",
  "eframe",
  "egui",
  "image",
