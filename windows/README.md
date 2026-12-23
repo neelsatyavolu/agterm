@@ -42,7 +42,7 @@ No administrator rights are needed. Settings and tabs are kept in `%APPDATA%\agt
 - **Changes panel.** Ctrl+Shift+E lists the files changed in the tab's git repo with their diffs. Tabs show
   lines changed and estimated cost.
 - **Chat view.** Ctrl+` shows a Claude Code, Codex or Grok tab as a conversation: messages, steps with their
-  output and diffs, a card to answer permission prompts, and a box to write in. Nothing is sent while the agent is
+  output and diffs, a card to answer permission prompts, and a box to write in, where `/` lists the agent's commands and `@` the folder's files. Nothing is sent while the agent is
   asking something.
 - **Updates.** agterm looks for a new version after launch and once a day, and installs it when you click.
   The feed (`agterm-windows.json` on the latest release) is signed with the key the Mac app's updates use, and the
@@ -132,8 +132,8 @@ touches your tabs. Options:
 - Cloud tabs, the phone app link, switching between several logins, worktrees, commit and pull request
   drafting, handing a conversation to another agent, Ctrl+K command writing, the usage window and the
   Project Memory window.
-- In the Chat view: the `/` command and `@` file menus, pasting images, model and effort menus, context and
-  plan-limit figures, and Antigravity and OpenCode conversations.
+- In the Chat view: model and effort menus, context and plan-limit figures, and Antigravity and
+  OpenCode conversations.
 - `list_computers` and `run_on_computer`: a PC can run tasks for a Mac, but agents on it can't send them.
 - cursor-agent doesn't get agterm's MCP server.
 - No mouse reporting to programs (mouse selection always selects), no ligatures, no IME composing

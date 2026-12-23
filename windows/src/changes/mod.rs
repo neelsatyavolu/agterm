@@ -80,7 +80,7 @@ fn native_git() -> Option<&'static PathBuf> {
     .as_ref()
 }
 
-fn git(distro: Option<&str>, dir: &str, args: &[&str]) -> Option<String> {
+pub fn git(distro: Option<&str>, dir: &str, args: &[&str]) -> Option<String> {
     let mut command = match distro {
         Some(distro) => {
             let mut c = Command::new("wsl.exe");

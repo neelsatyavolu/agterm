@@ -26,6 +26,7 @@ pub mod theme;
 pub mod wire;
 pub mod worker;
 pub mod exec;
+pub mod fuzzy;
 pub mod launch;
 pub mod mcp;
 pub mod memory;

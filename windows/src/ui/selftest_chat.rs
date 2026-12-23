@@ -71,8 +71,25 @@ const SAID: &str = "sent from the chat";
 pub fn send_to(app: &mut App, ctx: &egui::Context, tab: usize, text: &str) {
     app.selected = tab;
     app.tabs[tab].chat = Some(Box::default());
-    let press = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
     app.presses.extend([egui::Event::Text(text.into()), press(egui::Key::Enter)]);
+    ctx.request_repaint();
+}
+
+fn press(key: egui::Key) -> egui::Event {
+    egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }
+}
+
+/// Types into the first tab's chat, which opens the `/` or `@` menu.
+pub fn type_in(app: &mut App, ctx: &egui::Context, theme: ThemeId, text: &str) {
+    show(app, theme, false, false);
+    app.presses.push(egui::Event::Text(text.into()));
+    ctx.request_repaint();
+}
+
+/// Fills in the menu's second row.
+pub fn choose_second(app: &mut App, ctx: &egui::Context) {
+    app.settings.theme = ThemeId::Ink;
+    app.presses.extend([press(egui::Key::ArrowDown), press(egui::Key::Tab)]);
     ctx.request_repaint();
 }
 
@@ -102,7 +119,7 @@ pub fn show_wsl(app: &mut App) {
 pub fn is_loading(app: &App) -> bool {
     let live = std::env::var_os("AGTERM_CHAT_LIVE").is_some();
     app.tabs.get(app.selected).is_some_and(|t| t.chat.as_ref().is_some_and(|c| {
-        if live { !c.has_reply("quagga") || t.status == crate::wire::Status::Working } else { (c.fixture.is_some() || t.facts.path.is_some()) && !c.is_loaded() }
+        if live { !c.has_reply("quagga") || t.status == crate::wire::Status::Working } else { ((c.fixture.is_some() || t.facts.path.is_some()) && !c.is_loaded()) || c.menu.is_reading() }
     }))
 }
 

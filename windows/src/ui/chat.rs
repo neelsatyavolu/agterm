@@ -1,6 +1,7 @@
 //! A tab's agent as a chat, as in the Mac app: its conversation, a card when it asks something, and
 //! a composer that types into its terminal. The agent keeps running in the terminal underneath.
 
+use super::chat_menu::{Menu, Picked, Place};
 use super::chat_rows::{self, Opened};
 use super::markdown::{self, font};
 use crate::chat::{self, read::Feed, Block};
@@ -43,6 +44,9 @@ pub struct Subject<'a> {
     pub agent: &'a str,
     pub path: Option<&'a Path>,
     pub cwd: &'a str,
+    /// The home folder the agent runs with, and its WSL distro.
+    pub home: &'a Path,
+    pub distro: Option<&'a str>,
     pub status: Status,
     pub usage: Option<&'a Usage>,
     pub arrows: fn(Key) -> Vec<u8>,
@@ -81,6 +85,7 @@ pub struct Chat {
     to_end: bool,
     /// Enter came in the same frame as text: it's pressed once the text is in the message.
     enter_next: bool,
+    pub menu: Menu,
     /// Shows the start (self-test).
     pub to_start: bool,
 }
@@ -169,8 +174,9 @@ impl Chat {
         self.take_blocks();
         ui.ctx().request_repaint_after(EVERY);
         let mut out = Vec::new();
-        let enter = s.focused && self.take_enter(ui);
+        let mut enter = s.focused && self.take_enter(ui);
         if s.focused {
+            enter = self.menu_keys(ui, &s, enter, repaint);
             self.keys(ui, &s, enter, &mut out);
         }
         if enter {
@@ -186,6 +192,11 @@ impl Chat {
                 self.card(ui, &card, &s, &mut out, p);
             }
             self.status_line(ui, &s, &mut out, p);
+            if self.menu.is_open() {
+                if let Some(Picked::Fill(text) | Picked::Send(text)) = self.menu.show(ui, s.size, p) {
+                    self.fill(ui.ctx(), &s, text);
+                }
+            }
             self.composer(ui, &s, p);
         });
         egui::CentralPanel::default().frame(egui::Frame::NONE).show_inside(&mut child, |ui| self.transcript(ui, &s, p));
@@ -204,6 +215,34 @@ impl Chat {
         now
     }
 
+    /// Keys for the `/` and `@` menu; whether Enter still sends the message.
+    fn menu_keys(&mut self, ui: &Ui, s: &Subject, enter: bool, repaint: &Arc<dyn Fn() + Send + Sync>) -> bool {
+        let caret = egui::TextEdit::load_state(ui.ctx(), composer_id(s.tab)).and_then(|t| t.cursor.char_range()).map(|r| r.primary.index);
+        let place = Place { agent: s.agent.into(), cwd: s.cwd.into(), home: s.home.into(), distro: s.distro.map(String::from) };
+        self.menu.update(&self.draft, caret.unwrap_or(self.draft.chars().count()), &place, repaint);
+        let was_open = self.menu.is_open();
+        match self.menu.keys(ui, enter, &self.draft) {
+            Some(Picked::Fill(text)) => self.fill(ui.ctx(), s, text),
+            Some(Picked::Send(text)) => {
+                self.draft = text;
+                return true;
+            }
+            None => return enter && !was_open,
+        }
+        false
+    }
+
+    /// Puts text in the message box with the caret at its end.
+    fn fill(&mut self, ctx: &egui::Context, s: &Subject, text: String) {
+        let end = egui::text::CCursor::new(text.chars().count());
+        self.draft = text;
+        let id = composer_id(s.tab);
+        let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
+        state.store(ctx, id);
+        ctx.request_repaint();
+    }
+
     /// Sends the message, unless the agent is asking something: Enter there would pick an answer.
     fn send(&mut self, out: &mut Vec<Out>, lines: &impl Fn() -> Vec<String>) {
         if self.draft.trim().is_empty() {
@@ -220,6 +259,11 @@ impl Chat {
     /// Keys that answer or stop the agent rather than going into the message.
     fn keys(&mut self, ui: &Ui, s: &Subject, enter: bool, out: &mut Vec<Out>) {
         let take = |key| ui.input_mut(|i| i.consume_key(Modifiers::NONE, key));
+        // The agent's own key for its permission mode; plain Tab does nothing in the box.
+        if ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::Tab)) {
+            out.push(Out::Press(b"\x1b[Z".to_vec()));
+        }
+        take(Key::Tab);
         if take(Key::Escape) {
             let stop: &[u8] = if s.agent == "grok" && s.status == Status::Working { b"\x03" } else { b"\x1b" };
             out.push(Out::Press(stop.to_vec()));
@@ -354,7 +398,7 @@ impl Chat {
                 ui.label(small(hint, p.fg3()));
             }
             if let Some(mode) = self.mode.as_ref().filter(|_| room > 480.0) {
-                ui.label(small(mode, p.fg3()));
+                ui.label(small(mode, p.fg3())).on_hover_text("Shift+Tab changes it");
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let link = ui.add(egui::Label::new(small("Ctrl+` terminal", p.fg3())).sense(Sense::click())).on_hover_cursor(CursorIcon::PointingHand);
@@ -377,7 +421,7 @@ impl Chat {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     ui.label(egui::RichText::new("›").font(font(s.size, true)).color(p.accent.color()));
-                    let hint = if ui.available_width() > 480.0 { format!("Message {}   Enter to send · Shift+Enter for a new line", s.agent) } else { format!("Message {}", s.agent) };
+                    let hint = if ui.available_width() > 480.0 { format!("Message {}   Enter to send · / for commands · @ for files", s.agent) } else { format!("Message {}", s.agent) };
                     egui::TextEdit::multiline(&mut self.draft)
                         .id(id)
                         .frame(false)
@@ -386,6 +430,7 @@ impl Chat {
                         .text_color(p.fg.color())
                         .hint_text(egui::RichText::new(hint).font(font(s.size, false)).color(p.fg3()))
                         .return_key(egui::KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
+                        .lock_focus(true)
                         .desired_rows(1)
                         .desired_width(f32::INFINITY)
                         .show(ui);

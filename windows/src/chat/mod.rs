@@ -2,7 +2,10 @@
 //! `read` follows the agent's conversation file; `fold` groups it into turns as the Mac app does
 //! (`Sources/AgTermCore/Chat/ChatTurns.swift`).
 
+mod builtins;
 pub mod claude;
+pub mod commands;
+pub mod files;
 pub mod codex;
 pub mod grok;
 pub mod read;

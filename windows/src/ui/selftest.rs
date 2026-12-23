@@ -52,6 +52,9 @@ fn scenes() -> VecDeque<Scene> {
         ("chat-open-paper", |app, _| selftest_chat::show(app, ThemeId::Paper, true, false)),
         // Answers the card with its key, then sends a message to the second tab's agent. Both terminals echo what they get.
         ("chat-answered-ink", |app, _| { selftest_chat::show(app, ThemeId::Ink, false, false); app.presses.push(egui::Event::Text("3".into())); }),
+        ("chat-commands-ink", |app, ctx| selftest_chat::type_in(app, ctx, ThemeId::Ink, "/re")),
+        ("chat-files-paper", |app, ctx| selftest_chat::type_in(app, ctx, ThemeId::Paper, "look at @")),
+        ("chat-file-chosen-ink", |app, ctx| selftest_chat::choose_second(app, ctx)),
         ("chat-refused-ink", |app, ctx| selftest_chat::send_to(app, ctx, 0, "while it asks")),
         ("chat-sent-ink", |app, ctx| selftest_chat::send(app, ctx)),
         ("chat-wsl-ink", |app, _| selftest_chat::show_wsl(app)),

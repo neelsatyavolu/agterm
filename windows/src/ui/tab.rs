@@ -201,7 +201,9 @@ impl Tab {
         let Some(chat) = &mut self.chat else { return false };
         let agent = self.agent.unwrap_or("claude");
         let app_cursor = self.term.mode().contains(alacritty_terminal::term::TermMode::APP_CURSOR);
+        let home = if self.home.as_os_str().is_empty() { crate::claude::home() } else { self.home.clone() };
         let subject = Subject {
+            home: &home, distro: self.profile.wsl_distro(),
             tab: &self.id, agent, path: self.facts.path.as_deref(), cwd: self.cwd.as_deref().unwrap_or_default(), status: self.status,
             usage: self.facts.usage.as_ref(), size, focused: active,
             arrows: if app_cursor { |k| input::key_bytes(k, egui::Modifiers::NONE, true).unwrap_or_default() } else { |k| input::key_bytes(k, egui::Modifiers::NONE, false).unwrap_or_default() },

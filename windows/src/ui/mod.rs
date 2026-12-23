@@ -4,6 +4,7 @@ pub mod app;
 pub mod commands;
 pub mod changes;
 pub mod chat;
+mod chat_menu;
 pub mod chat_rows;
 pub mod facts;
 pub mod finder;
