@@ -20,6 +20,8 @@ name = "agterm_win"
 path = "src/lib.rs"
 
 [dependencies]
+# Running tasks for your Macs (worker.rs); also shipped on its own as agterm-worker.exe.
+agterm-worker = { path = "../windows-worker" }
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
 egui = "0.31"
 alacritty_terminal = "0.25"
@@ -39,6 +41,7 @@ base64 = "0.22"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
+tauri-winrt-notification = "0.7"
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Threading"] }
 
 [target.'cfg(unix)'.dependencies]

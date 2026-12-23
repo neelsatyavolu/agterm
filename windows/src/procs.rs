@@ -82,6 +82,28 @@ pub fn is_running(pid: u32) -> bool {
     system.process(Pid::from_u32(pid)).is_some_and(|p| p.status() != sysinfo::ProcessStatus::Zombie)
 }
 
+/// Whether the process `pid` was started with `argument`.
+pub fn has_argument(pid: u32, argument: &str) -> bool {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let mut system = System::new();
+    let kind = ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always);
+    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), true, kind);
+    system.process(Pid::from_u32(pid)).is_some_and(|p| p.cmd().iter().any(|a| a == argument))
+}
+
+pub fn has_children(pid: u32) -> bool {
+    Snapshot::new().refresh().iter().any(|p| p.parent == Some(pid))
+}
+
+/// Ends a process and everything it started.
+pub fn kill_tree(pid: u32) {
+    #[cfg(windows)]
+    let _ = crate::node::hidden(&mut std::process::Command::new("taskkill")).args(["/F", "/T", "/PID", &pid.to_string()]).output();
+    #[cfg(unix)]
+    let _ = std::process::Command::new("pkill").args(["-P", &pid.to_string()]).output()
+        .and_then(|_| std::process::Command::new("kill").arg(pid.to_string()).output());
+}
+
 /// Every process on the machine, read with sysinfo.
 pub struct Snapshot {
     system: sysinfo::System,

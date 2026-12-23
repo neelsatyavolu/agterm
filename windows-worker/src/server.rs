@@ -33,6 +33,33 @@ pub struct Server {
     pub exe: PathBuf,
 }
 
+/// Listens on IPv6 and IPv4 at the configured port; runs until killed.
+pub fn run() -> Result<(), String> {
+    let dir = config::dir();
+    let config = config::load_or_create(&dir).map_err(|e| e.to_string())?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let server = Arc::new(Server { dir, exe });
+    // On macOS and Linux `[::]` takes IPv4 too and the second bind fails, which is fine.
+    let listeners: Vec<TcpListener> = [format!("[::]:{}", config.port), format!("0.0.0.0:{}", config.port)]
+        .iter()
+        .filter_map(|addr| TcpListener::bind(addr).ok())
+        .collect();
+    if listeners.is_empty() {
+        return Err(format!("port {} is in use; is agterm-worker already running?", config.port));
+    }
+    let threads: Vec<_> = listeners
+        .into_iter()
+        .map(|listener| {
+            let server = server.clone();
+            thread::spawn(move || serve(listener, server))
+        })
+        .collect();
+    for thread in threads {
+        let _ = thread.join();
+    }
+    Ok(())
+}
+
 /// Serves connections from `listener` until it fails.
 pub fn serve(listener: TcpListener, server: Arc<Server>) -> io::Result<()> {
     for stream in listener.incoming() {

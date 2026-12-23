@@ -12,13 +12,16 @@ fn size_from_env() -> [f32; 2] {
 }
 
 fn main() -> eframe::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(status) = agterm_win::worker::run_if_asked(&args) {
+        std::process::exit(status);
+    }
     // A self-test keeps its own state unless told otherwise, so it never touches your tabs.
     if let Some(dir) = std::env::var_os("AGTERM_SELFTEST").filter(|d| !d.is_empty()) {
         if std::env::var_os("AGTERM_STATE_DIR").is_none() {
             std::env::set_var("AGTERM_STATE_DIR", std::path::Path::new(&dir).join("state"));
         }
     }
-    let args: Vec<String> = std::env::args().collect();
     agterm_win::update::wait_for_old_version(&args);
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png")).ok();
     let mut viewport = egui::ViewportBuilder::default()

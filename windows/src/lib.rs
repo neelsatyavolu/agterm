@@ -18,6 +18,7 @@ pub mod status;
 pub mod term;
 pub mod theme;
 pub mod wire;
+pub mod worker;
 pub mod exec;
 pub mod launch;
 pub mod mcp;

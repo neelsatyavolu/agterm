@@ -62,6 +62,14 @@ pub fn load_or_create(dir: &std::path::Path) -> io::Result<Config> {
     }
 }
 
+/// `load_or_create`, but a new one listens on `port`.
+pub fn load_or_create_on(dir: &std::path::Path, port: u16) -> io::Result<Config> {
+    if !file(dir).exists() {
+        save(dir, &Config { secret: crypto::new_secret(), port })?;
+    }
+    load(dir)
+}
+
 /// The saved settings; an error if there are none yet.
 pub fn load(dir: &std::path::Path) -> io::Result<Config> {
     parse(&fs::read(file(dir))?)
