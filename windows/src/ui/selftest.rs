@@ -1,12 +1,16 @@
 //! `AGTERM_SELFTEST=<dir>`: opens tabs for the profiles in AGTERM_SELFTEST_PROFILES (ids, comma
 //! separated; default: every native profile; name a WSL distro to test in it), types a few checks into
-//! each, calls the consult socket, screenshots every tab in Ink and the first in Paper, writes
+//! each, calls agterm's socket, screenshots every tab and each part of the window (`scenes`), writes
 //! report.json and quits. It uses a private state folder unless AGTERM_STATE_DIR is set.
 
 use super::app::App;
+use super::keys::Command;
+use super::settings::Page;
+use crate::panes::Axis;
 use crate::rpc;
 use crate::theme::ThemeId;
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -22,6 +26,62 @@ pub struct SelfTest {
     /// The MCP check's output once it has finished.
     mcp_check: Option<Arc<Mutex<Option<String>>>>,
     pub theme: Option<ThemeId>,
+    scenes: VecDeque<Scene>,
+    scene: &'static str,
+}
+
+/// A screenshot's name, and what puts the window in the state it shows.
+type Scene = (&'static str, fn(&mut App, &egui::Context));
+
+fn settings_page(app: &mut App, page: Page) {
+    app.finder = None;
+    app.settings_open = true;
+    app.settings_page = page;
+}
+
+fn scenes() -> VecDeque<Scene> {
+    VecDeque::from([
+        ("tab-1-paper", (|app, _| { app.selected = 0; app.settings.theme = ThemeId::Paper; }) as fn(&mut App, &egui::Context)),
+        ("settings-general-paper", |app, _| settings_page(app, Page::General)),
+        ("settings-appearance-paper", |app, _| settings_page(app, Page::Appearance)),
+        ("settings-agents-ink", |app, _| { app.settings.theme = ThemeId::Ink; settings_page(app, Page::Agents); }),
+        ("settings-computers-ink", |app, _| settings_page(app, Page::Computers)),
+        // Starts the worker in this run's own folder and port; `finish` stops it.
+        ("settings-tasks-on-ink", |app, _| { app.settings.run_tasks = true; app.services.tasks.turn(true); }),
+        ("settings-update-ink", |app, _| {
+            settings_page(app, Page::General);
+            let notes = "- Added: agterm for Windows updates itself.\n- Fixed: a long message from another agent arrives in one piece.";
+            app.services.updater.set(crate::update::State::Available(crate::update::feed::Release {
+                version: "9.9.9".into(), url: String::new(), size: 1, sha256: String::new(), notes: notes.into(),
+            }));
+        }),
+        ("finder-ink", |app, ctx| { app.settings_open = false; app.run(ctx, Command::Finder); }),
+        ("finder-paper", |app, _| {
+            app.settings.theme = ThemeId::Paper;
+            if let Some(f) = &mut app.finder { f.query = "split".into(); }
+        }),
+        ("search-paper", |app, ctx| {
+            app.finder = None;
+            app.run(ctx, Command::Find);
+            if let Some(s) = &mut app.search { s.query = "e".into(); }
+        }),
+        ("split-ink", |app, ctx| {
+            app.search = None;
+            app.settings.theme = ThemeId::Ink;
+            app.run(ctx, Command::Split(Axis::Columns));
+            app.run(ctx, Command::Split(Axis::Rows));
+        }),
+        ("many-tabs-paper", |app, ctx| {
+            app.settings.theme = ThemeId::Paper;
+            app.run(ctx, Command::CloseTab);
+            for _ in 0..7 { app.run(ctx, Command::NewTab); }
+        }),
+        ("reopened-ink", |app, ctx| {
+            app.settings.theme = ThemeId::Ink;
+            app.run(ctx, Command::ReopenTab);
+            app.services.problems.push("This is how a problem shows: couldn't start Ubuntu: the distro is being updated".into());
+        }),
+    ])
 }
 
 impl SelfTest {
@@ -29,7 +89,7 @@ impl SelfTest {
         let dir = PathBuf::from(std::env::var_os("AGTERM_SELFTEST").filter(|d| !d.is_empty())?);
         let _ = std::fs::create_dir_all(&dir);
         let now = Instant::now();
-        Some(SelfTest { dir, started: now, stage: 0, stage_at: now, shot: 0, pending_shots: 0, rpc: Arc::new(Mutex::new(json!({}))), mcp_check: None, theme: Some(ThemeId::Ink) })
+        Some(SelfTest { dir, started: now, stage: 0, stage_at: now, shot: 0, pending_shots: 0, rpc: Arc::new(Mutex::new(json!({}))), mcp_check: None, theme: Some(ThemeId::Ink), scenes: scenes(), scene: "" })
     }
 
     fn wait(&self, secs: f32) -> bool {
@@ -104,24 +164,19 @@ impl SelfTest {
                 self.stage = 3;
                 self.stage_at = Instant::now();
             }
-            5 if self.pending_shots == 0 => {
-                app.selected = 0;
-                app.settings.theme = ThemeId::Paper;
-                self.next();
+            5 if self.pending_shots == 0 => match self.scenes.pop_front() {
+                Some((name, set_up)) => {
+                    set_up(app, ctx);
+                    self.scene = name;
+                    self.next();
+                }
+                None => self.finish(app, ctx, "ok"),
+            },
+            6 if app.services.tasks.state().busy => {}
+            6 if self.wait(0.8) => {
+                self.request(ctx, format!("{}.png", self.scene));
+                self.stage = 5;
             }
-            6 if self.wait(1.0) => {
-                self.request(ctx, "tab-1-paper.png".into());
-                self.next();
-            }
-            7 if self.wait(1.0) && self.pending_shots == 0 => {
-                app.settings_open = true;
-                self.next();
-            }
-            8 if self.wait(1.0) => {
-                self.request(ctx, "settings-paper.png".into());
-                self.next();
-            }
-            9 if self.wait(1.0) && self.pending_shots == 0 => self.finish(app, ctx, "ok"),
             _ => {}
         }
     }
@@ -173,6 +228,7 @@ impl SelfTest {
             "status": t.status.wire(), "conversation": t.conversation, "branch": t.branch, "shell_pid": t.term.pid,
             "processes": t.pids.len(), "screen": t.term.screen_lines().into_iter().filter(|l| !l.is_empty()).collect::<Vec<_>>(),
         })).collect();
+        let tasks = app.services.tasks.state();
         let report = json!({
             "result": result,
             "seconds": self.started.elapsed().as_secs_f32(),
@@ -187,8 +243,10 @@ impl SelfTest {
             "mcp_check": self.mcp_check.as_ref().and_then(|c| c.lock().unwrap().clone()).map(|t| t.lines().map(String::from).collect::<Vec<_>>()),
             "wsl_node": *app.services.machines.wsl_node.lock().unwrap(),
             "bin": std::fs::read_dir(&app.services.setup.bin).map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>()).unwrap_or_default(),
+            "tasks": {"running": tasks.running, "code": tasks.code.is_some(), "error": tasks.error},
             "problems": app.services.problems,
         });
+        crate::worker::disable();
         let _ = std::fs::write(self.dir.join("report.json"), serde_json::to_vec_pretty(&report).unwrap_or_default());
         println!("selftest: {result}, report in {}", self.dir.join("report.json").display());
         self.stage = usize::MAX;

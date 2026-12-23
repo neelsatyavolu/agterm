@@ -119,6 +119,8 @@ impl Tab {
             self.signals.last_seen = Some(now);
         }
         self.signals.last_output = self.term.last_output;
+        self.signals.last_input = *self.term.last_input.lock().unwrap();
+        self.signals.last_resize = self.term.last_resize;
         self.signals.prompt_visible = self.agent.is_some() && prompt::is_visible(&self.term.screen_lines());
         if status::is_working(&self.signals, now) {
             self.signals.last_working = Some(now);
@@ -149,7 +151,20 @@ impl Tab {
             name: self.name.clone(),
             title: Some(self.title()),
             cwd: self.cwd.clone(),
+            agent: self.agent.map(String::from),
+            conversation: self.conversation.clone(),
         }
+    }
+}
+
+/// The line that brings back the conversation a saved tab had, if its agent can do that.
+pub fn resume_line(saved: &SavedTab) -> Option<String> {
+    let id = saved.conversation.as_deref().filter(|c| c.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))?;
+    match saved.agent.as_deref()? {
+        "claude" => Some(format!("claude --resume {id}")),
+        "codex" => Some(format!("codex resume {id}")),
+        "grok" => Some(format!("grok --resume {id}")),
+        _ => None,
     }
 }
 
@@ -167,6 +182,17 @@ pub fn clean_title(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resumes_a_conversation() {
+        let saved = |agent: &str, id: &str| SavedTab {
+            id: "t".into(), profile: "cmd".into(), name: None, title: None, cwd: None,
+            agent: Some(agent.into()), conversation: Some(id.into()),
+        };
+        assert_eq!(resume_line(&saved("codex", "0198-ab")).as_deref(), Some("codex resume 0198-ab"));
+        assert_eq!(resume_line(&saved("claude", "x; rm -rf /")), None, "the id is typed into a shell");
+        assert_eq!(resume_line(&saved("amp", "1")), None);
+    }
 
     #[test]
     fn cleans_shell_titles() {

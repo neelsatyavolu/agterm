@@ -2,14 +2,17 @@
 //! the local socket for agents, the tab poller, the Teams account and My machines.
 
 use super::poller::Poller;
+use super::tasks::Tasks;
 use crate::board::BoardFile;
 use crate::handlers::Handlers;
 use crate::hub::Hub;
+use crate::notify::Notifier;
 use crate::persist::Settings;
 use crate::profiles::Profile;
 use crate::shims::{self, TabSetup};
 use crate::teams::account::Account;
 use crate::teams::machines::Machines;
+use crate::update::Updater;
 use crate::wsl::scripts::{self, WindowsServer};
 use crate::{answer, node, paths, rpc};
 use std::path::PathBuf;
@@ -20,6 +23,9 @@ pub struct Services {
     pub poller: Arc<Poller>,
     pub account: Arc<Account>,
     pub machines: Arc<Machines>,
+    pub notifier: Notifier,
+    pub updater: Arc<Updater>,
+    pub tasks: Tasks,
     pub setup: TabSetup,
     pub node: Option<PathBuf>,
     pub bundle: bool,
@@ -80,6 +86,9 @@ pub fn start(repaint: Arc<dyn Fn() + Send + Sync>, settings: &Settings, profiles
     if let Err(e) = rpc::serve(&setup.socket, handler) {
         problems.push(format!("Couldn't open agterm's socket {}: {e}", setup.socket));
     }
+    let notifier = Notifier::new(repaint.clone());
+    let updater = Updater::start(settings.check_updates, repaint.clone());
+    let tasks = Tasks::start(settings.run_tasks, repaint.clone());
     let poller = Poller::start(repaint);
-    Services { hub, poller, account, machines, setup, node, bundle: bundle.is_some(), problems }
+    Services { hub, poller, account, machines, notifier, updater, tasks, setup, node, bundle: bundle.is_some(), problems }
 }

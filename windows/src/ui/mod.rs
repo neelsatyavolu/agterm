@@ -1,8 +1,12 @@
 //! The egui app.
 
 pub mod app;
+pub mod commands;
+pub mod finder;
+pub mod icons;
 pub mod keys;
 pub mod poller;
+pub mod search;
 pub mod selftest;
 pub mod selftest_script;
 pub mod services;
@@ -10,6 +14,7 @@ pub mod settings;
 pub mod style;
 pub mod tab;
 pub mod tabbar;
+pub mod tasks;
 
 use crate::term::backend::Terminal;
 use crate::term::input;

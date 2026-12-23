@@ -24,6 +24,8 @@ pub mod launch;
 pub mod mcp;
 pub mod memory;
 pub mod node;
+pub mod notify;
+pub mod panes;
 pub mod procs;
 pub mod claude;
 pub mod shims;

@@ -13,7 +13,7 @@ use alacritty_terminal::tty;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 pub const SCROLLBACK: usize = 10_000;
@@ -53,6 +53,10 @@ pub struct Terminal {
     pub title: Option<String>,
     pub exited: bool,
     pub last_output: Option<Instant>,
+    /// When you (or a peer's message) last typed into it, and when it was last resized: output
+    /// right after either is an echo or a redraw, not work.
+    pub last_input: Arc<Mutex<Option<Instant>>>,
+    pub last_resize: Option<Instant>,
     pub cols: usize,
     pub lines: usize,
     cell: (u16, u16),
@@ -82,7 +86,7 @@ impl Terminal {
         let event_loop = EventLoop::new(term.clone(), proxy, pty, true, false)?;
         let sender = event_loop.channel();
         event_loop.spawn();
-        Ok(Terminal { term, sender, events: rx, pid, title: None, exited: false, last_output: None, cols, lines, cell: (8, 16) })
+        Ok(Terminal { term, sender, events: rx, pid, title: None, exited: false, last_output: None, last_input: Arc::default(), last_resize: None, cols, lines, cell: (8, 16) })
     }
 
     /// Writes bytes to the program, as if typed.
@@ -115,6 +119,7 @@ impl Terminal {
             term.scroll_display(Scroll::Bottom);
             term.selection = None;
         }
+        *self.last_input.lock().unwrap() = Some(Instant::now());
         self.write(bytes);
     }
 
@@ -156,6 +161,7 @@ impl Terminal {
         self.cols = cols;
         self.lines = lines;
         self.cell = cell;
+        self.last_resize = Some(Instant::now());
         let size = WindowSize { num_lines: lines as u16, num_cols: cols as u16, cell_width: cell.0, cell_height: cell.1 };
         let _ = self.sender.send(Msg::Resize(size));
         self.term.lock().resize(TermSize::new(cols, lines));
@@ -176,6 +182,48 @@ impl Terminal {
             return;
         }
         term.scroll_display(Scroll::Delta(lines));
+    }
+
+    pub fn scroll_view(&self, to: Scroll) {
+        self.term.lock().scroll_display(to);
+    }
+
+    /// Tells a program that asked for the mouse about it; false when none did.
+    pub fn report_mouse(&self, button: u8, line: usize, col: usize, pressed: bool) -> bool {
+        let mode = self.mode();
+        if !mode.intersects(TermMode::MOUSE_MODE) {
+            return false;
+        }
+        if mode.contains(TermMode::SGR_MOUSE) {
+            self.write(format!("\x1b[<{button};{};{}{}", col + 1, line + 1, if pressed { 'M' } else { 'm' }).into_bytes());
+        } else if line < 223 && col < 223 {
+            let button = if pressed { button } else { 3 };
+            self.write(vec![0x1b, b'[', b'M', 32 + button, 33 + col as u8, 33 + line as u8]);
+        }
+        true
+    }
+
+    /// The web address under a viewport cell.
+    pub fn link_at(&self, line: usize, col: usize) -> Option<String> {
+        let point = self.point(line, col);
+        let term = self.term.lock();
+        if let Some(link) = term.grid()[point].hyperlink() {
+            return Some(link.uri().to_string());
+        }
+        let (start, end) = (term.line_search_left(point), term.line_search_right(point));
+        let (mut text, mut at) = (String::new(), 0);
+        for cell in term.grid().iter_from(Point::new(start.line, start.column)) {
+            if cell.point == point {
+                at = text.len();
+            }
+            text.push(cell.c);
+            if cell.point >= end {
+                break;
+            }
+        }
+        // iter_from starts after its point, so the first cell is read on its own.
+        let first = term.grid()[start].c;
+        url_around(&format!("{first}{text}"), if point == start { 0 } else { at + first.len_utf8() })
     }
 
     /// A viewport cell (line from the top of the screen) as a grid point.
@@ -215,6 +263,17 @@ impl Terminal {
     }
 }
 
+/// The http(s) address in `text` that covers byte `at`, without punctuation that ends a sentence.
+fn url_around(text: &str, at: usize) -> Option<String> {
+    let starts = text.match_indices("http://").chain(text.match_indices("https://")).map(|(i, _)| i);
+    starts.filter(|s| *s <= at).max().and_then(|start| {
+        let rest = &text[start..];
+        let end = rest.find(|c: char| c.is_whitespace() || c == '\0' || "\"'<>`│".contains(c)).unwrap_or(rest.len());
+        let url = rest[..end].trim_end_matches(['.', ',', ';', ':', ')', ']', '!', '?']);
+        (at < start + url.len()).then(|| url.to_string())
+    })
+}
+
 /// The last `count` lines with text, scrollback included, blank lines after them left out.
 pub fn recent_text<T>(term: &Term<T>, count: usize) -> String {
     let grid = term.grid();
@@ -243,6 +302,15 @@ mod tests {
     use super::*;
     use alacritty_terminal::event::VoidListener;
     use alacritty_terminal::vte::ansi::Processor;
+
+    #[test]
+    fn finds_the_address_under_the_mouse() {
+        let text = "see https://agterm.dev/x?a=1, or (http://localhost:3000).";
+        assert_eq!(url_around(text, 10).as_deref(), Some("https://agterm.dev/x?a=1"));
+        assert_eq!(url_around(text, 40).as_deref(), Some("http://localhost:3000"));
+        assert_eq!(url_around(text, 0), None);
+        assert_eq!(url_around(text, 30), None);
+    }
 
     #[test]
     fn recent_text_reads_scrollback_and_skips_the_empty_bottom() {

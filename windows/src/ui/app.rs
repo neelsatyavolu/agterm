@@ -1,13 +1,19 @@
 //! The window: tab strip on top, the selected tab's terminal below, the settings window.
 
-use super::keys::{self, Command};
+use super::finder::{self, Finder, Outcome};
+use super::keys;
+use super::search::Search;
 use super::selftest::SelfTest;
 use super::services::{self, Services};
 use super::tab::Tab;
 use super::{poller::Watch, settings, style, tabbar};
+use crate::agents::{self, AgentKind};
 use crate::hub::UiRequest;
-use crate::persist::{self, Settings, DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE};
+use crate::panes::{self, Node};
+use crate::persist::{self, SavedTab, Settings};
 use crate::profiles::{self, Profile};
+use crate::update::State as UpdateState;
+use crate::wire::Status;
 use crate::term::render;
 use crate::theme::{palette, ThemeId};
 use crate::paths;
@@ -23,13 +29,24 @@ pub struct App {
     pub(crate) services: Services,
     pub(crate) renaming: Option<(usize, String)>,
     pub(crate) settings_open: bool,
+    pub(crate) settings_page: settings::Page,
+    pub(crate) splits: Vec<Node>,
+    /// Closed tabs, oldest first, to reopen.
+    pub(crate) closed: Vec<SavedTab>,
+    pub(crate) finder: Option<Finder>,
+    pub(crate) search: Option<Search>,
+    /// The agents installed on this PC, for the new-tab menu.
+    pub(crate) agents: Vec<&'static AgentKind>,
     pub(crate) selftest: Option<SelfTest>,
-    repaint: Arc<dyn Fn() + Send + Sync>,
+    strip: tabbar::Strip,
+    /// Whether agterm is the window you're using.
+    window_focused: bool,
+    pub(crate) repaint: Arc<dyn Fn() + Send + Sync>,
     applied_theme: Option<ThemeId>,
     last_refresh: Instant,
     last_saved: Option<persist::State>,
     window_title: String,
-    next_number: u64,
+    pub(crate) next_number: u64,
 }
 
 impl App {
@@ -41,6 +58,7 @@ impl App {
         let profiles = profiles::discover();
         let services = services::start(repaint.clone(), &state.settings, &profiles);
         let selftest = SelfTest::from_env();
+        let agents = agents::installed(&services.setup.bin, profiles.iter().any(|p| p.wsl_distro().is_some()));
         let mut app = App {
             profiles,
             tabs: Vec::new(),
@@ -49,7 +67,15 @@ impl App {
             services,
             renaming: None,
             settings_open: false,
+            settings_page: settings::Page::General,
+            splits: Vec::new(),
+            closed: Vec::new(),
+            finder: None,
+            search: None,
+            agents,
             selftest,
+            strip: tabbar::Strip::default(),
+            window_focused: true,
             repaint,
             applied_theme: None,
             last_refresh: Instant::now() - Duration::from_secs(1),
@@ -63,9 +89,15 @@ impl App {
         if app.selftest.is_none() {
             for saved in &state.tabs {
                 if let Some(profile) = app.profiles.iter().find(|p| p.id == saved.profile).cloned() {
-                    app.open_tab(profile, Some(saved));
+                    if app.open_tab(profile, Some(saved)) {
+                        if let Some(tab) = app.tabs.last_mut() {
+                            tab.pending_command = super::tab::resume_line(saved);
+                        }
+                    }
                 }
             }
+            let open: Vec<&str> = app.tabs.iter().map(|t| t.id.as_str()).collect();
+            app.splits = panes::prune(state.splits.clone(), &open);
             app.selected = state.selected.min(app.tabs.len().saturating_sub(1));
         }
         if app.tabs.is_empty() && app.selftest.is_none() {
@@ -74,70 +106,21 @@ impl App {
         app
     }
 
-    pub(crate) fn default_profile(&self) -> Option<Profile> {
-        let wanted = self.settings.default_profile.as_ref();
-        wanted.and_then(|id| self.profiles.iter().find(|p| &p.id == id)).or(self.profiles.first()).cloned()
-    }
-
-    pub(crate) fn new_tab(&mut self, profile_id: Option<&str>) {
-        let profile = profile_id.and_then(|id| self.profiles.iter().find(|p| p.id == id).cloned()).or_else(|| self.default_profile());
-        if let Some(profile) = profile {
-            if self.open_tab(profile, None) {
-                self.selected = self.tabs.len() - 1;
-            }
-        }
-    }
-
-    fn open_tab(&mut self, profile: Profile, saved: Option<&persist::SavedTab>) -> bool {
-        if let Some(distro) = profile.wsl_distro() {
-            self.services.check_wsl_node(distro);
-        }
-        self.next_number += 1;
-        match Tab::open(profile.clone(), saved, &self.services.setup, self.next_number, self.repaint.clone()) {
-            Ok(tab) => {
-                self.tabs.push(tab);
-                true
-            }
-            Err(e) => {
-                self.services.problems.push(format!("Couldn't start {}: {e}", profile.name));
-                false
-            }
-        }
-    }
-
-    fn close_tab(&mut self, i: usize) {
-        if i < self.tabs.len() {
-            self.tabs.remove(i);
-            if self.selected >= self.tabs.len() || (i < self.selected) {
-                self.selected = self.selected.saturating_sub(1);
-            }
-            self.renaming = None;
-        }
-    }
-
-    fn run(&mut self, ctx: &egui::Context, command: Command) {
-        let n = self.tabs.len();
-        match command {
-            Command::NewTab => self.new_tab(None),
-            Command::CloseTab => self.close_tab(self.selected),
-            Command::NextTab if n > 0 => self.selected = (self.selected + 1) % n,
-            Command::PrevTab if n > 0 => self.selected = (self.selected + n - 1) % n,
-            Command::SelectTab(i) => self.selected = if i == 8 { n.saturating_sub(1) } else { i.min(n.saturating_sub(1)) },
-            Command::Copy(text) => ctx.copy_text(text),
-            Command::FontBigger => self.settings.font_size = (self.settings.font_size + 1.0).min(MAX_FONT_SIZE),
-            Command::FontSmaller => self.settings.font_size = (self.settings.font_size - 1.0).max(MIN_FONT_SIZE),
-            Command::FontReset => self.settings.font_size = DEFAULT_FONT_SIZE,
-            Command::Settings => self.settings_open = !self.settings_open,
-            _ => {}
-        }
-    }
-
     /// Twice a second: the poller's findings into each tab, then the snapshot for consult.
     fn refresh(&mut self) {
         let now = Instant::now();
         let found = self.services.poller.found.lock().unwrap().clone();
-        for (i, tab) in self.tabs.iter_mut().enumerate() {
-            tab.refresh(found.get(&tab.id), i == self.selected, now);
+        let seen: Vec<bool> = self.tabs.iter().map(|t| self.window_focused && self.is_visible(&t.id)).collect();
+        let mut news = Vec::new();
+        for (tab, seen) in self.tabs.iter_mut().zip(seen) {
+            let before = tab.status;
+            tab.refresh(found.get(&tab.id), seen, now);
+            if tab.status != before && !seen {
+                news.push((tab.id.clone(), tab.title(), tab.folder(), tab.status));
+            }
+        }
+        for (id, title, folder, status) in news {
+            self.tell(&id, &title, folder, status);
         }
         *self.services.poller.watch.lock().unwrap() = self
             .tabs
@@ -146,6 +129,22 @@ impl App {
             .collect();
         let links: HashMap<_, _> = self.tabs.iter().map(|t| (t.id.clone(), t.term.link())).collect();
         self.services.hub.update(self.tabs.iter().map(Tab::info).collect(), links);
+    }
+
+    /// A notification for an agent that finished or needs you in a tab you aren't looking at.
+    fn tell(&mut self, id: &str, title: &str, folder: Option<String>, status: Status) {
+        let what = match status {
+            Status::NeedsYou if self.settings.notify_attention => "Needs your attention",
+            Status::Done if self.settings.notify_complete => "Finished",
+            _ => return,
+        };
+        if self.selftest.is_some() {
+            return;
+        }
+        let body = folder.map(|f| format!("{what} · {f}")).unwrap_or_else(|| what.into());
+        if let Err(e) = self.services.notifier.show(title, &body, id, self.settings.notify_sound) {
+            eprintln!("agterm: {e}");
+        }
     }
 
     /// What agents asked the window for (open_tab, close_tab, notify_user).
@@ -160,7 +159,9 @@ impl App {
                     }
                     None => Err("That tab just closed.".into()),
                 },
-                UiRequest::Notify { .. } => Err("Notifications aren't in agterm for Windows yet.".into()),
+                UiRequest::Notify { tab_id, title, message } => {
+                    self.services.notifier.show(&title, &message, &tab_id, self.settings.notify_sound).map(|()| tab_id)
+                }
             };
             self.refresh();
             let _ = reply.send(answer);
@@ -170,7 +171,7 @@ impl App {
     /// A tab like the agent's own, at the end of the strip; you stay where you are unless it asked for focus.
     fn open_for_agent(&mut self, like: &str, cwd: String, command: Option<String>, title: Option<String>, focus: bool) -> Result<String, String> {
         let profile = self.tabs.iter().find(|t| t.id == like).map(|t| t.profile.clone()).ok_or("Your tab just closed.")?;
-        let saved = persist::SavedTab { id: uuid::Uuid::new_v4().to_string(), profile: profile.id.clone(), name: title, title: None, cwd: Some(cwd) };
+        let saved = persist::SavedTab { id: uuid::Uuid::new_v4().to_string(), profile: profile.id.clone(), name: title, title: None, cwd: Some(cwd), agent: None, conversation: None };
         if !self.open_tab(profile, Some(&saved)) {
             return Err(self.services.problems.last().cloned().unwrap_or_default());
         }
@@ -184,7 +185,7 @@ impl App {
     }
 
     pub(crate) fn state(&self) -> persist::State {
-        persist::State { settings: self.settings.clone(), tabs: self.tabs.iter().map(Tab::saved).collect(), selected: self.selected }
+        persist::State { settings: self.settings.clone(), tabs: self.tabs.iter().map(Tab::saved).collect(), selected: self.selected, splits: self.splits.clone() }
     }
 
     fn save_if_changed(&mut self) {
@@ -208,32 +209,184 @@ impl App {
             teams_error: self.services.account.last_error.lock().unwrap().clone(),
             node: self.services.node.as_ref().map(|n| n.display().to_string()),
             bundle: self.services.bundle,
-            socket: &self.services.setup.socket,
             wsl_node: self.services.machines.wsl_node.lock().unwrap().iter().map(|(k, v)| (k.clone(), *v)).collect(),
+            update: self.services.updater.state(),
+            tasks: &self.services.tasks,
         };
         let mut actions = Vec::new();
-        let mut open = self.settings_open;
-        settings::show(ctx, &mut open, &mut self.settings, p, facts, &mut actions);
-        self.settings_open = open;
+        self.settings_open = settings::show(ctx, &mut self.settings_page, &mut self.settings, p, facts, &mut actions);
         for action in actions {
-            match action {
-                settings::Action::SignIn => {
-                    let repaint = self.repaint.clone();
-                    let machines = self.services.machines.clone();
-                    self.services.account.start_linking(move |_, _| {
-                        machines.report();
-                        repaint();
-                    });
-                }
-                settings::Action::CancelLinking => self.services.account.cancel_linking(),
-                settings::Action::SignOut => self.services.account.sign_out(),
-            }
+            self.settings_action(ctx, action);
         }
+    }
+
+    fn settings_action(&mut self, ctx: &egui::Context, action: settings::Action) {
+        use settings::Action;
+        match action {
+            Action::SignIn => {
+                let repaint = self.repaint.clone();
+                let machines = self.services.machines.clone();
+                self.services.account.start_linking(move |_, _| {
+                    machines.report();
+                    repaint();
+                });
+            }
+            Action::CancelLinking => self.services.account.cancel_linking(),
+            Action::SignOut => self.services.account.sign_out(),
+            Action::CheckForUpdates => self.services.updater.check_in_background(),
+            Action::InstallUpdate(release) => self.services.updater.install(release),
+            Action::RunTasks(on) => {
+                self.settings.run_tasks = on;
+                self.services.tasks.turn(on);
+            }
+            Action::NewPairingCode => self.services.tasks.new_code(),
+            Action::Copy(text) => ctx.copy_text(text),
+        }
+    }
+
+    /// The settings other parts read, kept in step with them.
+    fn apply_settings(&mut self) {
         if let crate::teams::account::State::SignedIn { name, email } = self.services.account.state() {
             self.settings.teams_name = Some(name);
             self.settings.teams_email = email;
         }
         self.services.machines.set_enabled(self.settings.connect_machines);
+        self.services.updater.automatic.store(self.settings.check_updates, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The selected tab, or the split it's in.
+    fn terminals(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, to_terminal: bool) {
+        let p = palette(self.settings.theme);
+        let area = ui.max_rect();
+        let Some(selected) = self.tabs.get(self.selected).map(|t| t.id.clone()) else {
+            ui.centered_and_justified(|ui| ui.label(egui::RichText::new("No tabs open. Press Ctrl+T for a new one.").color(p.fg3())));
+            return;
+        };
+        let split = self.visible_split().cloned();
+        let (rects, dividers) = split.as_ref().map(|s| s.layout(area)).unwrap_or_else(|| (vec![(selected.clone(), area)], Vec::new()));
+        let mut focus = None;
+        let mut closed_search = false;
+        for (id, rect) in rects {
+            let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else { continue };
+            let here = id == selected;
+            let search = self.search.as_mut().filter(|_| here);
+            let none = Vec::new();
+            let (matches, current) = match search {
+                Some(s) => {
+                    s.update(&id, &tab.term);
+                    (&s.matches, s.current)
+                }
+                None => (&none, None),
+            };
+            let view = render::View { id: render::view_id(&id), focused: here && to_terminal && self.window_focused, font_size: self.settings.font_size, matches, current };
+            let out = render::show(ui, rect, &mut tab.term, p, view);
+            if let Some(text) = out.copy {
+                ctx.copy_text(text);
+            }
+            if out.paste {
+                super::clipboard_paste(ctx, &tab.term);
+            }
+            if out.clicked {
+                focus = Some(id.clone());
+            }
+            if here && split.is_some() {
+                let line = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 2.0));
+                ui.painter().rect_filled(line, 0.0, p.accent.color());
+            }
+            if let Some(search) = self.search.as_mut().filter(|_| here) {
+                closed_search = !search.show(ctx, p, rect, &tab.term);
+            }
+        }
+        if closed_search {
+            self.search = None;
+        }
+        self.drag_dividers(ui, split, &selected, dividers);
+        if let Some(id) = focus {
+            self.select_id(&id);
+            if let Some(search) = &mut self.search {
+                search.focused = false;
+            }
+        }
+    }
+
+    fn drag_dividers(&mut self, ui: &mut egui::Ui, split: Option<Node>, selected: &str, dividers: Vec<panes::Divider>) {
+        let Some(split) = split else { return };
+        let p = palette(self.settings.theme);
+        for divider in dividers {
+            let (cursor, grab) = match divider.axis {
+                panes::Axis::Columns => (egui::CursorIcon::ResizeHorizontal, egui::vec2(4.0, 0.0)),
+                panes::Axis::Rows => (egui::CursorIcon::ResizeVertical, egui::vec2(0.0, 4.0)),
+            };
+            let response = ui.interact(divider.line.expand2(grab), ui.id().with(("divider", &divider.path)), egui::Sense::drag()).on_hover_cursor(cursor);
+            let color = if response.hovered() || response.dragged() { p.accent.color() } else { p.fg.over(p.bg, 0.16) };
+            ui.painter().rect_filled(divider.line, 0.0, color);
+            let Some(at) = response.interact_pointer_pos().filter(|_| response.dragged()) else { continue };
+            let ratio = match divider.axis {
+                panes::Axis::Columns => (at.x - divider.whole.left()) / divider.whole.width(),
+                panes::Axis::Rows => (at.y - divider.whole.top()) / divider.whole.height(),
+            };
+            let resized = split.clone().with_ratio(&divider.path, ratio);
+            if let Some(place) = self.splits.iter_mut().find(|s| s.contains(selected)) {
+                *place = resized;
+            }
+        }
+    }
+
+    fn finder(&mut self, ctx: &egui::Context) {
+        let Some(mut finder) = self.finder.take() else { return };
+        let items = self.finder_items();
+        match finder::show(ctx, palette(self.settings.theme), &mut finder, items) {
+            Outcome::Open => self.finder = Some(finder),
+            Outcome::Closed => {}
+            Outcome::Chosen(command) => self.run(ctx, command),
+        }
+    }
+
+    /// Tabs whose shell ended are gone; false when that was the last one.
+    fn drop_exited(&mut self) -> bool {
+        while let Some(i) = self.tabs.iter().position(|t| t.term.exited) {
+            let tab = self.tabs.remove(i);
+            self.forget_tab(i, &tab.id);
+        }
+        !self.tabs.is_empty() || self.selftest.is_some()
+    }
+
+    fn strip_action(&mut self, ctx: &egui::Context, action: tabbar::Action) {
+        match action {
+            tabbar::Action::Select(i) => self.selected = i,
+            tabbar::Action::Close(i) => self.close_tab(i),
+            tabbar::Action::StartRename(i) => self.renaming = self.tabs.get(i).map(|t| (i, t.title())),
+            tabbar::Action::Move(from, to) => self.move_tab(from, to),
+            tabbar::Action::OpenHere(i) => {
+                self.selected = i;
+                let profile = self.tabs.get(i).map(|t| t.profile.id.clone());
+                self.new_tab(profile.as_deref());
+            }
+            tabbar::Action::Copy(text) => ctx.copy_text(text),
+            tabbar::Action::Run(command) => self.run(ctx, command),
+            tabbar::Action::ShowUpdate => {
+                self.settings_open = true;
+                self.settings_page = settings::Page::General;
+            }
+        }
+    }
+
+    /// Problems agterm ran into, until you dismiss them.
+    fn problems(&mut self, ctx: &egui::Context) {
+        let p = palette(self.settings.theme);
+        let Some(problem) = self.services.problems.first().cloned() else { return };
+        egui::TopBottomPanel::bottom("problem").exact_height(34.0).frame(egui::Frame::new().fill(p.chrome().color())).show(ctx, |ui| {
+            let bar = ui.max_rect();
+            ui.painter().hline(bar.x_range(), bar.top(), egui::Stroke::new(1.0, p.border()));
+            ui.painter().circle_filled(bar.left_center() + egui::vec2(18.0, 0.0), 3.5, p.danger.color());
+            let font = egui::FontId::proportional(13.0);
+            let text = tabbar::fit(ui, &problem, &font, bar.width() - 80.0);
+            ui.painter().text(bar.left_center() + egui::vec2(30.0, 0.0), egui::Align2::LEFT_CENTER, text, font, p.fg.color());
+            let close = egui::Rect::from_center_size(bar.right_center() - egui::vec2(20.0, 0.0), egui::Vec2::splat(24.0));
+            if super::icons::button(ui, close, super::icons::Icon::Close, p, false, "Dismiss").clicked() {
+                self.services.problems.remove(0);
+            }
+        });
     }
 }
 
@@ -251,19 +404,18 @@ impl eframe::App for App {
                 }
             }
         }
-        let before = self.tabs.len();
-        self.tabs.retain(|t| !t.term.exited);
-        if self.tabs.len() != before {
-            self.selected = self.selected.min(self.tabs.len().saturating_sub(1));
-            if self.tabs.is_empty() && self.selftest.is_none() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                return;
-            }
+        if !self.drop_exited() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
         }
-        let focus = ctx.memory(|m| m.focused());
-        let to_terminal = self.renaming.is_none() && focus.is_none_or(|f| f == render::view_id());
-        let commands = keys::handle(ctx, self.tabs.get(self.selected).map(|t| &t.term), to_terminal);
-        for command in commands {
+        self.window_focused = ctx.input(|i| i.focused) || self.selftest.is_some();
+        for tab in self.services.notifier.take_clicked() {
+            self.select_id(&tab);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        let split = self.visible_split().is_some();
+        for command in keys::handle(ctx, self.tabs.get(self.selected).map(|t| &t.term), self.typing_in_terminal(), split) {
             self.run(ctx, command);
         }
         if self.last_refresh.elapsed() >= Duration::from_millis(500) {
@@ -272,43 +424,32 @@ impl eframe::App for App {
         }
         self.serve_requests();
         let mut actions = Vec::new();
-        egui::TopBottomPanel::top("tabs").exact_height(tabbar::HEIGHT).frame(egui::Frame::NONE).show(ctx, |ui| {
-            tabbar::show(ui, &self.tabs, self.selected, p, &self.profiles, &mut self.renaming, &mut actions);
+        let update = self.services.updater.state();
+        egui::TopBottomPanel::top("tabs").exact_height(tabbar::HEIGHT).show_separator_line(false).frame(egui::Frame::NONE).show(ctx, |ui| {
+            let beside: Vec<String> = self.visible_split().map(|s| s.panes().into_iter().map(String::from).collect()).unwrap_or_default();
+            let shown = tabbar::Shown { tabs: &self.tabs, selected: self.selected, beside: &beside, profiles: &self.profiles, agents: &self.agents, update: &update };
+            tabbar::show(ui, &mut self.strip, shown, p, &mut self.renaming, &mut actions);
         });
         self.finish_rename(ctx);
         for action in actions {
-            match action {
-                tabbar::Action::Select(i) => self.selected = i,
-                tabbar::Action::Close(i) => self.close_tab(i),
-                tabbar::Action::New(profile) => self.new_tab(profile.as_deref()),
-                tabbar::Action::StartRename(i) => self.renaming = self.tabs.get(i).map(|t| (i, t.title())),
-                tabbar::Action::Settings => self.settings_open = !self.settings_open,
-            }
+            self.strip_action(ctx, action);
         }
-        let font_size = self.settings.font_size;
-        let focused = to_terminal && !self.settings_open;
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(p.bg.color())).show(ctx, |ui| {
-            if let Some(tab) = self.tabs.get_mut(self.selected) {
-                let out = render::show(ui, &mut tab.term, p, font_size, focused);
-                if let Some(text) = out.copy {
-                    ctx.copy_text(text);
-                }
-                if out.paste {
-                    super::clipboard_paste(ctx, &tab.term);
-                }
-            } else {
-                ui.centered_and_justified(|ui| ui.label("No tabs. Press Ctrl+T for a new one."));
-            }
-        });
-        if to_terminal {
-            let id = render::view_id();
+        self.problems(ctx);
+        let to_terminal = self.typing_in_terminal();
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(p.bg.color())).show(ctx, |ui| self.terminals(ctx, ui, to_terminal));
+        if let Some(id) = self.tabs.get(self.selected).map(|t| render::view_id(&t.id)).filter(|_| self.typing_in_terminal()) {
             ctx.memory_mut(|m| {
                 m.request_focus(id);
                 m.set_focus_lock_filter(id, egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true });
             });
         }
+        self.finder(ctx);
         if self.settings_open {
             self.settings_window(ctx);
+        }
+        self.apply_settings();
+        if update == UpdateState::Restarting {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         let title = self.tabs.get(self.selected).map(|t| format!("{} — agterm", t.title())).unwrap_or_else(|| "agterm".into());
         if title != self.window_title {
@@ -330,6 +471,11 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// Whether keys go to the terminal, not to a field or window over it.
+    fn typing_in_terminal(&self) -> bool {
+        self.renaming.is_none() && self.finder.is_none() && !self.settings_open && !self.search.as_ref().is_some_and(|s| s.focused)
+    }
+
     /// Enter keeps the new name (empty clears it), Escape cancels.
     fn finish_rename(&mut self, ctx: &egui::Context) {
         let Some((i, text)) = self.renaming.clone() else { return };
@@ -342,7 +488,6 @@ impl App {
                 tab.name = (!name.is_empty()).then(|| name.to_string());
             }
             self.renaming = None;
-            ctx.memory_mut(|m| m.request_focus(render::view_id()));
         }
     }
 }

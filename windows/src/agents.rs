@@ -42,6 +42,16 @@ pub fn named(id: &str) -> Option<&'static AgentKind> {
     ALL.iter().find(|k| k.id == id)
 }
 
+/// The agents on PATH outside `skip` (agterm's own wrappers). With WSL there, also the two most
+/// people run: what a distro has installed isn't known without starting it.
+pub fn installed(skip: &std::path::Path, wsl: bool) -> Vec<&'static AgentKind> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let folders: Vec<_> = std::env::split_paths(&path).filter(|d| d != skip).collect();
+    let extensions: &[&str] = if cfg!(windows) { &[".exe", ".cmd"] } else { &[""] };
+    let found = |k: &AgentKind| folders.iter().any(|d| extensions.iter().any(|e| d.join(format!("{}{e}", k.commands[0])).is_file()));
+    ALL.iter().filter(|k| found(k) || (wsl && matches!(k.id, "claude" | "codex"))).collect()
+}
+
 /// Package folder names some agents install under when run by node or python.
 const PACKAGES: &[(&str, &str)] =
     &[("claude-code", "claude"), ("gemini-cli", "gemini"), ("qwen-code", "qwen"), ("kilocode", "kilo")];

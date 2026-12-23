@@ -74,6 +74,15 @@ impl Updater {
         }
         let me = updater.clone();
         std::thread::spawn(move || {
+            // For trying an update end to end: checks at once and installs what it finds.
+            if std::env::var_os("AGTERM_UPDATE_TEST").is_some() {
+                me.check_now(false);
+                println!("update: {:?}", me.state());
+                if let State::Available(release) = me.state() {
+                    me.install(release);
+                }
+                return;
+            }
             std::thread::sleep(FIRST_CHECK);
             loop {
                 if me.automatic.load(Ordering::Relaxed) && matches!(me.state(), State::Current(_) | State::Failed(_)) {

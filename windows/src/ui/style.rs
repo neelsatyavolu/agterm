@@ -76,4 +76,17 @@ pub fn apply(ctx: &egui::Context, p: &Palette) {
     v.widgets.hovered.weak_bg_fill = p.fg.over(p.chrome(), 0.10);
     v.widgets.active.weak_bg_fill = p.fg.over(p.chrome(), 0.14);
     ctx.set_visuals(v);
+    ctx.style_mut(|s| {
+        s.spacing.button_padding = egui::vec2(9.0, 4.0);
+        s.spacing.interact_size.y = 24.0;
+        s.spacing.menu_margin = egui::Margin::same(6);
+    });
+    // Windows draws the title bar in the same light or dark.
+    ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(if p.is_dark { egui::SystemTheme::Dark } else { egui::SystemTheme::Light }));
+}
+
+/// The frame of things that float over the terminal: the palette, search and settings.
+pub fn popup(p: &Palette) -> egui::Frame {
+    let shadow = egui::Shadow { offset: [0, 6], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(if p.is_dark { 120 } else { 40 }) };
+    egui::Frame::new().fill(p.chrome().color()).stroke(Stroke::new(1.0, p.fg.over(p.chrome(), 0.16))).corner_radius(6.0).shadow(shadow)
 }

@@ -28,6 +28,19 @@ pub struct Settings {
     /// Settings → "Connect my other machines": on by default when signed in.
     #[serde(default = "yes")]
     pub connect_machines: bool,
+    /// Notify when an agent needs you, when one finishes, and with a sound.
+    #[serde(default = "yes")]
+    pub notify_attention: bool,
+    #[serde(default = "yes")]
+    pub notify_complete: bool,
+    #[serde(default = "yes")]
+    pub notify_sound: bool,
+    /// Look for updates once a day.
+    #[serde(default = "yes")]
+    pub check_updates: bool,
+    /// "Let my Macs run tasks on this PC" (worker.rs).
+    #[serde(default)]
+    pub run_tasks: bool,
     #[serde(default)]
     pub teams_name: Option<String>,
     #[serde(default)]
@@ -41,6 +54,11 @@ impl Default for Settings {
             font_size: DEFAULT_FONT_SIZE,
             default_profile: None,
             connect_machines: true,
+            notify_attention: true,
+            notify_complete: true,
+            notify_sound: true,
+            check_updates: true,
+            run_tasks: false,
             teams_name: None,
             teams_email: None,
         }
@@ -59,6 +77,11 @@ pub struct SavedTab {
     /// Where the tab was, when known (a Linux path for WSL tabs).
     #[serde(default)]
     pub cwd: Option<String>,
+    /// The agent it was running and that agent's conversation, to resume it.
+    #[serde(default)]
+    pub agent: Option<String>,
+    #[serde(default)]
+    pub conversation: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -69,6 +92,9 @@ pub struct State {
     pub tabs: Vec<SavedTab>,
     #[serde(default)]
     pub selected: usize,
+    /// Tabs shown side by side.
+    #[serde(default)]
+    pub splits: Vec<crate::panes::Node>,
 }
 
 /// The saved state; a missing or unreadable file starts fresh.
@@ -98,8 +124,9 @@ mod tests {
         assert_eq!(load(&path), State::default());
         let state = State {
             settings: Settings { theme: ThemeId::Paper, font_size: 15.0, ..Default::default() },
-            tabs: vec![SavedTab { id: "t".into(), profile: "wsl:Ubuntu".into(), name: Some("api".into()), title: None, cwd: Some("/home/me".into()) }],
+            tabs: vec![SavedTab { id: "t".into(), profile: "wsl:Ubuntu".into(), name: Some("api".into()), title: None, cwd: Some("/home/me".into()), agent: Some("claude".into()), conversation: None }],
             selected: 0,
+            splits: vec![],
         };
         save(&path, &state).unwrap();
         assert_eq!(load(&path), state);

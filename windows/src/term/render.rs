@@ -7,14 +7,26 @@ use crate::theme::{Palette, Rgb};
 use alacritty_terminal::index::Side;
 use alacritty_terminal::selection::SelectionType;
 use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::search::Match;
+use alacritty_terminal::term::TermMode;
 use alacritty_terminal::vte::ansi::CursorShape;
 use egui::{Color32, FontFamily, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
 pub const PADDING: f32 = 8.0;
 
-/// The terminal area's widget id: it holds keyboard focus while you type into a tab.
-pub fn view_id() -> egui::Id {
-    egui::Id::new("agterm-terminal-view")
+/// A tab's terminal area: it holds keyboard focus while you type into it.
+pub fn view_id(tab: &str) -> egui::Id {
+    egui::Id::new(("agterm-terminal-view", tab))
+}
+
+/// How one pane is drawn.
+pub struct View<'a> {
+    pub id: egui::Id,
+    pub focused: bool,
+    pub font_size: f32,
+    /// Search matches, and which one you're at.
+    pub matches: &'a [Match],
+    pub current: Option<usize>,
 }
 
 pub fn mono(size: f32) -> FontId {
@@ -55,7 +67,7 @@ struct Cell {
 /// Row, column and shape of the cursor when it is on screen.
 type Cursor = Option<(usize, usize, CursorShape)>;
 
-fn snapshot(t: &Terminal, p: &Palette) -> (Vec<Vec<Cell>>, Cursor) {
+fn snapshot(t: &Terminal, p: &Palette, view: &View) -> (Vec<Vec<Cell>>, Cursor) {
     let term = t.term.lock();
     let content = term.renderable_content();
     let offset = content.display_offset as i32;
@@ -85,7 +97,14 @@ fn snapshot(t: &Terminal, p: &Palette) -> (Vec<Vec<Cell>>, Cursor) {
             fg = fg.mixed(bg, 0.34);
         }
         let selected = content.selection.is_some_and(|s| s.contains(indexed.point));
-        let bg = if selected { Some(p.accent.mixed(p.bg, 0.65)) } else { (bg != p.bg).then_some(bg) };
+        let found = view.matches.partition_point(|m| m.end() < &indexed.point);
+        let found = view.matches.get(found).filter(|m| m.contains(&indexed.point)).map(|_| view.current == Some(found));
+        if found == Some(true) {
+            fg = p.bg;
+        }
+        let bg = if let Some(here) = found {
+            Some(if here { p.warn() } else { p.bg.mixed(p.warn(), 0.35) })
+        } else if selected { Some(p.accent.mixed(p.bg, 0.65)) } else { (bg != p.bg).then_some(bg) };
         let hidden = cell.flags.contains(Flags::HIDDEN);
         let fg = readable(fg, bg.unwrap_or(p.bg), p.fg, minimum);
         rows[line as usize].push(Cell {
@@ -110,21 +129,20 @@ pub fn cell_size(ctx: &egui::Context, size: f32) -> Vec2 {
     ctx.fonts(|f| Vec2::new(f.glyph_width(&font, 'M'), f.row_height(&font).ceil()))
 }
 
-pub fn show(ui: &mut egui::Ui, t: &mut Terminal, p: &Palette, font_size: f32, focused: bool) -> ViewOutput {
-    let rect = ui.available_rect_before_wrap();
-    let response = ui.interact(rect, view_id(), Sense::click_and_drag());
-    ui.advance_cursor_after_rect(rect);
+pub fn show(ui: &mut egui::Ui, rect: Rect, t: &mut Terminal, p: &Palette, view: View) -> ViewOutput {
+    let (font_size, focused) = (view.font_size, view.focused);
+    let response = ui.interact(rect, view.id, Sense::click_and_drag());
     let cell = cell_size(ui.ctx(), font_size);
     let inner = rect.shrink(PADDING);
     let cols = (inner.width() / cell.x).floor().max(2.0) as usize;
     let lines = (inner.height() / cell.y).floor().max(1.0) as usize;
     t.resize(cols, lines, (cell.x.round() as u16, cell.y as u16));
-    let mut out = ViewOutput { clicked: response.clicked(), ..Default::default() };
+    let mut out = ViewOutput { clicked: response.clicked() || response.drag_started() || response.secondary_clicked(), ..Default::default() };
     handle_mouse(ui, t, &response, inner, cell, &mut out);
 
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, p.bg.color());
-    let (rows, cursor) = snapshot(t, p);
+    let (rows, cursor) = snapshot(t, p, &view);
     let origin = inner.min;
     for (line, row) in rows.iter().enumerate() {
         let y = origin.y + line as f32 * cell.y;
@@ -134,6 +152,10 @@ pub fn show(ui: &mut egui::Ui, t: &mut Terminal, p: &Palette, font_size: f32, fo
         let at = Pos2::new(origin.x + col as f32 * cell.x, origin.y + line as f32 * cell.y);
         let block = Rect::from_min_size(at, cell);
         let color = p.fg.color();
+        if focused {
+            // Where Chinese, Japanese and Korean input windows open.
+            ui.ctx().output_mut(|o| o.ime = Some(egui::output::IMEOutput { rect: block, cursor_rect: block }));
+        }
         match (focused, shape) {
             (true, CursorShape::Beam) => { painter.rect_filled(Rect::from_min_size(at, Vec2::new(2.0, cell.y)), 0.0, color); }
             (true, CursorShape::Underline) => {
@@ -211,6 +233,35 @@ fn handle_mouse(ui: &egui::Ui, t: &mut Terminal, response: &egui::Response, inne
         let side = if col.fract() > 0.5 { Side::Right } else { Side::Left };
         (t.point(line, col as usize), side)
     };
+    let cell_at = |pos: Pos2| {
+        let rel = pos - inner.min;
+        (((rel.y / cell.y).max(0.0) as usize).min(t.lines.saturating_sub(1)), ((rel.x / cell.x).max(0.0) as usize).min(t.cols.saturating_sub(1)))
+    };
+    let held = ui.input(|i| i.modifiers);
+    let hover = response.hover_pos().filter(|_| held.command);
+    if let Some(url) = hover.map(cell_at).and_then(|(line, col)| t.link_at(line, col)) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        if response.clicked() {
+            let _ = open::that_detached(url);
+            return;
+        }
+    } else if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+    }
+    // Programs that take the mouse get clicks; Shift selects text instead, as in other terminals.
+    if !held.shift && t.mode().intersects(TermMode::MOUSE_MODE) {
+        let (pressed, released) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_released()));
+        if let Some((line, col)) = response.hover_pos().map(cell_at) {
+            if pressed || released {
+                t.report_mouse(0, line, col, pressed);
+            }
+            let notches = (ui.input(|i| i.raw_scroll_delta.y) / cell.y).round() as i32;
+            for _ in 0..notches.abs() {
+                t.report_mouse(if notches > 0 { 64 } else { 65 }, line, col, true);
+            }
+        }
+        return;
+    }
     if let Some(pos) = response.interact_pointer_pos() {
         let (point, side) = to_point(pos);
         if response.triple_clicked() {

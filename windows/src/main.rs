@@ -23,6 +23,7 @@ fn main() -> eframe::Result<()> {
         }
     }
     agterm_win::update::wait_for_old_version(&args);
+    agterm_win::worker::set_up_folder();
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png")).ok();
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("agterm")

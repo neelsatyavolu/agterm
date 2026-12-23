@@ -1,11 +1,43 @@
-//! The settings window: theme, font size, the profile Ctrl+T opens, agterm Teams and My
-//! machines, and whether agents get consult.
+//! Settings, over the terminal: a list of pages on the left and the chosen one's rows, laid out
+//! like the Mac app's Settings window.
 
+use super::icons::{self, Icon};
+use super::tasks::Tasks;
 use crate::persist::{Settings, DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE};
 use crate::profiles::Profile;
 use crate::teams::account::State;
 use crate::theme::{Palette, ThemeId};
-use egui::{RichText, Ui};
+use crate::update::{feed::Release, State as UpdateState};
+use egui::{Align, Align2, FontFamily, FontId, Layout, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
+
+const WIDTH: f32 = 680.0;
+/// The window is as tall as its page needs, within these.
+const MIN_HEIGHT: f32 = 250.0;
+const MAX_HEIGHT: f32 = 560.0;
+const NAV_WIDTH: f32 = 160.0;
+const HEADER: f32 = 48.0;
+const LABEL_WIDTH: f32 = 120.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    General,
+    Appearance,
+    Agents,
+    Computers,
+}
+
+pub const PAGES: [Page; 4] = [Page::General, Page::Appearance, Page::Agents, Page::Computers];
+
+impl Page {
+    pub fn title(self) -> &'static str {
+        match self {
+            Page::General => "General",
+            Page::Appearance => "Appearance",
+            Page::Agents => "Agents",
+            Page::Computers => "Teams & computers",
+        }
+    }
+}
 
 /// What the window shows besides the settings themselves.
 pub struct Facts<'a> {
@@ -14,102 +46,272 @@ pub struct Facts<'a> {
     pub teams_error: Option<String>,
     pub node: Option<String>,
     pub bundle: bool,
-    pub socket: &'a str,
     pub wsl_node: Vec<(String, bool)>,
+    pub update: UpdateState,
+    pub tasks: &'a Tasks,
 }
-
-const LABEL_WIDTH: f32 = 110.0;
 
 pub enum Action {
     SignIn,
     CancelLinking,
     SignOut,
+    CheckForUpdates,
+    InstallUpdate(Release),
+    RunTasks(bool),
+    NewPairingCode,
+    Copy(String),
 }
 
-fn heading(ui: &mut Ui, p: &Palette, text: &str) {
-    ui.add_space(6.0);
-    ui.label(RichText::new(text).monospace().size(11.0).color(p.fg3()));
-    ui.add_space(2.0);
+/// Draws the window; false once it's closed (its button, Escape or a click outside).
+pub fn show(ctx: &egui::Context, page: &mut Page, settings: &mut Settings, p: &Palette, facts: Facts, actions: &mut Vec<Action>) -> bool {
+    let screen = ctx.screen_rect();
+    let measured = egui::Id::new(("settings-height", page.title()));
+    let height = ctx.data(|d| d.get_temp::<f32>(measured)).unwrap_or(MIN_HEIGHT).clamp(MIN_HEIGHT, MAX_HEIGHT);
+    let size = Vec2::new(WIDTH, height).min(screen.size() - Vec2::new(24.0, 74.0));
+    let rect = Rect::from_min_size(Pos2::new(screen.center().x - size.x / 2.0, (screen.height() * 0.14).max(62.0).min(screen.height() - size.y - 12.0)), size);
+    let mut open = !ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    // Dims what's behind it and takes its clicks.
+    egui::Area::new("settings-shade".into()).order(egui::Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
+        let shade = ui.allocate_response(screen.size(), Sense::click());
+        ui.painter().rect_filled(screen, 0.0, egui::Color32::from_black_alpha(if p.is_dark { 110 } else { 50 }));
+        open &= !shade.clicked();
+    });
+    egui::Area::new("settings".into()).order(egui::Order::Foreground).fixed_pos(rect.min).show(ctx, |ui| {
+        ui.painter().add(super::style::popup(p).fill(p.bg.color()).paint(rect));
+        ui.interact(rect, ui.id().with("body"), Sense::click());
+        let nav = Rect::from_min_size(rect.min, Vec2::new(NAV_WIDTH, rect.height()));
+        ui.painter().rect_filled(nav.shrink(1.0), egui::CornerRadius { nw: 6, sw: 6, ne: 0, se: 0 }, p.chrome().color());
+        ui.painter().vline(nav.right(), rect.y_range(), Stroke::new(1.0, p.border()));
+        for (i, item) in PAGES.into_iter().enumerate() {
+            let row = Rect::from_min_size(nav.min + Vec2::new(8.0, 12.0 + i as f32 * 32.0), Vec2::new(NAV_WIDTH - 16.0, 29.0));
+            nav_row(ui, p, row, item, page);
+        }
+        let head = Rect::from_min_max(Pos2::new(nav.right(), rect.top()), Pos2::new(rect.right(), rect.top() + HEADER));
+        ui.painter().text(head.left_center() + Vec2::new(24.0, 2.0), Align2::LEFT_CENTER, page.title(), FontId::new(16.0, FontFamily::Name("ui-strong".into())), p.fg.color());
+        open &= !icons::button(ui, Rect::from_center_size(head.right_center() - Vec2::new(24.0, 0.0), Vec2::splat(26.0)), Icon::Close, p, false, "Close (Esc)").clicked();
+        let body = Rect::from_min_max(Pos2::new(nav.right() + 24.0, head.bottom()), rect.max - Vec2::new(12.0, 12.0));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(Layout::top_down(Align::Min)));
+        let page_shown = egui::ScrollArea::vertical().id_salt(page.title()).auto_shrink(false).show(&mut child, |ui| {
+            ui.set_max_width(body.width() - 14.0);
+            ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+            match page {
+                Page::General => general(ui, settings, p, &facts, actions),
+                Page::Appearance => appearance(ui, settings, p),
+                Page::Agents => agents(ui, settings, p, &facts),
+                Page::Computers => computers(ui, settings, p, &facts, actions),
+            }
+        });
+        let needed = (page_shown.content_size.y + HEADER + 24.0).ceil();
+        if needed != height {
+            ctx.data_mut(|d| d.insert_temp(measured, needed));
+            if needed.clamp(MIN_HEIGHT, MAX_HEIGHT) != height {
+                ctx.request_repaint();
+            }
+        }
+    });
+    open
+}
+
+fn nav_row(ui: &Ui, p: &Palette, row: Rect, item: Page, page: &mut Page) {
+    let response = ui.interact(row, ui.id().with(item.title()), Sense::click());
+    if *page == item || response.hovered() {
+        ui.painter().rect_filled(row, 4.0, p.fg.over(p.chrome(), if *page == item { 0.10 } else { 0.05 }));
+    }
+    let color = if *page == item { p.fg.color() } else { p.fg2() };
+    ui.painter().text(row.left_center() + Vec2::new(10.0, 0.0), Align2::LEFT_CENTER, item.title(), FontId::proportional(13.0), color);
+    if response.clicked() {
+        *page = item;
+    }
+}
+
+fn heading(ui: &mut Ui, text: &str) {
+    ui.add_space(8.0);
+    ui.label(RichText::new(text).font(FontId::new(13.0, FontFamily::Name("ui-strong".into()))));
+}
+
+fn note(ui: &mut Ui, p: &Palette, text: &str) {
+    ui.add(egui::Label::new(RichText::new(text).size(12.0).color(p.fg2())).wrap());
 }
 
 fn row(ui: &mut Ui, label: &str, body: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
-        ui.allocate_ui_with_layout(egui::vec2(LABEL_WIDTH, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.allocate_ui_with_layout(Vec2::new(LABEL_WIDTH, 24.0), Layout::left_to_right(Align::Center), |ui| {
             ui.set_min_width(LABEL_WIDTH);
             ui.label(label);
         });
         // A column of the remaining width, so long text (paths) wraps inside the window.
         let rest = ui.available_width();
-        ui.allocate_ui_with_layout(egui::vec2(rest, 20.0), egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true), body);
+        ui.allocate_ui_with_layout(Vec2::new(rest, 24.0), Layout::left_to_right(Align::Center).with_main_wrap(true), body);
     });
 }
 
-pub fn show(ctx: &egui::Context, open: &mut bool, settings: &mut Settings, p: &Palette, facts: Facts, actions: &mut Vec<Action>) {
-    let width = (ctx.screen_rect().width() - 40.0).clamp(260.0, 460.0);
-    egui::Window::new("Settings")
-        .open(open)
-        .collapsible(false)
-        .resizable(false)
-        .default_width(width)
-        .max_width(width)
-        .anchor(egui::Align2::CENTER_TOP, [0.0, 70.0])
-        .show(ctx, |ui| {
-            ui.spacing_mut().item_spacing.y = 6.0;
-            heading(ui, p, "Appearance");
-            row(ui, "Theme", |ui| {
-                ui.selectable_value(&mut settings.theme, ThemeId::Ink, "Ink (dark)");
-                ui.selectable_value(&mut settings.theme, ThemeId::Paper, "Paper (light)");
+fn general(ui: &mut Ui, settings: &mut Settings, p: &Palette, facts: &Facts, actions: &mut Vec<Action>) {
+    row(ui, "Ctrl+T opens", |ui| {
+        let wanted = settings.default_profile.as_ref();
+        let current = wanted.and_then(|id| facts.profiles.iter().find(|x| &x.id == id)).or(facts.profiles.first());
+        egui::ComboBox::from_id_salt("default-profile").selected_text(current.map(|c| c.name.as_str()).unwrap_or_default()).width(220.0).show_ui(ui, |ui| {
+            for profile in facts.profiles {
+                ui.selectable_value(&mut settings.default_profile, Some(profile.id.clone()), &profile.name);
+            }
+        });
+    });
+    heading(ui, "Notifications");
+    note(ui, p, "For tabs you aren't looking at. Clicking one opens its tab.");
+    ui.checkbox(&mut settings.notify_attention, "When an agent needs you");
+    ui.checkbox(&mut settings.notify_complete, "When an agent finishes");
+    ui.checkbox(&mut settings.notify_sound, "Play a sound");
+    heading(ui, "Updates");
+    updates(ui, p, &facts.update, actions);
+    ui.checkbox(&mut settings.check_updates, "Check for updates every day");
+}
+
+fn updates(ui: &mut Ui, p: &Palette, state: &UpdateState, actions: &mut Vec<Action>) {
+    let check = |ui: &mut Ui, actions: &mut Vec<Action>| {
+        if ui.button("Check now").clicked() {
+            actions.push(Action::CheckForUpdates);
+        }
+    };
+    let version = format!("agterm {}", crate::VERSION);
+    match state {
+        UpdateState::Current(checked) => {
+            ui.horizontal(|ui| {
+                ui.label(if checked.is_some() { format!("{version} is the newest version") } else { version });
+                check(ui, actions);
             });
-            row(ui, "Font size", |ui| {
-                ui.add(egui::Slider::new(&mut settings.font_size, MIN_FONT_SIZE..=MAX_FONT_SIZE).step_by(1.0).suffix(" pt"));
-                if ui.small_button("Reset").clicked() {
-                    settings.font_size = DEFAULT_FONT_SIZE;
+        }
+        UpdateState::Checking => {
+            ui.label(format!("{version}. Checking for a newer version…"));
+        }
+        UpdateState::Available(release) => {
+            ui.horizontal(|ui| {
+                ui.label(format!("agterm {} is ready; you have {}", release.version, crate::VERSION));
+                if ui.button("Update and restart").clicked() {
+                    actions.push(Action::InstallUpdate(release.clone()));
                 }
             });
-            heading(ui, p, "New tabs");
-            row(ui, "Ctrl+T opens", |ui| {
-                let current = settings.default_profile.clone().and_then(|id| facts.profiles.iter().find(|x| x.id == id).cloned())
-                    .or_else(|| facts.profiles.first().cloned());
-                egui::ComboBox::from_id_salt("default-profile")
-                    .selected_text(current.map(|c| c.name).unwrap_or_default())
-                    .width(220.0)
-                    .show_ui(ui, |ui| {
-                        for profile in facts.profiles {
-                            ui.selectable_value(&mut settings.default_profile, Some(profile.id.clone()), &profile.name);
-                        }
-                    });
-            });
-            heading(ui, p, "Agents");
-            let consult = match (&facts.node, facts.bundle) {
-                (Some(node), true) => format!("On. Node.js: {node}"),
-                (None, _) => "Off: install Node.js 22 or later, then restart agterm.".into(),
-                (_, false) => "Off: the consult bundle is missing from agterm's folder.".into(),
-            };
-            row(ui, "consult", |ui| {
-                ui.add(egui::Label::new(RichText::new(consult).color(p.fg2())).wrap());
-            });
-            for (distro, ok) in &facts.wsl_node {
-                row(ui, distro, |ui| {
-                    let text = if *ok { "Node.js 22+ found: other machines can ask its agents" } else { "No Node.js 22+: its agents can be messaged, not asked" };
-                    ui.add(egui::Label::new(RichText::new(text).color(p.fg2())).wrap());
+            egui::Frame::new().fill(p.chrome().color()).corner_radius(4.0).inner_margin(10.0).show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt("notes").max_height(150.0).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    for line in release.notes.lines().filter(|l| !l.trim().is_empty()) {
+                        note(ui, p, &line.trim_start_matches("- ").replace("**", ""));
+                    }
                 });
+            });
+        }
+        UpdateState::Downloading(release, got) => {
+            ui.label(format!("Downloading agterm {}…", release.version));
+            ui.add(egui::ProgressBar::new(*got as f32 / release.size.max(1) as f32).desired_height(6.0).fill(p.accent.color()));
+        }
+        UpdateState::Restarting => {
+            ui.label("Restarting…");
+        }
+        UpdateState::Failed(error) => {
+            ui.horizontal(|ui| {
+                ui.label(version);
+                check(ui, actions);
+            });
+            problem(ui, p, error);
+        }
+    }
+}
+
+fn problem(ui: &mut Ui, p: &Palette, text: &str) {
+    ui.add(egui::Label::new(RichText::new(text).size(12.5).color(p.danger.color())).wrap());
+}
+
+fn appearance(ui: &mut Ui, settings: &mut Settings, p: &Palette) {
+    row(ui, "Theme", |ui| {
+        for (id, name) in [(ThemeId::Ink, "Ink (dark)"), (ThemeId::Paper, "Paper (light)")] {
+            let palette = crate::theme::palette(id);
+            let (rect, response) = ui.allocate_exact_size(Vec2::new(162.0, 88.0), Sense::click());
+            theme_card(ui, rect, palette, name, settings.theme == id, p);
+            if response.clicked() {
+                settings.theme = id;
             }
-            row(ui, "Socket", |ui| {
-                ui.add(egui::Label::new(RichText::new(facts.socket).monospace().size(11.0).color(p.fg3())).wrap());
-            });
-            heading(ui, p, "agterm Teams");
-            teams(ui, p, &facts.teams, facts.teams_error.as_deref(), actions);
-            ui.add_enabled_ui(matches!(facts.teams, State::SignedIn { .. }), |ui| {
-                ui.checkbox(&mut settings.connect_machines, "Connect my other machines")
-                    .on_hover_text("Lists this PC's agent tabs to your other computers signed in to the same account, and theirs to agents here.");
-            });
+        }
+    });
+    ui.add_space(6.0);
+    row(ui, "Text size", |ui| {
+        ui.spacing_mut().slider_width = 180.0;
+        ui.add(egui::Slider::new(&mut settings.font_size, MIN_FONT_SIZE..=MAX_FONT_SIZE).step_by(1.0).suffix(" pt"));
+        if settings.font_size != DEFAULT_FONT_SIZE && ui.button("Reset").clicked() {
+            settings.font_size = DEFAULT_FONT_SIZE;
+        }
+    });
+    note(ui, p, "Ctrl+= and Ctrl+- change it from any tab.");
+}
+
+/// A small terminal in the theme's own colors.
+fn theme_card(ui: &Ui, rect: Rect, t: &Palette, name: &str, on: bool, p: &Palette) {
+    let painter = ui.painter();
+    let border = if on { Stroke::new(2.0, p.accent.color()) } else { Stroke::new(1.0, p.fg.over(p.bg, 0.2)) };
+    painter.rect(rect, 5.0, t.bg.color(), border, egui::StrokeKind::Inside);
+    let font = FontId::new(10.0, FontFamily::Name("mono".into()));
+    let line = |i: f32, x: f32, text: &str, color| painter.text(rect.min + Vec2::new(12.0 + x, 12.0 + i * 15.0), Align2::LEFT_TOP, text, font.clone(), color);
+    let prompt = line(0.0, 0.0, "> ", t.fg3());
+    line(0.0, prompt.width(), "npm test", t.fg.color());
+    line(1.0, 0.0, "14 passed", t.ok.color());
+    painter.text(rect.left_bottom() + Vec2::new(12.0, -10.0), Align2::LEFT_BOTTOM, name, FontId::proportional(12.5), t.fg.color());
+}
+
+fn agents(ui: &mut Ui, _settings: &mut Settings, p: &Palette, facts: &Facts) {
+    note(ui, p, "Agents started in agterm get one set of tools, named agterm: project memory, the other agents in your tabs and on your computers, second opinions, and tabs of their own. Nothing is added to the agents' own settings.");
+    let state = match (&facts.node, facts.bundle) {
+        (Some(node), true) => format!("On, using {node}"),
+        (None, _) => "Off. Install Node.js 22 or later, then restart agterm.".into(),
+        (_, false) => "Off. The mcp folder is missing next to agterm.exe; download agterm again.".into(),
+    };
+    row(ui, "agterm's tools", |ui| {
+        ui.add(egui::Label::new(RichText::new(state).color(p.fg2())).wrap());
+    });
+    for (distro, ok) in &facts.wsl_node {
+        row(ui, distro, |ui| {
+            let text = if *ok { "Your other computers can ask its agents questions" } else { "Install Node.js 22 or later in it to let other computers ask its agents questions" };
+            ui.add(egui::Label::new(RichText::new(text).color(p.fg2())).wrap());
         });
+    }
+}
+
+fn computers(ui: &mut Ui, settings: &mut Settings, p: &Palette, facts: &Facts, actions: &mut Vec<Action>) {
+    heading(ui, "agterm Teams");
+    teams(ui, p, &facts.teams, facts.teams_error.as_deref(), actions);
+    ui.add_enabled_ui(matches!(facts.teams, State::SignedIn { .. }), |ui| {
+        ui.checkbox(&mut settings.connect_machines, "Connect my other computers");
+    });
+    note(ui, p, "Agents here and on your computers signed in to the same account can see, ask and message each other.");
+    ui.add_space(6.0);
+    heading(ui, "Tasks from your Macs");
+    let tasks = facts.tasks.state();
+    let mut on = settings.run_tasks;
+    if ui.add_enabled(!tasks.busy, egui::Checkbox::new(&mut on, "Let my Macs run tasks on this PC")).changed() {
+        actions.push(Action::RunTasks(on));
+    }
+    note(ui, p, "Agents on your Mac can send builds and tests here. It starts when you sign in and keeps running with agterm closed. Anyone with the pairing code can run commands as you.");
+    if tasks.separate && !settings.run_tasks {
+        note(ui, p, "agterm-worker is doing this now. Turning this on takes over from it and removes it; your Macs stay paired.");
+    }
+    if let Some(code) = tasks.code.as_ref().filter(|_| settings.run_tasks) {
+        ui.horizontal(|ui| {
+            if ui.button("Copy pairing code").on_hover_text("Paste it in Settings → Macs & PCs on your Mac").clicked() {
+                actions.push(Action::Copy(code.clone()));
+            }
+            if ui.button("New code").on_hover_text("Macs with the old code have to be paired again").clicked() {
+                actions.push(Action::NewPairingCode);
+            }
+            let state = if tasks.busy { "Starting…" } else if tasks.running { "Running" } else { "Not running" };
+            ui.label(RichText::new(state).color(p.fg2()));
+        });
+        note(ui, p, "If Windows Firewall asks, allow agterm on private networks.");
+    }
+    if let Some(error) = &tasks.error {
+        problem(ui, p, error);
+    }
 }
 
 fn teams(ui: &mut Ui, p: &Palette, state: &State, error: Option<&str>, actions: &mut Vec<Action>) {
     match state {
         State::SignedOut => {
-            row(ui, "Account", |ui| {
+            ui.horizontal(|ui| {
                 ui.label(RichText::new("Not signed in").color(p.fg2()));
                 if ui.button("Sign in…").clicked() {
                     actions.push(Action::SignIn);
@@ -117,18 +319,17 @@ fn teams(ui: &mut Ui, p: &Palette, state: &State, error: Option<&str>, actions: 
             });
         }
         State::Linking { code, url } => {
-            row(ui, "Account", |ui| {
+            ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("Finish in your browser. Code: {code}")).color(p.fg2()));
                 if ui.button("Cancel").clicked() {
                     actions.push(Action::CancelLinking);
                 }
             });
-            ui.hyperlink_to(RichText::new(url).size(11.0), url);
+            ui.hyperlink_to(RichText::new(url).size(12.0), url);
         }
         State::SignedIn { name, email } => {
-            row(ui, "Account", |ui| {
-                let who = email.as_ref().map(|e| format!("{name} ({e})")).unwrap_or_else(|| name.clone());
-                ui.label(who);
+            ui.horizontal(|ui| {
+                ui.label(email.as_ref().map(|e| format!("{name} ({e})")).unwrap_or_else(|| name.clone()));
                 if ui.button("Sign out").clicked() {
                     actions.push(Action::SignOut);
                 }
@@ -136,6 +337,6 @@ fn teams(ui: &mut Ui, p: &Palette, state: &State, error: Option<&str>, actions: 
         }
     }
     if let Some(error) = error {
-        ui.label(RichText::new(error).color(p.danger.color()));
+        problem(ui, p, error);
     }
 }
