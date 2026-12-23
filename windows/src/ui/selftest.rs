@@ -122,7 +122,12 @@ fn scenes() -> VecDeque<Scene> {
             app.run(ctx, Command::NewWorktree);
         }),
         ("worktree-paper", |app, _| app.settings.theme = ThemeId::Paper),
-        ("finder-ink", |app, ctx| { app.worktree = None; app.settings.theme = ThemeId::Ink; app.run(ctx, Command::Finder); }),
+        ("closing-ink", |app, ctx| {
+            app.worktree = None;
+            app.settings.theme = ThemeId::Ink;
+            app.run(ctx, Command::CloseTab);
+        }),
+        ("finder-ink", |app, ctx| { app.closing = None; app.settings.theme = ThemeId::Ink; app.run(ctx, Command::Finder); }),
         ("finder-paper", |app, _| {
             app.settings.theme = ThemeId::Paper;
             if let Some(f) = &mut app.finder { f.query = "split".into(); }

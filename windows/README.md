@@ -40,6 +40,10 @@ No administrator rights are needed. Settings and tabs are kept in `%APPDATA%\agt
 - **Tabs keep running.** Each tab's shell belongs to a helper (`agterm.exe --sessions`), so quitting
   or updating agterm leaves agents working and the next launch reconnects to them. "Quit and end all tabs" in the
   palette ends them. The helper exits on its own when no tab is left.
+- **Skip permission prompts** (Settings → Agents, off by default, for each agent): it starts with its own flag for that,
+  such as `--dangerously-skip-permissions` (`src/permissions.rs`).
+- **Closing a tab** asks first when an agent, or any program in a PowerShell or Command Prompt tab, is still running.
+- **Keep this PC awake while agents work** (Settings → General, off by default) stops it going to sleep on its own.
 - **Notifications.** When an agent in a tab you aren't looking at finishes or needs you. Clicking one opens its tab.
 - **Changes panel.** Ctrl+Shift+E lists the files changed in the tab's git repo with their diffs. Tabs show
   lines changed and estimated cost.
@@ -151,7 +155,7 @@ touches your tabs. Options:
 
 ## Not here yet (compared with the Mac app)
 
-- Cloud tabs, the phone app link and switching between several logins. The Usage window shows
+- Cloud tabs, the phone app link, switching between several logins, tabs on the left and folder suggestions while you type `cd`. The Usage window shows
   Codex's plan limits but not Claude's.
 - In the Chat view: Antigravity and OpenCode conversations.
 - cursor-agent in WSL tabs doesn't get agterm's MCP server.

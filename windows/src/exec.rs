@@ -6,7 +6,7 @@
 //! Ctrl+C the agent is sent, and can't pass JSON arguments safely.)
 
 use crate::remote::{self, computers};
-use crate::{agents, agterm_mcp, launch, memory, mcp, node, paths};
+use crate::{agents, agterm_mcp, launch, memory, mcp, node, paths, permissions};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -33,6 +33,10 @@ pub fn run(argv0: &str, mut args: Vec<String>) -> i32 {
     if let Err(e) = add_prompt(&agent, &mut args, batch) {
         eprintln!("agterm: {e}");
         return 2;
+    }
+    let kind = agents::ALL.iter().find(|k| k.commands.contains(&agent.as_str())).map_or(agent.as_str(), |k| k.id);
+    if permissions::is_on(kind) {
+        args = permissions::skipping(kind, args);
     }
     let mut command = Command::new(&real);
     if std::env::var("AGTERM_MCP").as_deref() != Ok("0") {

@@ -26,6 +26,9 @@ const OPENCODE_UTILITY: &[&str] = &["completion", "acp", "mcp", "attach", "run",
                                     "upgrade", "uninstall", "serve", "models", "stats", "export", "import", "github",
                                     "pr", "session", "web"];
 const CURSOR_UTILITY: &[&str] = &["login", "logout", "status", "update", "mcp"];
+const GROK_UTILITY: &[&str] = &["clone", "completions", "doctor", "du", "export", "help", "inspect", "leader", "login", "logout",
+                                "mcp", "memory", "models", "plugin", "sessions", "setup", "trace", "update", "usage", "version",
+                                "worker", "worktree", "wrap"];
 const AMP_UTILITY: &[&str] = &["login", "logout", "mcp", "threads", "update"];
 
 /// Subcommands that don't open a session, so they get no extra arguments.
@@ -36,6 +39,10 @@ pub fn utility_commands(agent: &str) -> &'static [&'static str] {
         "opencode" | "kilo" => OPENCODE_UTILITY,
         "amp" => AMP_UTILITY,
         "cursor-agent" => CURSOR_UTILITY,
+        "grok" => GROK_UTILITY,
+        "gemini" | "qwen" => &["mcp", "extensions"],
+        "crush" => &["logs", "update-providers", "run"],
+        "copilot" => &["help"],
         _ => &[],
     }
 }

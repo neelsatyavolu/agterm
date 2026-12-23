@@ -10,16 +10,21 @@ pub fn wrapper_name(command: &str) -> String {
     if cfg!(windows) { format!("{command}.exe") } else { command.to_string() }
 }
 
-/// Copies `exec` (agterm-exec) into `bin` once per supported agent, replacing outdated copies.
+/// Copies `exec` (agterm-exec) into `bin` once per supported agent and per agent in `also`, replacing
+/// outdated copies and removing other agents' ones.
 /// A copy in use by a running agent can't be replaced on Windows; it stays until next launch.
-pub fn install(exec: &Path, bin: &Path) -> std::io::Result<Vec<PathBuf>> {
+pub fn install(exec: &Path, bin: &Path, also: &[String]) -> std::io::Result<Vec<PathBuf>> {
     std::fs::create_dir_all(bin)?;
     let source = std::fs::metadata(exec)?;
     let mut written = Vec::new();
     // agterm-exec under its own name starts the other agents with a first prompt; as agterm-remote
     // it runs commands on paired computers.
     let own: &[&str] = &["agterm-exec", crate::remote::PROGRAM];
-    let commands = mcp::SUPPORTED.iter().map(|agent| crate::agents::named(agent).map(|k| k.commands).unwrap_or(&[])).chain([own]);
+    let wrapped = |id: &str| mcp::SUPPORTED.contains(&id) || also.iter().any(|a| a == id);
+    for command in crate::agents::ALL.iter().filter(|k| !wrapped(k.id)).flat_map(|k| k.commands) {
+        let _ = std::fs::remove_file(bin.join(wrapper_name(command)));
+    }
+    let commands = crate::agents::ALL.iter().filter(|k| wrapped(k.id)).map(|k| k.commands).chain([own]);
     for commands in commands {
         for command in commands {
             let target = bin.join(wrapper_name(command));
@@ -132,10 +137,15 @@ mod tests {
         let exec = dir.path().join("agterm-exec");
         std::fs::write(&exec, b"binary").unwrap();
         let bin = dir.path().join("bin");
-        let written = install(&exec, &bin).unwrap();
+        let written = install(&exec, &bin, &[]).unwrap();
         assert!(written.iter().any(|p| p.ends_with(wrapper_name("claude"))));
         assert!(bin.join(wrapper_name("kilocode")).exists());
         // Up to date: nothing to do the second time.
-        assert!(install(&exec, &bin).unwrap().is_empty());
+        assert!(install(&exec, &bin, &[]).unwrap().is_empty());
+        // Others only while they skip prompts.
+        install(&exec, &bin, &["gemini".into()]).unwrap();
+        assert!(bin.join(wrapper_name("gemini")).exists());
+        install(&exec, &bin, &[]).unwrap();
+        assert!(!bin.join(wrapper_name("gemini")).exists() && bin.join(wrapper_name("claude")).exists());
     }
 }

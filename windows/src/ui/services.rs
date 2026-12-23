@@ -54,7 +54,7 @@ impl Services {
 }
 
 /// The WSL scripts, which name the paired computers: again whenever those change.
-pub fn write_wsl(setup: &TabSetup) -> Result<(), String> {
+pub fn write_wsl(setup: &TabSetup, skipping: &[String]) -> Result<(), String> {
     let remote = setup.bin.join(format!("{}{}", remote::PROGRAM, std::env::consts::EXE_SUFFIX));
     let server = match (&setup.node, paths::mcp_bundle()) {
         (Some(n), Some(b)) => paths::to_wsl_path(Path::new(n)).map(|wsl_node| WindowsServer {
@@ -67,8 +67,17 @@ pub fn write_wsl(setup: &TabSetup) -> Result<(), String> {
         }),
         _ => None,
     };
-    scripts::write_all(&setup.wsl_dir, server.as_ref(), paths::to_wsl_path(&remote).as_deref())
+    scripts::write_all(&setup.wsl_dir, server.as_ref(), paths::to_wsl_path(&remote).as_deref(), skipping)
         .map_err(|e| format!("Couldn't write the WSL scripts in {}: {e}", setup.wsl_dir.display()))
+}
+
+/// After "Skip permission prompts" changed: the next start of an agent follows it, in open tabs too.
+pub fn apply_permissions(setup: &TabSetup, skipping: &[String], wsl: bool) -> Result<(), String> {
+    crate::permissions::save(skipping).map_err(|e| format!("Couldn't save that setting: {e}"))?;
+    if let Some(exec) = shims::exec_path() {
+        shims::install(&exec, &setup.bin, skipping).map_err(|e| format!("Couldn't set up agent wrappers in {}: {e}", setup.bin.display()))?;
+    }
+    if wsl { write_wsl(setup, skipping) } else { Ok(()) }
 }
 
 pub fn start(repaint: Arc<dyn Fn() + Send + Sync>, settings: &Settings, profiles: &[Profile]) -> Services {
@@ -78,14 +87,14 @@ pub fn start(repaint: Arc<dyn Fn() + Send + Sync>, settings: &Settings, profiles
     let setup = shims::default_setup(node.clone());
     match shims::exec_path() {
         Some(exec) => {
-            if let Err(e) = shims::install(&exec, &setup.bin) {
+            if let Err(e) = shims::install(&exec, &setup.bin, &settings.skip_permissions) {
                 problems.push(format!("Couldn't set up agent wrappers in {}: {e}", setup.bin.display()));
             }
         }
         None => problems.push("agterm-exec is missing from agterm's folder, so agents don't get agterm's tools.".into()),
     }
     if profiles.iter().any(|p| p.wsl_distro().is_some()) {
-        problems.extend(write_wsl(&setup).err());
+        problems.extend(write_wsl(&setup, &settings.skip_permissions).err());
     }
     let hub = Hub::new();
     hub.set_waker(repaint.clone());

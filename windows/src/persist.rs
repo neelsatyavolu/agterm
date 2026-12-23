@@ -38,6 +38,12 @@ pub struct Settings {
     /// Tabs keep running when agterm quits (sessions/).
     #[serde(default = "yes")]
     pub keep_running: bool,
+    /// The PC doesn't idle to sleep while an agent works.
+    #[serde(default)]
+    pub keep_awake: bool,
+    /// Agents that start without permission prompts (permissions.rs).
+    #[serde(default)]
+    pub skip_permissions: Vec<String>,
     /// The team whose agents yours share with, when you're in several.
     #[serde(default)]
     pub team: Option<String>,
@@ -67,6 +73,8 @@ impl Default for Settings {
             notify_complete: true,
             notify_sound: true,
             keep_running: true,
+            keep_awake: false,
+            skip_permissions: Vec::new(),
             team: None,
             show_changes: false,
             check_updates: true,

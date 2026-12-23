@@ -39,6 +39,10 @@ pub struct App {
     pub(crate) command_bar: Option<super::command_bar::CommandBar>,
     pub(crate) commit: Option<super::commit_view::CommitView>,
     pub(crate) worktree: Option<super::worktree_view::WorktreeView>,
+    /// The tab that asks before it closes.
+    pub(crate) closing: Option<String>,
+    /// Whether agterm is keeping the PC awake now.
+    awake: bool,
     pub(crate) memory: Option<super::memory_view::MemoryView>,
     pub(crate) usage: Option<super::usage_view::UsageView>,
     pub(crate) scanner: Arc<super::usage_view::Scanner>,
@@ -94,6 +98,8 @@ impl App {
             command_bar: None,
             commit: None,
             worktree: None,
+            closing: None,
+            awake: false,
             memory: None,
             usage: None,
             scanner: Default::default(),
@@ -173,6 +179,11 @@ impl App {
             if tab.status != before && !seen {
                 news.push((tab.id.clone(), tab.title(), tab.folder(), tab.status));
             }
+        }
+        let busy = self.settings.keep_awake && self.tabs.iter().any(|t| t.agent.is_some() && t.status == Status::Working);
+        if busy != self.awake {
+            self.awake = busy;
+            crate::awake::set(busy);
         }
         for (id, title, folder, status) in news {
             self.tell(&id, &title, folder, status);
@@ -269,15 +280,21 @@ impl App {
             team: self.services.team.state(),
             node: self.services.node.as_ref().map(|n| n.display().to_string()),
             bundle: self.services.bundle,
+            agents: &self.agents,
             wsl_node: self.services.machines.wsl_node.lock().unwrap().iter().map(|(k, v)| (k.clone(), *v)).collect(),
             update: self.services.updater.state(),
             tasks: &self.services.tasks,
             computers: &self.computers,
         };
         let mut actions = Vec::new();
+        let skipped = self.settings.skip_permissions.clone();
         self.settings_open = settings::show(ctx, &mut self.settings_page, &mut self.settings, p, facts, &mut actions);
+        if self.settings.skip_permissions != skipped {
+            let wsl = self.profiles.iter().any(|p| p.wsl_distro().is_some());
+            self.services.problems.extend(super::services::apply_permissions(&self.services.setup, &self.settings.skip_permissions, wsl).err());
+        }
         if self.computers.borrow_mut().take_changed() && self.profiles.iter().any(|p| p.wsl_distro().is_some()) {
-            self.services.problems.extend(super::services::write_wsl(&self.services.setup).err());
+            self.services.problems.extend(super::services::write_wsl(&self.services.setup, &self.settings.skip_permissions).err());
         }
         for action in actions {
             self.settings_action(ctx, action);
@@ -433,7 +450,7 @@ impl App {
     fn strip_action(&mut self, ctx: &egui::Context, action: tabbar::Action) {
         match action {
             tabbar::Action::Select(i) => self.selected = i,
-            tabbar::Action::Close(i) => self.close_tab(i),
+            tabbar::Action::Close(i) => self.ask_close(i),
             tabbar::Action::StartRename(i) => self.renaming = self.tabs.get(i).map(|t| (i, t.title())),
             tabbar::Action::Move(from, to) => self.move_tab(from, to),
             tabbar::Action::OpenHere(i) => {
@@ -605,7 +622,7 @@ impl App {
     }
 
     fn typing_in_terminal(&self) -> bool {
-        self.renaming.is_none() && self.finder.is_none() && self.command_bar.is_none() && self.commit.is_none() && self.worktree.is_none() && !self.settings_open && self.memory.is_none() && self.usage.is_none() && !self.search.as_ref().is_some_and(|s| s.focused)
+        self.renaming.is_none() && self.finder.is_none() && self.command_bar.is_none() && self.commit.is_none() && self.worktree.is_none() && self.closing.is_none() && !self.settings_open && self.memory.is_none() && self.usage.is_none() && !self.search.as_ref().is_some_and(|s| s.focused)
     }
 
     /// Enter keeps the new name (empty clears it), Escape cancels.

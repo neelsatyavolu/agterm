@@ -84,17 +84,22 @@ pub struct WindowsServer {
 }
 
 /// The wrapper for `agent`: finds the real CLI on PATH past this folder, then runs it with
-/// agterm's server unless AGTERM_MCP=0 or the arguments are a utility subcommand.
-pub fn agent_wrapper(agent: &str, server: Option<&WindowsServer>) -> String {
+/// agterm's server unless AGTERM_MCP=0 or the arguments are a utility subcommand. `skip` starts it
+/// without permission prompts.
+pub fn agent_wrapper(agent: &str, server: Option<&WindowsServer>, skip: bool) -> String {
     let mut out = format!(
         "#!/bin/sh\n# Added by agterm for Windows: starts {agent} with agterm's MCP server. AGTERM_MCP=0 {agent} … skips it.\n\
          here=$(cd \"$(dirname \"$0\")\" && pwd)\n\
          PATH=$(printf '%s' \"$PATH\" | tr ':' '\\n' | grep -vxF \"$here\" | paste -sd: -)\nexport PATH\n\
          real=$(command -v {agent}) || {{ echo \"agterm: {agent} isn't installed in this distro\" >&2; exit 127; }}\n\
-         [ \"$AGTERM_MCP\" = 0 ] && exec \"$real\" \"$@\"\n"
+"
     );
     let utility: Vec<&str> = mcp::utility_commands(agent).iter().copied().chain(["-h", "--help", "-v", "-V", "--version"]).collect();
     out += &format!("case \"$1\" in {}) exec \"$real\" \"$@\" ;; esac\n", utility.join("|"));
+    if skip {
+        out += &crate::permissions::skipping_sh(agent);
+    }
+    out += "[ \"$AGTERM_MCP\" = 0 ] && exec \"$real\" \"$@\"\n";
     let Some(server) = server else {
         return out + "exec \"$real\" \"$@\"\n";
     };
@@ -160,7 +165,7 @@ fn write_program(file: &Path, body: String) -> std::io::Result<()> {
 }
 
 /// Writes every file into `dir` (LF line endings; wrappers executable where that means anything).
-pub fn write_all(dir: &Path, server: Option<&WindowsServer>, remote: Option<&str>) -> std::io::Result<()> {
+pub fn write_all(dir: &Path, server: Option<&WindowsServer>, remote: Option<&str>, skipping: &[String]) -> std::io::Result<()> {
     std::fs::create_dir_all(dir.join("bin"))?;
     std::fs::create_dir_all(dir.join("zsh"))?;
     std::fs::write(dir.join("start.sh"), START)?;
@@ -171,10 +176,15 @@ pub fn write_all(dir: &Path, server: Option<&WindowsServer>, remote: Option<&str
     if let Some(exe) = remote {
         write_program(&dir.join("bin").join(crate::remote::PROGRAM), remote_script(exe))?;
     }
-    for agent in mcp::SUPPORTED {
-        for command in crate::agents::named(agent).map(|k| k.commands).unwrap_or(&[]) {
+    for kind in crate::agents::ALL {
+        let (agent, skip) = (kind.id, skipping.iter().any(|a| a == kind.id));
+        for command in kind.commands {
             let file = dir.join("bin").join(command);
-            write_program(&file, agent_wrapper(agent, server).replace(&format!("command -v {agent}"), &format!("command -v {command}")))?;
+            if !skip && !mcp::SUPPORTED.contains(&agent) {
+                let _ = std::fs::remove_file(file);
+                continue;
+            }
+            write_program(&file, agent_wrapper(agent, server, skip).replace(&format!("command -v {agent}"), &format!("command -v {command}")))?;
         }
     }
     Ok(())
@@ -203,7 +213,7 @@ mod tests {
 
     #[test]
     fn claude_wrapper_passes_windows_node_and_wslenv() {
-        let script = agent_wrapper("claude", Some(&server()));
+        let script = agent_wrapper("claude", Some(&server()), false);
         assert!(script.contains("case \"$1\" in mcp|config|"));
         let exec = &script[script.find("exec \"$real\" '--mcp-config' ").unwrap()..];
         assert!(exec.contains("\"AGTERM_TAB_ID\":\"'\"$AGTERM_TAB_ID\"'\""));
@@ -215,8 +225,8 @@ mod tests {
 
     #[test]
     fn paired_computers_reach_wsl_agents_and_shells() {
-        assert!(!agent_wrapper("claude", Some(&server())).contains("AGTERM_COMPUTERS"));
-        let script = agent_wrapper("claude", Some(&WindowsServer { computers: vec![("Studio".into(), false)], ..server() }));
+        assert!(!agent_wrapper("claude", Some(&server()), false).contains("AGTERM_COMPUTERS"));
+        let script = agent_wrapper("claude", Some(&WindowsServer { computers: vec![("Studio".into(), false)], ..server() }), false);
         assert!(script.contains(r#""AGTERM_WSL_CWD":"'"$PWD"'""#) && script.contains(r#""AGTERM_COMPUTERS":"1""#));
         assert!(script.contains("AGTERM_WSL_CWD/w") && script.contains("\"Studio\" (Mac)"));
         let run = remote_script("/mnt/c/Users/me/agterm/bin/agterm-remote.exe");
@@ -225,15 +235,15 @@ mod tests {
 
     #[test]
     fn without_node_the_wrapper_runs_the_agent_unchanged() {
-        assert!(agent_wrapper("codex", None).ends_with("exec \"$real\" \"$@\"\n"));
-        let oc = agent_wrapper("opencode", Some(&server()));
+        assert!(agent_wrapper("codex", None, false).ends_with("exec \"$real\" \"$@\"\n"));
+        let oc = agent_wrapper("opencode", Some(&server()), false);
         assert!(oc.contains("[ -z \"$OPENCODE_CONFIG_CONTENT\" ] && OPENCODE_CONFIG_CONTENT="));
     }
 
     #[test]
     fn writes_every_file() {
         let dir = tempfile::tempdir().unwrap();
-        write_all(dir.path(), None, Some("/mnt/c/a.exe")).unwrap();
+        write_all(dir.path(), None, Some("/mnt/c/a.exe"), &["gemini".into()]).unwrap();
         assert!(dir.path().join("bin/agterm-remote").exists());
         assert!(dir.path().join("start.sh").exists());
         assert!(dir.path().join("zsh/.zshrc").exists());

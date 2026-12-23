@@ -4,6 +4,8 @@
 use super::icons::{self, Icon};
 use super::computers::Computers;
 use super::tasks::Tasks;
+use crate::agents::AgentKind;
+use crate::permissions;
 use crate::teams::sessions::State as TeamState;
 use crate::persist::{Settings, DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE};
 use crate::profiles::Profile;
@@ -51,6 +53,7 @@ pub struct Facts<'a> {
     pub team: TeamState,
     pub node: Option<String>,
     pub bundle: bool,
+    pub agents: &'a [&'static AgentKind],
     pub wsl_node: Vec<(String, bool)>,
     pub update: UpdateState,
     pub tasks: &'a Tasks,
@@ -166,6 +169,8 @@ fn general(ui: &mut Ui, settings: &mut Settings, p: &Palette, facts: &Facts, act
     });
     ui.checkbox(&mut settings.keep_running, "Keep tabs running when agterm quits");
     note(ui, p, "Agents keep working, and their tabs are back when you open agterm again. Ctrl+Shift+P has \u{201c}Quit and end all tabs\u{201d}.");
+    ui.checkbox(&mut settings.keep_awake, "Keep this PC awake while agents work");
+    note(ui, p, "It doesn't go to sleep on its own while an agent is working. The screen still turns off, and closing the lid still sleeps.");
     heading(ui, "Notifications");
     note(ui, p, "For tabs you aren't looking at. Clicking one opens its tab.");
     ui.checkbox(&mut settings.notify_attention, "When an agent needs you");
@@ -265,7 +270,29 @@ fn theme_card(ui: &Ui, rect: Rect, t: &Palette, name: &str, on: bool, p: &Palett
     painter.text(rect.left_bottom() + Vec2::new(12.0, -10.0), Align2::LEFT_BOTTOM, name, FontId::proportional(12.5), t.fg.color());
 }
 
-fn agents(ui: &mut Ui, _settings: &mut Settings, p: &Palette, facts: &Facts) {
+/// A switch for each installed agent that can start without asking.
+fn skip_permissions(ui: &mut Ui, settings: &mut Settings, p: &Palette, agents: &[&'static AgentKind]) {
+    let can: Vec<_> = agents.iter().filter_map(|a| Some((a, permissions::flags(a.id)?))).collect();
+    if can.is_empty() {
+        return;
+    }
+    heading(ui, "Skip permission prompts");
+    note(ui, p, "These agents run commands and edit files without asking first. Codex's flag also turns off its sandbox. Runs where you pass a permission flag yourself stay as they are.");
+    for (agent, flags) in can {
+        let was = settings.skip_permissions.iter().any(|a| a == agent.id);
+        let mut on = was;
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut on, agent.title);
+            ui.label(RichText::new(flags.join(" ")).font(FontId::new(11.5, FontFamily::Name("mono".into()))).color(p.fg3()));
+        });
+        if on != was {
+            let others = settings.skip_permissions.iter().filter(|a| *a != agent.id).cloned();
+            settings.skip_permissions = others.chain(on.then(|| agent.id.to_string())).collect();
+        }
+    }
+}
+
+fn agents(ui: &mut Ui, settings: &mut Settings, p: &Palette, facts: &Facts) {
     note(ui, p, "Agents started in agterm get one set of tools, named agterm: project memory, the other agents in your tabs and on your computers, second opinions, and tabs of their own. Nothing is added to the agents' own settings.");
     let state = match (&facts.node, facts.bundle) {
         (Some(node), true) => format!("On, using {node}"),
@@ -281,6 +308,7 @@ fn agents(ui: &mut Ui, _settings: &mut Settings, p: &Palette, facts: &Facts) {
             ui.add(egui::Label::new(RichText::new(text).color(p.fg2())).wrap());
         });
     }
+    skip_permissions(ui, settings, p, facts.agents);
 }
 
 fn teams_page(ui: &mut Ui, settings: &mut Settings, p: &Palette, facts: &Facts, actions: &mut Vec<Action>) {

@@ -10,6 +10,7 @@ use super::worktree_view::{self, Source, WorktreeView};
 use crate::changes::worktree::{self, Made};
 use super::keys::{Command, ScrollBy};
 use super::search::Search;
+use super::sheet;
 use super::tab::{resume_line, Tab};
 use crate::panes::{self, Axis, Direction, Node};
 use crate::persist::{SavedTab, DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE};
@@ -31,7 +32,7 @@ impl App {
             Command::NewTab => { let _ = self.new_tab(None); }
             Command::NewTabWith(profile) => { let _ = self.new_tab(Some(&profile)); }
             Command::NewAgentTab(program) => self.new_agent_tab(program),
-            Command::CloseTab => self.close_tab(self.selected),
+            Command::CloseTab => self.ask_close(self.selected),
             Command::ReopenTab => self.reopen_tab(),
             Command::RenameTab => self.renaming = self.tabs.get(self.selected).map(|t| (self.selected, t.title())),
             Command::NextTab if n > 0 => self.selected = (self.selected + 1) % n,
@@ -201,6 +202,7 @@ impl App {
             self.commit = None;
         }
         self.worktree_sheet(ctx);
+        self.closing_sheet(ctx);
         if self.memory.as_mut().is_some_and(|view| !view.show(ctx, p)) {
             self.memory = None;
         }
@@ -260,6 +262,39 @@ impl App {
                 self.services.problems.push(format!("Couldn't start {}: {e}", profile.name));
                 false
             }
+        }
+    }
+
+    /// Closes a tab, asking first when a program is running in it. Programs in WSL are only known
+    /// when they're agents.
+    pub(crate) fn ask_close(&mut self, i: usize) {
+        let Some(tab) = self.tabs.get(i) else { return };
+        if tab.agent.is_some() || (tab.profile.wsl_distro().is_none() && crate::procs::has_children(tab.term.pid)) {
+            self.closing = Some(tab.id.clone());
+        } else {
+            self.close_tab(i);
+        }
+    }
+
+    fn closing_sheet(&mut self, ctx: &egui::Context) {
+        let Some(i) = self.closing.as_ref().and_then(|id| self.tabs.iter().position(|t| &t.id == id)) else {
+            self.closing = None;
+            return;
+        };
+        let tab = &self.tabs[i];
+        let p = palette(self.settings.theme);
+        let what = tab.agent.and_then(crate::agents::named).map_or("A program", |a| a.title);
+        let mut close = ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+        let open = sheet::show_titled(ctx, p, "closing", "Close this tab?", |_| {}, |ui| {
+            sheet::small(ui, format!("{what} is still running in \u{201c}{}\u{201d}. Closing the tab ends it.", tab.title()), p.fg2());
+            ui.add_space(6.0);
+            close |= sheet::buttons(ui, |ui| ui.button("Close tab").clicked());
+        });
+        if close {
+            self.close_tab(i);
+        }
+        if close || !open {
+            self.closing = None;
         }
     }
 

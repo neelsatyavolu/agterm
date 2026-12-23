@@ -17,6 +17,9 @@
 - Added: On Windows, commit from the changes panel with a drafted message you can edit, push the branch, and open a pull request (needs the GitHub CLI).
 - Added: On Windows, worktree tabs (Ctrl+Shift+N): a new branch in its own folder with the agent you pick. Remove them from the command palette.
 - Added: On Windows, Ctrl+Shift+K writes a shell command from your description.
+- Added: On Windows, Settings → Agents can start each agent without permission prompts. Off by default.
+- Added: On Windows, closing a tab asks first when an agent or program is still running in it.
+- Added: On Windows, Settings → General can keep the PC awake while agents work.
 - Added: On Windows, Cursor Agent gets agterm's MCP server in PowerShell and Command Prompt tabs.
 - Added: On Windows, the Usage window shows Codex's plan limits.
 - Added: On Windows, team sessions, project memory inside WSL tabs, and questions from your other computers to Codex and Grok tabs.
