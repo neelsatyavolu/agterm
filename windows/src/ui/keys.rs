@@ -39,6 +39,8 @@ pub enum Command {
     FontBigger,
     FontSmaller,
     FontReset,
+    /// The agent as a chat, or its terminal.
+    Chat,
     Settings,
     /// Quits and ends every tab, even when they're set to keep running.
     QuitAndEnd,
@@ -83,6 +85,7 @@ pub fn shortcut(key: Key, m: Modifiers) -> Option<Command> {
         Key::W if !m.shift => Some(Command::CloseTab),
         Key::T => Some(Command::ReopenTab),
         Key::P if m.shift => Some(Command::Finder),
+        Key::Backtick => Some(Command::Chat),
         Key::E if m.shift => Some(Command::Changes),
         Key::F if m.shift => Some(Command::Find),
         Key::PageUp if m.shift => Some(Command::MoveTab(-1)),

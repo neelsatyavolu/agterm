@@ -39,6 +39,8 @@ pub struct App {
     /// The agents installed on this PC, for the new-tab menu.
     pub(crate) agents: Vec<&'static AgentKind>,
     pub(crate) selftest: Option<SelfTest>,
+    /// Keys the self-test presses at the next frame.
+    pub(crate) presses: Vec<egui::Event>,
     strip: tabbar::Strip,
     pub(crate) changes: changes::Panel,
     /// Quitting ends the tabs this time, whatever the setting.
@@ -81,6 +83,7 @@ impl App {
             search: None,
             agents,
             selftest,
+            presses: Vec::new(),
             strip: tabbar::Strip::default(),
             changes: changes::Panel::default(),
             end_tabs: false,
@@ -144,7 +147,7 @@ impl App {
         }
         *self.services.facts.watch.lock().unwrap() = self.tabs.iter().map(|t| facts::Watch {
             tab_id: t.id.clone(), agent: t.agent, cwd: t.cwd.clone(), distro: t.profile.wsl_distro().map(String::from),
-            conversation: t.conversation.clone(), running: t.running.clone(), last_output: t.term.last_output,
+            conversation: t.conversation.clone(), running: t.running.clone(), home: t.home.clone(), last_output: t.term.last_output,
         }).collect();
         *self.services.poller.watch.lock().unwrap() = self
             .tabs
@@ -195,7 +198,7 @@ impl App {
     /// A tab like the agent's own, at the end of the strip; you stay where you are unless it asked for focus.
     fn open_for_agent(&mut self, like: &str, cwd: String, command: Option<String>, title: Option<String>, focus: bool) -> Result<String, String> {
         let profile = self.tabs.iter().find(|t| t.id == like).map(|t| t.profile.clone()).ok_or("Your tab just closed.")?;
-        let saved = persist::SavedTab { id: uuid::Uuid::new_v4().to_string(), profile: profile.id.clone(), name: title, title: None, cwd: Some(cwd), agent: None, conversation: None };
+        let saved = persist::SavedTab { id: uuid::Uuid::new_v4().to_string(), profile: profile.id.clone(), name: title, title: None, cwd: Some(cwd), agent: None, conversation: None, chat: false };
         if !self.open_tab(profile, Some(&saved)) {
             return Err(self.services.problems.last().cloned().unwrap_or_default());
         }
@@ -308,6 +311,16 @@ impl App {
                 }
                 None => (&none, None),
             };
+            if tab.shows_chat() {
+                let active = here && to_terminal && self.window_focused;
+                if tab.show_chat(ui, rect, active, self.settings.font_size, p, &self.services.hub, &self.repaint) {
+                    focus = Some(id.clone());
+                }
+                if here && split.is_some() {
+                    ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 2.0)), 0.0, p.accent.color());
+                }
+                continue;
+            }
             let view = render::View { id: render::view_id(&id), focused: here && to_terminal && self.window_focused, font_size: self.settings.font_size, matches, current };
             let out = render::show(ui, rect, &mut tab.term, p, view);
             if let Some(text) = out.copy {
@@ -430,6 +443,10 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
+        input.events.append(&mut self.presses);
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let p = palette(self.settings.theme);
         if self.applied_theme != Some(self.settings.theme) {
@@ -457,7 +474,7 @@ impl eframe::App for App {
             self.come_forward = true;
         }
         let split = self.visible_split().is_some();
-        for command in keys::handle(ctx, self.tabs.get(self.selected).map(|t| &t.term), self.typing_in_terminal(), split) {
+        for command in keys::handle(ctx, self.tabs.get(self.selected).map(|t| &t.term), self.typing_in_terminal() && !self.in_chat(), split) {
             self.run(ctx, command);
         }
         if self.last_refresh.elapsed() >= Duration::from_millis(500) {
@@ -469,7 +486,7 @@ impl eframe::App for App {
         let update = self.services.updater.state();
         egui::TopBottomPanel::top("tabs").exact_height(tabbar::HEIGHT).show_separator_line(false).frame(egui::Frame::NONE).show(ctx, |ui| {
             let beside: Vec<String> = self.visible_split().map(|s| s.panes().into_iter().map(String::from).collect()).unwrap_or_default();
-            let shown = tabbar::Shown { tabs: &self.tabs, selected: self.selected, beside: &beside, profiles: &self.profiles, agents: &self.agents, update: &update, changes_open: self.settings.show_changes };
+            let shown = tabbar::Shown { tabs: &self.tabs, selected: self.selected, beside: &beside, profiles: &self.profiles, agents: &self.agents, update: &update, changes_open: self.settings.show_changes, chat: self.tabs.get(self.selected).filter(|t| t.can_chat()).map(|t| t.chat.is_some()) };
             tabbar::show(ui, &mut self.strip, shown, p, &mut self.renaming, &mut actions);
         });
         self.finish_rename(ctx);
@@ -480,7 +497,9 @@ impl eframe::App for App {
         self.changes_panel(ctx);
         let to_terminal = self.typing_in_terminal();
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(p.bg.color())).show(ctx, |ui| self.terminals(ctx, ui, to_terminal));
-        if let Some(id) = self.tabs.get(self.selected).map(|t| render::view_id(&t.id)).filter(|_| self.typing_in_terminal()) {
+        if let Some(id) = self.tabs.get(self.selected).filter(|t| self.typing_in_terminal() && t.shows_chat()).map(|t| super::chat::composer_id(&t.id)) {
+            ctx.memory_mut(|m| m.request_focus(id));
+        } else if let Some(id) = self.tabs.get(self.selected).map(|t| render::view_id(&t.id)).filter(|_| self.typing_in_terminal()) {
             ctx.memory_mut(|m| {
                 m.request_focus(id);
                 m.set_focus_lock_filter(id, egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true });
@@ -522,6 +541,10 @@ impl eframe::App for App {
 
 impl App {
     /// Whether keys go to the terminal, not to a field or window over it.
+    fn in_chat(&self) -> bool {
+        self.tabs.get(self.selected).is_some_and(Tab::shows_chat)
+    }
+
     fn typing_in_terminal(&self) -> bool {
         self.renaming.is_none() && self.finder.is_none() && !self.settings_open && !self.search.as_ref().is_some_and(|s| s.focused)
     }

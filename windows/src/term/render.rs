@@ -129,14 +129,20 @@ pub fn cell_size(ctx: &egui::Context, size: f32) -> Vec2 {
     ctx.fonts(|f| Vec2::new(f.glyph_width(&font, 'M'), f.row_height(&font).ceil()))
 }
 
+/// Gives the terminal the rows and columns that fit in `rect`.
+pub fn resize(ctx: &egui::Context, rect: Rect, t: &mut Terminal, font_size: f32) {
+    let (cell, inner) = (cell_size(ctx, font_size), rect.shrink(PADDING));
+    let cols = (inner.width() / cell.x).floor().max(2.0) as usize;
+    let lines = (inner.height() / cell.y).floor().max(1.0) as usize;
+    t.resize(cols, lines, (cell.x.round() as u16, cell.y as u16));
+}
+
 pub fn show(ui: &mut egui::Ui, rect: Rect, t: &mut Terminal, p: &Palette, view: View) -> ViewOutput {
     let (font_size, focused) = (view.font_size, view.focused);
     let response = ui.interact(rect, view.id, Sense::click_and_drag());
     let cell = cell_size(ui.ctx(), font_size);
     let inner = rect.shrink(PADDING);
-    let cols = (inner.width() / cell.x).floor().max(2.0) as usize;
-    let lines = (inner.height() / cell.y).floor().max(1.0) as usize;
-    t.resize(cols, lines, (cell.x.round() as u16, cell.y as u16));
+    resize(ui.ctx(), rect, t, font_size);
     let mut out = ViewOutput { clicked: response.clicked() || response.drag_started() || response.secondary_clicked(), ..Default::default() };
     handle_mouse(ui, t, &response, inner, cell, &mut out);
 

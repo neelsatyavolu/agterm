@@ -12,6 +12,7 @@ pub enum Icon {
     Settings,
     Panel,
     Refresh,
+    Chat,
 }
 
 pub fn draw(painter: &Painter, icon: Icon, center: Pos2, color: Color32) {
@@ -42,6 +43,7 @@ pub fn draw(painter: &Painter, icon: Icon, center: Pos2, color: Color32) {
             painter.rect_stroke(Rect::from_center_size(center, Vec2::new(14.0, 11.0)), 2.0, stroke, StrokeKind::Middle);
             line(&[(2.0, -5.5), (2.0, 5.5)]);
         }
+        Icon::Chat => line(&[(-6.5, -5.0), (6.5, -5.0), (6.5, 3.0), (-1.0, 3.0), (-4.0, 6.0), (-4.0, 3.0), (-6.5, 3.0), (-6.5, -5.0)]),
         Icon::Refresh => {
             let arc: Vec<(f32, f32)> = (0..=20).map(|i| {
                 let a = -0.6 + i as f32 / 20.0 * 5.2;

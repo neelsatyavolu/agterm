@@ -197,7 +197,7 @@ mod tests {
         hub.update(vec![tab("me"), tab("mine"), tab("other")],
                    HashMap::from([("mine".to_string(), link(typed.clone())), ("other".to_string(), link(typed.clone()))]));
         hub.set_opener("mine", "me");
-        (Handlers { hub, board: BoardFile::new(dir.path().join("b.json")), machines: None }, typed, dir)
+        (Handlers { hub, board: BoardFile::new(dir.path().join("b.json")), machines: None, team: None }, typed, dir)
     }
 
     fn call(h: &Handlers, method: &str, v: Value) -> Result<Value, String> {

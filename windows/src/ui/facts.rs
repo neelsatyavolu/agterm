@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 const EVERY: Duration = Duration::from_secs(2);
 /// Quiet tabs are looked at this often: you may have changed files yourself.
 const QUIET: Duration = Duration::from_secs(15);
+/// WSL's files are slow to reach from here, so its conversations are read this often.
+const WSL_EVERY: Duration = Duration::from_secs(8);
 
 #[derive(Clone, Debug, Default)]
 pub struct Watch {
@@ -23,12 +25,15 @@ pub struct Watch {
     /// Claude's, from its own record.
     pub conversation: Option<String>,
     pub running: Option<Running>,
+    pub home: PathBuf,
     pub last_output: Option<Instant>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Facts {
     pub conversation: Option<String>,
+    /// Its file (Grok: its folder).
+    pub path: Option<PathBuf>,
     pub usage: Option<Usage>,
     pub added: usize,
     pub removed: usize,
@@ -47,6 +52,7 @@ struct Seen {
     agent: &'static str,
     started: u64,
     looked: Option<Instant>,
+    read: Option<Instant>,
 }
 
 impl FactFinder {
@@ -81,7 +87,7 @@ impl FactFinder {
             let same = seen.get(&w.tab_id).is_some_and(|s| s.agent == agent && s.started == started);
             let mut facts = before.get(&w.tab_id).cloned().filter(|_| same).unwrap_or_default();
             if !same {
-                seen.insert(w.tab_id.clone(), Seen { agent, started, looked: None });
+                seen.insert(w.tab_id.clone(), Seen { agent, started, looked: None, read: None });
                 facts.start = w.cwd.as_deref().and_then(|cwd| Repo::find(cwd, w.distro.as_deref()).ok()).map(|repo| { let start = repo.baseline(); (repo, start) });
             }
             let looked = seen.get(&w.tab_id).and_then(|s| s.looked);
@@ -94,20 +100,23 @@ impl FactFinder {
                     (facts.added, facts.removed) = repo.since(start);
                 }
             }
-            // Conversations inside WSL aren't read: its files are slow to reach from here.
-            if w.distro.is_none() {
+            let read = seen.get(&w.tab_id).and_then(|s| s.read);
+            if w.distro.is_none() || (due && read.is_none_or(|at| at.elapsed() > WSL_EVERY)) {
+                if let Some(state) = seen.get_mut(&w.tab_id) {
+                    state.read = Some(Instant::now());
+                }
                 let taken: HashSet<String> = found.values().chain(before.iter().filter(|(id, _)| **id != w.tab_id).map(|(_, f)| f)).filter_map(|f| f.conversation.clone()).collect();
                 let file = match (&w.conversation, &w.running) {
-                    (Some(id), _) if agent == "claude" => claude::transcript(&claude::home(), id).map(|p| (id.clone(), p)),
-                    (_, Some(running)) => conversations.find(agent, &claude::home(), running, &taken).map(|c| (c.id, c.path)),
+                    (Some(id), _) if agent == "claude" => claude::transcript(&w.home, id).map(|p| (id.clone(), p)),
+                    (_, Some(running)) => conversations.find(agent, &w.home, running, &taken).map(|c| (c.id, c.path)),
                     _ => None,
                 };
                 if let Some((id, path)) = file {
                     facts.usage = meter.read(agent, &path);
-                    facts.conversation = Some(id);
-                    open.push(path);
+                    (facts.conversation, facts.path) = (Some(id), Some(path));
                 }
             }
+            open.extend(facts.path.clone());
             found.insert(w.tab_id.clone(), facts);
         }
         meter.keep(&open);

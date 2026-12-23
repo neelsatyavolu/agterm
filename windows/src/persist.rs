@@ -94,6 +94,9 @@ pub struct SavedTab {
     pub agent: Option<String>,
     #[serde(default)]
     pub conversation: Option<String>,
+    /// Shown as a chat.
+    #[serde(default)]
+    pub chat: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -136,7 +139,7 @@ mod tests {
         assert_eq!(load(&path), State::default());
         let state = State {
             settings: Settings { theme: ThemeId::Paper, font_size: 15.0, ..Default::default() },
-            tabs: vec![SavedTab { id: "t".into(), profile: "wsl:Ubuntu".into(), name: Some("api".into()), title: None, cwd: Some("/home/me".into()), agent: Some("claude".into()), conversation: None }],
+            tabs: vec![SavedTab { id: "t".into(), profile: "wsl:Ubuntu".into(), name: Some("api".into()), title: None, cwd: Some("/home/me".into()), agent: Some("claude".into()), conversation: None, chat: false }],
             selected: 0,
             splits: vec![],
         };

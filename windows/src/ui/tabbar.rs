@@ -18,7 +18,7 @@ const MAX_TAB: f32 = 280.0;
 const MIN_TAB: f32 = 150.0;
 /// + and its menu, after the last tab.
 const NEW_WIDTH: f32 = 58.0;
-const SETTINGS_WIDTH: f32 = 74.0;
+const SETTINGS_WIDTH: f32 = 105.0;
 const UPDATE_WIDTH: f32 = 118.0;
 const BUTTON: Vec2 = Vec2::new(28.0, 28.0);
 
@@ -50,6 +50,8 @@ pub struct Shown<'a> {
     pub agents: &'a [&'static AgentKind],
     pub update: &'a UpdateState,
     pub changes_open: bool,
+    /// Whether the selected tab's agent is shown as a chat; None when it can't be.
+    pub chat: Option<bool>,
 }
 
 /// The dot and label color for a status; None draws the hollow idle dot.
@@ -313,12 +315,21 @@ fn right_buttons(ui: &mut Ui, full: Rect, p: &Palette, shown: &Shown, actions: &
     if icons::button(ui, changes, Icon::Panel, p, shown.changes_open, "Changes (Ctrl+Shift+E)").clicked() {
         actions.push(Action::Run(Command::Changes));
     }
+    let mut left = changes.left();
+    if let Some(on) = shown.chat {
+        let chat = changes.translate(Vec2::new(-31.0, 0.0));
+        left = chat.left();
+        let tip = if on { "Show the terminal (Ctrl+`)" } else { "Show as a chat (Ctrl+`)" };
+        if icons::button(ui, chat, Icon::Chat, p, on, tip).clicked() {
+            actions.push(Action::Run(Command::Chat));
+        }
+    }
     let text = match shown.update {
         UpdateState::Available(release) => format!("Update {}", release.version),
         UpdateState::Downloading(release, got) => format!("Updating {}%", got * 100 / release.size.max(1)),
         _ => return,
     };
-    let pill = Rect::from_center_size(Pos2::new(changes.left() - UPDATE_WIDTH / 2.0, center), Vec2::new(UPDATE_WIDTH - 10.0, 24.0));
+    let pill = Rect::from_center_size(Pos2::new(left - UPDATE_WIDTH / 2.0, center), Vec2::new(UPDATE_WIDTH - 10.0, 24.0));
     let response = ui.interact(pill, ui.id().with("update"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
     ui.painter().rect_filled(pill, 4.0, p.accent.over(p.chrome(), if response.hovered() { 0.32 } else { 0.22 }));
     ui.painter().text(pill.center(), Align2::CENTER_CENTER, text, FontId::proportional(12.5), p.fg.color());

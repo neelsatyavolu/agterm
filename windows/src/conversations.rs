@@ -80,7 +80,7 @@ impl Finder {
         let named = running.argv.iter().skip(1).find(|a| is_uuid(a)).map(|id| id.to_lowercase());
         match agent {
             "codex" => {
-                let sessions = std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".codex")).join("sessions");
+                let sessions = std::env::var_os("CODEX_HOME").map(PathBuf::from).filter(|_| home == crate::claude::home()).unwrap_or_else(|| home.join(".codex")).join("sessions");
                 let days = children(&sessions).iter().flat_map(|y| children(y)).flat_map(|m| children(&m)).collect::<Vec<_>>();
                 if let Some(id) = named {
                     let ending = format!("-{id}.jsonl");

@@ -156,6 +156,19 @@ impl Hub {
     /// Types `text` into the tab's agent and presses Enter: one message at a time per tab, and
     /// only while the same agent is still there, so it can never land at a shell prompt. Blocks.
     pub fn deliver(&self, tab_id: &str, text: &str) -> Result<(), String> {
+        self.enter(tab_id, text, paste_bytes)
+    }
+
+    /// Your message from the chat. One line is typed, not pasted, so `/model` still works as a command.
+    pub fn say(&self, tab_id: &str, text: &str) -> Result<(), String> {
+        self.enter(tab_id, text, |text, bracketed| {
+            // Enter after a file's name would pick it from the agent's list instead of sending.
+            let end = if text.split_whitespace().last().is_some_and(|w| w.starts_with('@')) { " " } else { "" };
+            if text.contains('\n') { paste_bytes(&format!("{text}{end}"), bracketed) } else { format!("{text}{end}").into_bytes() }
+        })
+    }
+
+    fn enter(&self, tab_id: &str, text: &str, typed: fn(&str, bool) -> Vec<u8>) -> Result<(), String> {
         let gone = || "That tab's agent has exited.".to_string();
         let agent = self.tab(tab_id).and_then(|t| t.agent).ok_or_else(gone)?;
         let start = {
@@ -171,7 +184,7 @@ impl Hub {
             return Err(gone());
         }
         // Ctrl-U first clears whatever was half typed in the agent's input.
-        (link.write)([b"\x15".to_vec(), paste_bytes(text, (link.bracketed)())].concat());
+        (link.write)([b"\x15".to_vec(), typed(text, (link.bracketed)())].concat());
         std::thread::sleep(Duration::from_millis(300));
         if !still_there() {
             (link.write)(b"\x15".to_vec());

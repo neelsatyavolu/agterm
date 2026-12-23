@@ -24,8 +24,10 @@ pub struct Detected {
     pub conversation: Option<String>,
     pub busy: Option<bool>,
     pub branch: Option<String>,
-    /// Its command line, folder and start, when it runs natively.
+    /// Its command line, folder and start.
     pub running: Option<Running>,
+    /// The home folder its conversations are in, as Windows reads it.
+    pub home: PathBuf,
 }
 
 #[derive(Default)]
@@ -75,7 +77,8 @@ impl Poller {
                                 cwd: t.cwd,
                                 conversation: t.claude_session.as_ref().map(|s| s.0.clone()),
                                 busy: t.claude_session.and_then(|s| s.1),
-                                running: None,
+                                running: t.running,
+                                home: readable_path(&t.home, Some(distro)),
                             });
                         }
                     }
@@ -106,6 +109,7 @@ fn native(all: &[procs::Proc], shell: u32) -> Detected {
         pids: tab.pids,
         conversation,
         busy: session.and_then(|s| s.1),
+        home,
     }
 }
 

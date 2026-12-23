@@ -4,6 +4,7 @@
 //! report.json and quits. It uses a private state folder unless AGTERM_STATE_DIR is set.
 
 use super::app::App;
+use super::selftest_chat;
 use super::keys::Command;
 use super::settings::Page;
 use crate::panes::Axis;
@@ -42,7 +43,14 @@ fn settings_page(app: &mut App, page: Page) {
 fn scenes() -> VecDeque<Scene> {
     VecDeque::from([
         ("tab-1-paper", (|app, _| { app.selected = 0; app.settings.theme = ThemeId::Paper; }) as fn(&mut App, &egui::Context)),
-        ("changes-paper", |app, ctx| app.run(ctx, Command::Changes)),
+        ("chat-ink", |app, _| selftest_chat::show(app, ThemeId::Ink, false, false)),
+        ("chat-start-ink", |app, _| selftest_chat::show(app, ThemeId::Ink, false, true)),
+        ("chat-start-open-paper", |app, _| selftest_chat::show(app, ThemeId::Paper, true, true)),
+        ("chat-open-paper", |app, _| selftest_chat::show(app, ThemeId::Paper, true, false)),
+        // Answers the card with its key, then sends a message to the second tab's agent. Both terminals echo what they get.
+        ("chat-answered-ink", |app, _| { selftest_chat::show(app, ThemeId::Ink, false, false); app.presses.push(egui::Event::Text("3".into())); }),
+        ("chat-sent-ink", |app, ctx| selftest_chat::send(app, ctx)),
+        ("changes-paper", |app, ctx| { app.selected = 0; app.tabs[1].chat = None; app.tabs[0].chat = None; app.run(ctx, Command::Changes) }),
         ("changes-uncommitted-ink", |app, _| { app.settings.theme = ThemeId::Ink; app.changes.pick(crate::changes::Scope::Uncommitted); }),
         ("changes-branch-ink", |app, _| app.changes.pick(crate::changes::Scope::Branch)),
         ("changes-none-paper", |app, _| { app.settings.theme = ThemeId::Paper; app.selected = 1; }),
@@ -178,7 +186,7 @@ impl SelfTest {
                 }
                 None => self.finish(app, ctx, "ok"),
             },
-            6 if app.services.tasks.state().busy || (app.settings.show_changes && !app.changes.is_loaded()) => {}
+            6 if app.services.tasks.state().busy || (app.settings.show_changes && !app.changes.is_loaded()) || app.tabs.first().and_then(|t| t.chat.as_ref()).is_some_and(|c| !c.is_loaded()) => {}
             6 if self.wait(0.8) => {
                 self.request(ctx, format!("{}.png", self.scene));
                 self.stage = 5;
@@ -253,6 +261,7 @@ impl SelfTest {
             "tasks": {"running": tasks.running, "code": tasks.code.is_some(), "error": tasks.error},
             "wsl_mcp": std::fs::read_to_string(self.dir.join("wsl-fake").join("result.txt")).ok(),
             "teams_calls": super::selftest_teams::STAND_IN.get().map(|s| s.calls()),
+            "chat": selftest_chat::typed(app),
             "problems": app.services.problems,
         });
         crate::worker::disable();

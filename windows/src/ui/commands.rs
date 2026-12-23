@@ -36,6 +36,7 @@ impl App {
             Command::Finder => self.finder = if self.finder.is_some() { None } else { Some(Finder::default()) },
             Command::Find => self.search = Some(self.search.take().map(Search::again).unwrap_or_else(Search::open)),
             Command::Changes => self.settings.show_changes = !self.settings.show_changes,
+            Command::Chat => self.toggle_chat(),
             Command::Scroll(by) => self.scroll(by),
             Command::Copy(text) => ctx.copy_text(text),
             Command::FontBigger => self.settings.font_size = (self.settings.font_size + 1.0).min(MAX_FONT_SIZE),
@@ -202,6 +203,14 @@ impl App {
         self.splits = splits.filter(|s| s.panes().len() > 1).collect();
     }
 
+    /// The selected tab's agent as a chat, or its terminal again.
+    fn toggle_chat(&mut self) {
+        if let Some(tab) = self.tabs.get_mut(self.selected).filter(|t| t.can_chat()) {
+            tab.chat = if tab.chat.is_some() { None } else { Some(Box::default()) };
+            self.search = None;
+        }
+    }
+
     /// Every pane of the current split back in a tab of its own.
     fn unsplit(&mut self) {
         if let Some(id) = self.tabs.get(self.selected).map(|t| t.id.clone()) {
@@ -246,6 +255,9 @@ impl App {
         if !self.closed.is_empty() {
             items.insert(2, item("Reopen closed tab", "Ctrl+Shift+T", Command::ReopenTab));
         }
+        if let Some(tab) = self.tabs.get(self.selected).filter(|t| t.can_chat()) {
+            items.insert(2, item(if tab.chat.is_some() { "Show the terminal" } else { "Show as a chat" }, "Ctrl+`", Command::Chat));
+        }
         if self.visible_split().is_some() {
             items.push(item("Unsplit: a tab for each pane", "", Command::Unsplit));
         }
@@ -260,5 +272,5 @@ impl App {
 }
 
 fn fresh(profile: &Profile, cwd: Option<String>) -> SavedTab {
-    SavedTab { id: uuid::Uuid::new_v4().to_string(), profile: profile.id.clone(), name: None, title: None, cwd, agent: None, conversation: None }
+    SavedTab { id: uuid::Uuid::new_v4().to_string(), profile: profile.id.clone(), name: None, title: None, cwd, agent: None, conversation: None, chat: false }
 }

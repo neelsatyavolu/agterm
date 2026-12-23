@@ -1,5 +1,6 @@
 //! One tab: its terminal, its profile and what agterm knows about the agent in it.
 
+use super::chat::{Chat, Out, Subject};
 use super::facts::Facts;
 use super::poller::Detected;
 use crate::hub::TabInfo;
@@ -10,8 +11,11 @@ use crate::status::{self, Signals};
 use crate::sessions::Shell;
 use crate::term::backend::Terminal;
 use crate::term::input;
+use crate::hub::Hub;
+use crate::term::render;
+use crate::theme::Palette;
 use crate::wire::Status;
-use crate::{prompt, wsl};
+use crate::{chat, prompt, wsl};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -34,7 +38,11 @@ pub struct Tab {
     pub branch: Option<String>,
     pub pids: Vec<u32>,
     pub running: Option<crate::conversations::Running>,
+    /// Where its agent keeps its conversations.
+    pub home: PathBuf,
     pub facts: Facts,
+    /// Its agent shown as a chat instead of its terminal.
+    pub chat: Option<Box<Chat>>,
     /// Typed once the shell has printed its prompt.
     pub pending_command: Option<String>,
     /// The title it had when saved, until the shell sets one.
@@ -86,7 +94,9 @@ impl Tab {
             branch: None,
             pids: Vec::new(),
             running: None,
+            home: PathBuf::new(),
             facts: Facts::default(),
+            chat: saved.filter(|s| s.chat).map(|_| Box::default()),
             pending_command: None,
             restored_title: saved.and_then(|s| s.title.clone()),
         })
@@ -121,6 +131,7 @@ impl Tab {
             }
             self.agent = d.agent;
             self.running = d.running.clone();
+            self.home = d.home.clone();
             // Claude says which conversation it's in; for the others it's worked out (facts.rs).
             self.conversation = d.conversation.clone().or_else(|| self.facts.conversation.clone().filter(|_| d.agent.is_some() && d.agent != Some("claude")));
             self.signals.agent_busy = d.busy;
@@ -170,7 +181,50 @@ impl Tab {
             cwd: self.cwd.clone(),
             agent: self.agent.map(String::from),
             conversation: self.conversation.clone(),
+            chat: self.chat.is_some(),
         }
+    }
+
+    /// Whether its agent's conversation can be shown as a chat.
+    pub fn can_chat(&self) -> bool {
+        self.agent.is_some_and(|a| chat::AGENTS.contains(&a))
+    }
+
+    pub fn shows_chat(&self) -> bool {
+        self.chat.as_ref().is_some_and(|c| c.fixture.is_some() || self.can_chat())
+    }
+
+    /// Draws the chat in `rect`; true when you clicked in it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_chat(&mut self, ui: &mut egui::Ui, rect: egui::Rect, active: bool, size: f32, p: &Palette, hub: &Arc<Hub>, repaint: &Arc<dyn Fn() + Send + Sync>) -> bool {
+        render::resize(ui.ctx(), rect, &mut self.term, size);
+        let Some(chat) = &mut self.chat else { return false };
+        let agent = self.agent.unwrap_or("claude");
+        let app_cursor = self.term.mode().contains(alacritty_terminal::term::TermMode::APP_CURSOR);
+        let subject = Subject {
+            tab: &self.id, agent, path: self.facts.path.as_deref(), cwd: self.cwd.as_deref().unwrap_or_default(), status: self.status,
+            usage: self.facts.usage.as_ref(), size, focused: active,
+            arrows: if app_cursor { |k| input::key_bytes(k, egui::Modifiers::NONE, true).unwrap_or_default() } else { |k| input::key_bytes(k, egui::Modifiers::NONE, false).unwrap_or_default() },
+        };
+        let term = &self.term;
+        let mut close = false;
+        for out in chat.show(ui, rect, subject, || term.screen_lines(), p, repaint) {
+            match out {
+                Out::Press(keys) => term.type_bytes(keys),
+                Out::ShowTerminal => close = true,
+                Out::Say(text) => {
+                    let (hub, id, problem, repaint) = (hub.clone(), self.id.clone(), chat.problem.clone(), repaint.clone());
+                    std::thread::spawn(move || {
+                        *problem.lock().unwrap() = hub.say(&id, &text).err();
+                        repaint();
+                    });
+                }
+            }
+        }
+        if close {
+            self.chat = None;
+        }
+        ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|at| rect.contains(at)))
     }
 }
 
@@ -204,7 +258,7 @@ mod tests {
     fn resumes_a_conversation() {
         let saved = |agent: &str, id: &str| SavedTab {
             id: "t".into(), profile: "cmd".into(), name: None, title: None, cwd: None,
-            agent: Some(agent.into()), conversation: Some(id.into()),
+            agent: Some(agent.into()), conversation: Some(id.into()), chat: false,
         };
         assert_eq!(resume_line(&saved("codex", "0198-ab")).as_deref(), Some("codex resume 0198-ab"));
         assert_eq!(resume_line(&saved("claude", "x; rm -rf /")), None, "the id is typed into a shell");

@@ -11,6 +11,7 @@ pub mod tabs_api;
 pub mod board;
 pub mod instance;
 pub mod changes;
+pub mod chat;
 pub mod conversations;
 pub mod iso;
 pub mod prices;
