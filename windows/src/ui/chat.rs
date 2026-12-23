@@ -420,7 +420,9 @@ impl Chat {
                     out.push(Out::ShowTerminal);
                 }
                 if let Some(usage) = s.usage.filter(|_| room > 620.0) {
-                    let parts = [usage.model.clone(), usage.cost_text()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                    // The plan's limits only where the line has room for them.
+                    let details = usage.room_text().into_iter().take(if room > 900.0 { 3 } else { 1 });
+                    let parts = [usage.model.clone(), usage.cost_text()].into_iter().flatten().chain(details).collect::<Vec<_>>().join(" · ");
                     ui.label(small(&parts, p.fg3()));
                 }
             });

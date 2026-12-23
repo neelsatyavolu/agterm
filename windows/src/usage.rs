@@ -1,6 +1,6 @@
 //! What a tab's agent has used: the tokens and cost in its conversation file, read as it grows.
 
-use crate::prices;
+use crate::{context, prices};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -20,9 +20,19 @@ pub struct Usage {
     pub partial: bool,
     /// Codex's plan limits, as its last reply gave them.
     pub limits: Option<Value>,
+    /// Tokens the latest request sent, and the size of the context window.
+    pub context: Option<(u64, u64)>,
 }
 
 impl Usage {
+    /// "412k / 1M context", and how much of Codex's plan limits is used.
+    pub fn room_text(&self) -> Vec<String> {
+        let context = self.context.map(|(used, window)| format!("{} context", context::text(used, window)));
+        let windows = self.limits.as_ref().and_then(|l| l["windows"].as_array()).into_iter().flatten();
+        let limits = windows.filter_map(|w| Some(format!("{} {}%", w["name"].as_str()?, w["used_percent"].as_f64()?)));
+        context.into_iter().chain(limits).collect()
+    }
+
     /// "$1.24", or None until something was spent.
     pub fn cost_text(&self) -> Option<String> {
         (self.cost.is_finite() && self.cost >= 0.005).then(|| format!("${:.2}{}", self.cost, if self.partial { "+" } else { "" }))
@@ -97,6 +107,10 @@ impl Reader {
         let write = count(usage, "cache_creation_input_tokens");
         let hour = usage.pointer("/cache_creation/ephemeral_1h_input_tokens").and_then(Value::as_u64).unwrap_or(0).min(write);
         let counts = [count(usage, "input_tokens"), count(usage, "output_tokens"), count(usage, "cache_read_input_tokens"), write - hour, hour];
+        let sent = counts[0] + counts[2] + write;
+        if sent > 0 && line["isSidechain"] != true {
+            self.usage.context = Some((sent, context::window(model)));
+        }
         let id = format!("{}{}", message["id"].as_str().unwrap_or_default(), line["requestId"].as_str().unwrap_or_default());
         let id = if id.is_empty() { format!("line {}", self.replies.len()) } else { id };
         self.usage.model = Some(model.into());
@@ -113,6 +127,10 @@ impl Reader {
         }
         if payload["rate_limits"].is_object() {
             self.usage.limits = Some(limits(&payload["rate_limits"], line["timestamp"].as_str()));
+        }
+        let sent = count(&payload["info"]["last_token_usage"], "input_tokens");
+        if let (1.., Some(window)) = (sent, payload["info"]["model_context_window"].as_u64()) {
+            self.usage.context = Some((sent, window));
         }
         let counts = |v: &Value| [count(v, "input_tokens"), count(v, "output_tokens"), count(v, "cached_input_tokens").max(count(v, "cache_read_input_tokens")), count(v, "cache_write_input_tokens")];
         let total = counts(&payload["info"]["total_token_usage"]);
@@ -153,11 +171,14 @@ fn limits(rate: &Value, at: Option<&str>) -> Value {
 fn grok(session: &Path) -> Option<Usage> {
     let file: Value = serde_json::from_slice(&std::fs::read(session.join("usage.json")).ok()?).ok()?;
     let s = &file["session"];
+    let signals: Value = std::fs::read(session.join("signals.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let (sent, window) = (count(&signals, "contextTokensUsed"), count(&signals, "contextWindowTokens"));
     Some(Usage {
         model: s["primaryModelId"].as_str().map(String::from),
         tokens: (count(s, "inputTokens")).saturating_sub(count(s, "cachedReadTokens")) + count(s, "outputTokens"),
         // Grok counts in ten-billionths of a dollar.
         cost: s["costUsdTicks"].as_f64().unwrap_or(0.0) / 1e10,
+        context: (sent > 0 && window > 0).then_some((sent, window)),
         ..Usage::default()
     })
 }
@@ -214,6 +235,7 @@ mod tests {
         let mut meter = Meter::default();
         let first = meter.read("claude", &path).unwrap();
         assert_eq!((first.tokens, first.model.as_deref()), (1500, Some("claude-opus-5")));
+        assert_eq!(first.room_text(), ["101k / 1M context"]);
         assert!((first.cost - (0.005 + 0.0125 + 0.05)).abs() < 1e-9);
         std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(&reply("b", 10).as_bytes()[40..]).unwrap();
         assert_eq!(meter.read("claude", &path).unwrap().tokens, 2510);

@@ -12,6 +12,7 @@ pub mod board;
 pub mod instance;
 pub mod changes;
 pub mod chat;
+pub mod context;
 pub mod conversations;
 pub mod iso;
 pub mod prices;

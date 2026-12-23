@@ -57,6 +57,8 @@ pub struct Menu {
     index: usize,
     /// The text the rows are for, and the text you closed the menu on.
     shown_for: Option<(String, usize)>,
+    /// When the list the rows came from was read.
+    shown_from: Option<Instant>,
     closed_for: Option<String>,
 }
 
@@ -89,9 +91,9 @@ impl Menu {
             self.shown_for = None;
             return;
         }
-        let fresh = self.read(kind, place, repaint);
+        let from = self.read(kind, place, repaint);
         let key = (text.to_string(), caret);
-        if !fresh && self.shown_for.as_ref() == Some(&key) {
+        if from == self.shown_from && self.shown_for.as_ref() == Some(&key) {
             return;
         }
         let lists = self.lists.lock().unwrap();
@@ -110,12 +112,11 @@ impl Menu {
             self.index = 0;
         }
         self.index = self.index.min(self.rows.len().saturating_sub(1));
-        self.shown_for = Some(key);
+        (self.shown_for, self.shown_from) = (Some(key), from);
     }
 
-    /// Starts reading a list that's missing or old. True while one is being read, so the rows are
-    /// found again when it arrives.
-    fn read(&mut self, kind: Kind, place: &Place, repaint: &Arc<dyn Fn() + Send + Sync>) -> bool {
+    /// When the list was read; starts reading it when it's missing or old.
+    fn read(&mut self, kind: Kind, place: &Place, repaint: &Arc<dyn Fn() + Send + Sync>) -> Option<Instant> {
         let mut lists = self.lists.lock().unwrap();
         if lists.place.as_ref() != Some(place) {
             *lists = Lists { place: Some(place.clone()), reading: lists.reading, ..Lists::default() };
@@ -125,7 +126,7 @@ impl Menu {
             Kind::Files => lists.files.as_ref().map(|(t, _)| *t),
         };
         if lists.reading || read_at.is_some_and(|t| t.elapsed() < KEPT) {
-            return lists.reading || read_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1));
+            return read_at;
         }
         lists.reading = true;
         drop(lists);
@@ -134,19 +135,20 @@ impl Menu {
             let dir = place.open(&place.cwd);
             let (mut found, mut paths) = (None, None);
             match kind {
-                Kind::Commands => found = Some((Instant::now(), Arc::new(commands::list(&place.agent, &dir, &place.home, &|p| place.open(p))))),
-                Kind::Files => paths = Some((Instant::now(), Arc::new(files::list(&place.cwd, &dir, place.distro.as_deref())))),
+                Kind::Commands => found = Some(Arc::new(commands::list(&place.agent, &dir, &place.home, &|p| place.open(p)))),
+                Kind::Files => paths = Some(Arc::new(files::list(&place.cwd, &dir, place.distro.as_deref()))),
             }
+            let now = Instant::now();
             let mut lists = lists.lock().unwrap();
             lists.reading = false;
             if lists.place.as_ref() == Some(&place) {
-                lists.commands = found.or(lists.commands.take());
-                lists.files = paths.or(lists.files.take());
+                lists.commands = found.map(|f| (now, f)).or(lists.commands.take());
+                lists.files = paths.map(|f| (now, f)).or(lists.files.take());
             }
             drop(lists);
             repaint();
         });
-        true
+        read_at
     }
 
     /// The menu's keys: arrows move, Tab fills the row in, Enter sends a command or fills in a
@@ -225,5 +227,32 @@ impl Menu {
             ui.add_space(4.0);
         });
         clicked.map(|i| self.pick(i, false))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_that_arrives_late_still_shows() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("notes.md"), "").unwrap();
+        let place = Place { agent: "claude".into(), cwd: dir.path().to_string_lossy().into_owned(), home: dir.path().into(), distro: None };
+        let repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
+        let mut menu = Menu::default();
+        menu.update("see @", 5, &place, &repaint);
+        assert!(!menu.is_open());
+        while menu.is_reading() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // As a slow folder's list looks by the next frame.
+        let read = menu.lists.lock().unwrap().files.as_mut().map(|f| f.0 -= Duration::from_secs(5));
+        assert!(read.is_some());
+        menu.update("see @", 5, &place, &repaint);
+        assert_eq!(menu.rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["see @notes.md "]);
+        let Picked::Fill(text) = menu.pick(0, true) else { panic!("a file never sends the message") };
+        menu.update(&text, text.len(), &place, &repaint);
+        assert!(!menu.is_open());
     }
 }

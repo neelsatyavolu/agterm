@@ -132,8 +132,7 @@ touches your tabs. Options:
 - Cloud tabs, the phone app link, switching between several logins, worktrees, commit and pull request
   drafting, handing a conversation to another agent, Ctrl+K command writing, the usage window and the
   Project Memory window.
-- In the Chat view: model and effort menus, context and plan-limit figures, and Antigravity and
-  OpenCode conversations.
+- In the Chat view: model and effort menus, and Antigravity and OpenCode conversations.
 - `list_computers` and `run_on_computer`: a PC can run tasks for a Mac, but agents on it can't send them.
 - cursor-agent doesn't get agterm's MCP server.
 - No mouse reporting to programs (mouse selection always selects), no ligatures, no IME composing
