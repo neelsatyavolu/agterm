@@ -21,6 +21,8 @@ public enum PermissionPrompt {
     /// True when a numbered choice sits under a selection cursor, next to a question or an Esc hint.
     public static func isVisible(_ lines: [String]) -> Bool {
         let tail = lines.map { $0.trimmingCharacters(in: borders) }.filter { !$0.isEmpty }.suffix(window)
+        // A list without numbers says how to answer it on its last line ("enter to confirm · esc to …").
+        if tail.suffix(3).contains(where: { ["enter to confirm", "enter to select"].contains(where: $0.lowercased().contains) }) { return true }
         // The highlighted answer is the last cursor line: Claude Code echoes a sent message with a ❯
         // ("❯ 1. do this"), and its empty input box (a bare ❯) sits below that echo, never below a prompt.
         let lastCursor = tail.last { $0.first.map(cursors.contains) ?? false }

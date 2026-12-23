@@ -506,9 +506,12 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         tick(now: Date())
     }
 
+    /// Its agent is waiting for you to pick an answer, right now.
+    var isAsking: Bool { agentName != nil && PermissionPrompt.isVisible(screenText().components(separatedBy: "\n")) }
+
     /// An agent waiting on a permission prompt is "needs you", even in the tab you're looking at.
     private func updatePrompt() {
-        let visible = agentName != nil && PermissionPrompt.isVisible(screenText().components(separatedBy: "\n"))
+        let visible = isAsking
         guard visible != signals.promptVisible else { return }
         signals.promptVisible = visible
         tick(now: Date())

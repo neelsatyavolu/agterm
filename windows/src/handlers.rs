@@ -120,7 +120,7 @@ mod tests {
         let hub = Hub::new();
         let typed = Arc::new(Mutex::new(Vec::new()));
         let sink = typed.clone();
-        let link = Link { write: Arc::new(move |b| sink.lock().unwrap().extend(b)), read: Arc::new(|_| String::new()), bracketed: Arc::new(|| false) };
+        let link = Link { write: Arc::new(move |b| sink.lock().unwrap().extend(b)), read: Arc::new(|_| String::new()), bracketed: Arc::new(|| false), asking: Arc::new(|| false) };
         hub.update(vec![tab("a", Some("claude"), None), tab("bb", Some("codex"), Some("Ubuntu")), tab("ccc", None, None)],
                    HashMap::from([("bb".to_string(), link)]));
         let dir = tempfile::tempdir().unwrap();

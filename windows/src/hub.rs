@@ -19,6 +19,8 @@ pub struct Link {
     pub read: Arc<dyn Fn(usize) -> String + Send + Sync>,
     /// Whether the program in it takes bracketed pastes.
     pub bracketed: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// Whether its agent is asking you something: Enter would pick an answer.
+    pub asking: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 /// Something only the window can do, asked for by an agent.
@@ -183,12 +185,19 @@ impl Hub {
         if !still_there() {
             return Err(gone());
         }
+        let asking = || Err("That agent is asking its user something, so the message wasn't delivered. Try again once they've answered.".to_string());
+        if (link.asking)() {
+            return asking();
+        }
         // Ctrl-U first clears whatever was half typed in the agent's input.
         (link.write)([b"\x15".to_vec(), typed(text, (link.bracketed)())].concat());
         std::thread::sleep(Duration::from_millis(300));
         if !still_there() {
             (link.write)(b"\x15".to_vec());
             return Err(gone());
+        }
+        if (link.asking)() {
+            return asking();
         }
         (link.write)(b"\r".to_vec());
         Ok(())
@@ -198,6 +207,7 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     fn tab(id: &str, agent: Option<&str>, pids: &[u32]) -> TabInfo {
         TabInfo { tab_id: id.into(), agent: agent.map(String::from), pids: pids.to_vec(), ..Default::default() }
@@ -217,11 +227,19 @@ mod tests {
     fn delivers_text_then_enter() {
         let hub = Hub::new();
         let typed = Arc::new(Mutex::new(Vec::<u8>::new()));
-        let sink = typed.clone();
-        let link = Link { write: Arc::new(move |b| sink.lock().unwrap().extend(b)), read: Arc::new(|_| String::new()), bracketed: Arc::new(|| true) };
+        let (sink, asks) = (typed.clone(), Arc::new(AtomicBool::new(false)));
+        let prompt = asks.clone();
+        let link = Link { write: Arc::new(move |b| sink.lock().unwrap().extend(b)), read: Arc::new(|_| String::new()), bracketed: Arc::new(|| true), asking: Arc::new(move || prompt.load(Ordering::SeqCst)) };
         hub.update(vec![tab("a", Some("claude"), &[])], HashMap::from([("a".to_string(), link)]));
         hub.deliver("a", "hello").unwrap();
         assert_eq!(&*typed.lock().unwrap(), b"\x15\x1b[200~hello\x1b[201~\r");
+        hub.say("a", "/model").unwrap();
+        assert!(typed.lock().unwrap().ends_with(b"\x15/model\r"));
+        // While it asks its user something, nothing is typed: Enter would answer for them.
+        asks.store(true, Ordering::SeqCst);
+        let before = typed.lock().unwrap().len();
+        assert!(hub.deliver("a", "x").unwrap_err().contains("asking its user"));
+        assert_eq!(typed.lock().unwrap().len(), before);
         hub.update(vec![tab("a", None, &[])], HashMap::new());
         assert_eq!(hub.deliver("a", "x").unwrap_err(), "That tab's agent has exited.");
     }

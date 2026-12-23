@@ -87,11 +87,12 @@ impl Terminal {
 
     /// A handle other threads can read, type into and paste into this tab with.
     pub fn link(&self) -> crate::hub::Link {
-        let (reading, asking) = (self.term.clone(), self.term.clone());
+        let (reading, pasting, asking) = (self.term.clone(), self.term.clone(), self.term.clone());
         crate::hub::Link {
             write: self.writer(),
             read: Arc::new(move |lines| recent_text(&reading.lock(), lines)),
-            bracketed: Arc::new(move || asking.lock().mode().contains(TermMode::BRACKETED_PASTE)),
+            bracketed: Arc::new(move || pasting.lock().mode().contains(TermMode::BRACKETED_PASTE)),
+            asking: Arc::new(move || crate::prompt::is_visible(&screen_lines(&asking.lock()))),
         }
     }
 
@@ -222,15 +223,18 @@ impl Terminal {
 
     /// The screen's text, one string per line, for spotting prompts.
     pub fn screen_lines(&self) -> Vec<String> {
-        let term = self.term.lock();
-        let grid = term.grid();
-        (0..grid.screen_lines())
-            .map(|l| {
-                let row = &grid[Line(l as i32)];
-                (0..grid.columns()).map(|c| row[Column(c)].c).collect::<String>().trim_end().to_string()
-            })
-            .collect()
+        screen_lines(&self.term.lock())
     }
+}
+
+fn screen_lines(term: &Term<Proxy>) -> Vec<String> {
+    let grid = term.grid();
+    (0..grid.screen_lines())
+        .map(|l| {
+            let row = &grid[Line(l as i32)];
+            (0..grid.columns()).map(|c| row[Column(c)].c).collect::<String>().trim_end().to_string()
+        })
+        .collect()
 }
 
 /// Draws the shell's output into the terminal until it ends.

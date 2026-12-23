@@ -41,6 +41,9 @@ fn settings_page(app: &mut App, page: Page) {
 }
 
 fn scenes() -> VecDeque<Scene> {
+    if std::env::var_os("AGTERM_CHAT_LIVE").is_some() {
+        return VecDeque::from([("chat-live-ink", selftest_chat::ask_live as fn(&mut App, &egui::Context))]);
+    }
     VecDeque::from([
         ("tab-1-paper", (|app, _| { app.selected = 0; app.settings.theme = ThemeId::Paper; }) as fn(&mut App, &egui::Context)),
         ("chat-ink", |app, _| selftest_chat::show(app, ThemeId::Ink, false, false)),
@@ -49,7 +52,9 @@ fn scenes() -> VecDeque<Scene> {
         ("chat-open-paper", |app, _| selftest_chat::show(app, ThemeId::Paper, true, false)),
         // Answers the card with its key, then sends a message to the second tab's agent. Both terminals echo what they get.
         ("chat-answered-ink", |app, _| { selftest_chat::show(app, ThemeId::Ink, false, false); app.presses.push(egui::Event::Text("3".into())); }),
+        ("chat-refused-ink", |app, ctx| selftest_chat::send_to(app, ctx, 0, "while it asks")),
         ("chat-sent-ink", |app, ctx| selftest_chat::send(app, ctx)),
+        ("chat-wsl-ink", |app, _| selftest_chat::show_wsl(app)),
         ("changes-paper", |app, ctx| { app.selected = 0; app.tabs[1].chat = None; app.tabs[0].chat = None; app.run(ctx, Command::Changes) }),
         ("changes-uncommitted-ink", |app, _| { app.settings.theme = ThemeId::Ink; app.changes.pick(crate::changes::Scope::Uncommitted); }),
         ("changes-branch-ink", |app, _| app.changes.pick(crate::changes::Scope::Branch)),
@@ -117,7 +122,7 @@ impl SelfTest {
     pub fn step(&mut self, app: &mut App, ctx: &egui::Context) {
         self.save_screenshots(ctx);
         ctx.request_repaint_after(Duration::from_millis(100));
-        if self.started.elapsed() > Duration::from_secs(120) {
+        if self.started.elapsed() > Duration::from_secs(if std::env::var_os("AGTERM_CHAT_LIVE").is_some() { 60 } else { 120 }) {
             self.finish(app, ctx, "timed out");
             return;
         }
@@ -186,7 +191,7 @@ impl SelfTest {
                 }
                 None => self.finish(app, ctx, "ok"),
             },
-            6 if app.services.tasks.state().busy || (app.settings.show_changes && !app.changes.is_loaded()) || app.tabs.first().and_then(|t| t.chat.as_ref()).is_some_and(|c| !c.is_loaded()) => {}
+            6 if app.services.tasks.state().busy || (app.settings.show_changes && !app.changes.is_loaded()) || selftest_chat::is_loading(app) => {}
             6 if self.wait(0.8) => {
                 self.request(ctx, format!("{}.png", self.scene));
                 self.stage = 5;

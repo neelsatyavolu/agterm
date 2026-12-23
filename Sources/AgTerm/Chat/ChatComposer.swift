@@ -20,6 +20,8 @@ final class ChatComposer: NSView, NSTextViewDelegate {
     var drivesScreen = false
     /// When true, y / n / a and digits from an empty box answer the prompt on screen.
     var answersPrompt = false
+    /// The agent is asking something: a message's ⏎ would pick an answer, so it stays in the box.
+    var isAsking: () -> Bool = { false }
     var agentTitle = "agent" { didSet { updatePlaceholder() } }
     /// The agent reads `@path` as a file (Claude Code, Codex, Grok): `@` opens a list of the folder's files.
     var mentionsFiles = false { didSet { updatePlaceholder(); updateBar() } }
@@ -429,6 +431,7 @@ final class ChatComposer: NSView, NSTextViewDelegate {
     func send() {
         let text = input.string
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard !isAsking() else { return NSSound.beep() }
         input.string = ""
         if history.last != text { history.append(text) }
         recalled = nil

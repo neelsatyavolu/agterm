@@ -50,6 +50,7 @@ final class ChatPaneView: NSView {
         composer.onCommand = { [weak self] command in self?.type(command) }
         if composer.agent == .grok { loadGrokModels() }
         composer.onSend = { [weak self] text, images in self?.type(text, images: images) }
+        composer.isAsking = { [weak self] in self?.session?.isAsking ?? false }
         composer.onKey = { [weak self] key in self?.press(key) }
         card.onKey = { [weak self] key in self?.press(key) }
         composer.onWantsCommands = { [weak self] in self?.loadCommands() }

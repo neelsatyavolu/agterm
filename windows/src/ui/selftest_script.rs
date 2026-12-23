@@ -12,7 +12,7 @@ const CMD: &str = r#"echo tab=%AGTERM_TAB_ID% & where claude & echo PATH=%PATH:~
 
 /// `@FAKE@` is a folder with a stand-in `claude` that uses the server agterm gives it, run in a
 /// new git repository, then left running as an agent.
-const WSL: &str = r#"(r=$(mktemp -d) && cd "$r" && git init -q && PATH="$PATH:@FAKE@" claude; rm -rf "$r"); echo tab=$AGTERM_TAB_ID; echo "PATH=$(echo "$PATH" | cut -c1-160)"; echo "claude -> $(command -v claude)"; cp /bin/sleep /tmp/claude && /tmp/claude 30"#;
+const WSL: &str = r#"(r=$(mktemp -d) && cd "$r" && git init -q && PATH="$PATH:@FAKE@" claude; rm -rf "$r"); echo tab=$AGTERM_TAB_ID; echo "PATH=$(echo "$PATH" | cut -c1-160)"; echo "claude -> $(command -v claude)"; cp /bin/sleep /tmp/claude && HOME=$(mktemp -d) sh -c 'mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" && cp "@FAKE@/chat.jsonl" "$HOME/.claude/projects/x/selftest-wsl.jsonl" && echo "{\"sessionId\":\"selftest-wsl\",\"status\":\"busy\"}" > "$HOME/.claude/sessions/$$.json" && exec /tmp/claude 150'"#;
 
 /// Does what Claude Code does with `--mcp-config`: starts the server and calls its tools.
 const WSL_CLAUDE: &str = r##"#!/usr/bin/env python3
@@ -96,6 +96,9 @@ pub fn make_repo(dir: &Path) {
 
 /// The line typed into tab number `index` (0-based), Enter included.
 pub fn commands(profile: &Profile, index: usize, dir: &Path) -> String {
+    if let Some(command) = live(index) {
+        return command;
+    }
     let line = match &profile.kind {
         ProfileKind::Wsl { .. } => wsl(dir),
         ProfileKind::Native { program, .. } if program.to_lowercase().contains("cmd") => CMD.to_string(),
@@ -109,7 +112,14 @@ fn wsl(dir: &Path) -> String {
     let fake = dir.join("wsl-fake");
     let _ = std::fs::create_dir_all(&fake);
     let _ = std::fs::write(fake.join("claude"), WSL_CLAUDE);
+    let _ = std::fs::write(fake.join("chat.jsonl"), super::selftest_chat::conversation());
     WSL.replace("@FAKE@", &crate::paths::to_wsl_path(&fake).unwrap_or_default())
+}
+
+/// AGTERM_CHAT_LIVE=<command> runs a real agent in the first tab, in AGTERM_CHAT_LIVE_DIR (a folder it trusts).
+fn live(index: usize) -> Option<String> {
+    let command = std::env::var("AGTERM_CHAT_LIVE").ok().filter(|_| index == 0)?;
+    Some(format!("cd '{}'; {command}\r", std::env::var("AGTERM_CHAT_LIVE_DIR").unwrap_or_else(|_| "~".into())))
 }
 
 /// macOS development: tab 1 a Claude-like agent waiting on a permission prompt, tab 2 a

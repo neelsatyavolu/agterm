@@ -21,7 +21,10 @@ fn main() -> eframe::Result<()> {
         if std::env::var_os("AGTERM_STATE_DIR").is_none() {
             std::env::set_var("AGTERM_STATE_DIR", std::path::Path::new(&dir).join("state"));
         }
-        if std::env::var_os("AGTERM_PERSIST_CHECK").is_none() {
+        if std::env::var_os("AGTERM_CHAT_LIVE").is_some() {
+            // A real agent would answer the stand-in's messages; nothing listens here.
+            std::env::set_var("AGTERM_TEAMS_URL", "http://127.0.0.1:9");
+        } else if std::env::var_os("AGTERM_PERSIST_CHECK").is_none() {
             agterm_win::ui::selftest_teams::StandIn::start();
         }
     }

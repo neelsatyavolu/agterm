@@ -19,6 +19,17 @@ final class PermissionPromptTests: XCTestCase {
         XCTAssertTrue(PermissionPrompt.isVisible(screen.components(separatedBy: "\n")))
     }
 
+    func testAListWithoutNumbers() {
+        let screen = """
+          Claude in Chrome extension detected
+          ❯ No, keep browser tools off
+            Yes, use my browser
+          enter to confirm · esc to keep browser tools off
+        """.components(separatedBy: "\n")
+        XCTAssertTrue(PermissionPrompt.isVisible(screen))
+        XCTAssertNil(PermissionPrompt.read(screen))
+    }
+
     func testCodexChoice() {
         let screen = ["  Hooks need review", "› 1. Review hooks", "  2. Trust all and continue", "  enter confirm · esc skip"]
         XCTAssertTrue(PermissionPrompt.isVisible(screen))

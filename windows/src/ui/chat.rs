@@ -79,6 +79,8 @@ pub struct Chat {
     card: Option<Card>,
     mode: Option<String>,
     to_end: bool,
+    /// Enter came in the same frame as text: it's pressed once the text is in the message.
+    enter_next: bool,
     /// Shows the start (self-test).
     pub to_start: bool,
 }
@@ -90,6 +92,10 @@ pub fn composer_id(tab: &str) -> egui::Id {
 impl Chat {
     pub fn is_loaded(&self) -> bool {
         !self.blocks.is_empty()
+    }
+
+    pub fn has_reply(&self, word: &str) -> bool {
+        self.blocks.iter().any(|b| matches!(b, Block::Row(chat::Row::Reply(text)) if text.contains(word)))
     }
 
     pub fn open_all(&mut self) {
@@ -138,7 +144,7 @@ impl Chat {
         self.blocks = new;
     }
 
-    fn read_screen(&mut self, s: &Subject, lines: impl Fn() -> Vec<String>) {
+    fn read_screen(&mut self, s: &Subject, lines: &impl Fn() -> Vec<String>) {
         if self.screen_at.is_some_and(|t| t.elapsed() < SCREEN_EVERY) {
             return;
         }
@@ -147,7 +153,7 @@ impl Chat {
         self.mode = prompt::mode(&lines);
         self.card = match prompt::read(&lines) {
             Some(prompt) => Some(Card::Question(prompt)),
-            None if s.status == Status::NeedsYou => {
+            None if s.status == Status::NeedsYou || prompt::is_visible(&lines) => {
                 let text: Vec<String> = lines.iter().map(|l| l.trim_end().to_string()).filter(|l| !l.is_empty()).collect();
                 Some(Card::Screen(text[text.len().saturating_sub(EXCERPT)..].to_vec())).filter(|_| !text.is_empty())
             }
@@ -158,13 +164,17 @@ impl Chat {
     pub fn show(&mut self, ui: &mut Ui, area: Rect, s: Subject, lines: impl Fn() -> Vec<String>, p: &Palette, repaint: &Arc<dyn Fn() + Send + Sync>) -> Vec<Out> {
         let working = s.status == Status::Working;
         self.working_since = working.then(|| self.working_since.unwrap_or_else(Instant::now));
-        self.read_screen(&s, lines);
+        self.read_screen(&s, &lines);
         self.load(&s, working || self.card.is_some(), repaint);
         self.take_blocks();
         ui.ctx().request_repaint_after(EVERY);
         let mut out = Vec::new();
+        let enter = s.focused && self.take_enter(ui);
         if s.focused {
-            self.keys(ui, &s, &mut out);
+            self.keys(ui, &s, enter, &mut out);
+        }
+        if enter {
+            self.send(&mut out, &lines);
         }
         let mut child = ui.new_child(UiBuilder::new().max_rect(area).id_salt(("chat", s.tab)));
         child.set_clip_rect(area);
@@ -176,14 +186,39 @@ impl Chat {
                 self.card(ui, &card, &s, &mut out, p);
             }
             self.status_line(ui, &s, &mut out, p);
-            self.composer(ui, &s, &mut out, p);
+            self.composer(ui, &s, p);
         });
         egui::CentralPanel::default().frame(egui::Frame::NONE).show_inside(&mut child, |ui| self.transcript(ui, &s, p));
         out
     }
 
+    /// Whether Enter was pressed, after any text typed before it has reached the message.
+    fn take_enter(&mut self, ui: &Ui) -> bool {
+        let typed = ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Text(_) | Event::Paste(_) | Event::Ime(_))));
+        let pressed = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+        let now = std::mem::take(&mut self.enter_next) || (pressed && !typed);
+        self.enter_next = pressed && typed;
+        if self.enter_next {
+            ui.ctx().request_repaint();
+        }
+        now
+    }
+
+    /// Sends the message, unless the agent is asking something: Enter there would pick an answer.
+    fn send(&mut self, out: &mut Vec<Out>, lines: &impl Fn() -> Vec<String>) {
+        if self.draft.trim().is_empty() {
+            return;
+        }
+        let asking = prompt::is_visible(&lines());
+        *self.problem.lock().unwrap() = asking.then(|| "answer the question first".to_string());
+        if !asking {
+            out.push(Out::Say(std::mem::take(&mut self.draft).trim_end().to_string()));
+            self.to_end = true;
+        }
+    }
+
     /// Keys that answer or stop the agent rather than going into the message.
-    fn keys(&mut self, ui: &Ui, s: &Subject, out: &mut Vec<Out>) {
+    fn keys(&mut self, ui: &Ui, s: &Subject, enter: bool, out: &mut Vec<Out>) {
         let take = |key| ui.input_mut(|i| i.consume_key(Modifiers::NONE, key));
         if take(Key::Escape) {
             let stop: &[u8] = if s.agent == "grok" && s.status == Status::Working { b"\x03" } else { b"\x1b" };
@@ -193,7 +228,7 @@ impl Chat {
             return;
         }
         if self.card.is_some() {
-            if take(Key::Enter) {
+            if enter {
                 out.push(Out::Press(b"\r".to_vec()));
             }
             for key in [Key::ArrowUp, Key::ArrowDown] {
@@ -230,9 +265,6 @@ impl Chat {
         let blocks = self.blocks.clone();
         self.heights.resize(blocks.len(), None);
         let mut scroll = egui::ScrollArea::vertical().id_salt("transcript").auto_shrink(false).stick_to_bottom(true);
-        if std::mem::take(&mut self.to_end) {
-            scroll = scroll.vertical_scroll_offset(f32::MAX);
-        }
         if self.to_start {
             scroll = scroll.vertical_scroll_offset(0.0);
         }
@@ -246,9 +278,12 @@ impl Chat {
                     continue;
                 }
                 ui.push_id(i, |ui| chat_rows::block(ui, i, block, &mut self.opened, s.size, MEASURE, p));
-                self.heights[i] = Some(ui.next_widget_position().y - top);
+                self.heights[i] = Some((ui.next_widget_position().y - top).max(0.0));
             }
             ui.add_space(14.0);
+            if std::mem::take(&mut self.to_end) {
+                ui.scroll_to_cursor(Some(Align::BOTTOM));
+            }
         });
     }
 
@@ -334,14 +369,8 @@ impl Chat {
         });
     }
 
-    fn composer(&mut self, ui: &mut Ui, s: &Subject, out: &mut Vec<Out>, p: &Palette) {
+    fn composer(&mut self, ui: &mut Ui, s: &Subject, p: &Palette) {
         let id = composer_id(s.tab);
-        let send = s.focused && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
-        if send && !self.draft.trim().is_empty() {
-            *self.problem.lock().unwrap() = None;
-            out.push(Out::Say(std::mem::take(&mut self.draft).trim_end().to_string()));
-            self.to_end = true;
-        }
         let line = Stroke::new(1.0, if s.focused { p.fg.over(p.bg, 0.28) } else { p.border() });
         egui::Frame::NONE.fill(p.fg.over(p.bg, 0.035)).stroke(line).corner_radius(6.0).inner_margin(Margin::symmetric(12, 9)).show(ui, |ui| {
             egui::ScrollArea::vertical().id_salt("composer").max_height(s.size * 1.5 * 9.0).auto_shrink([false, true]).show(ui, |ui| {

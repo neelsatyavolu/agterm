@@ -49,6 +49,11 @@ fn choice(line: &str) -> Option<bool> {
 pub fn is_visible(lines: &[String]) -> bool {
     let all: Vec<&str> = lines.iter().map(|l| trim_borders(l)).filter(|l| !l.is_empty()).collect();
     let tail = &all[all.len().saturating_sub(WINDOW)..];
+    // A list without numbers says how to answer it on its last line ("enter to confirm · esc to …").
+    let confirms = |l: &&&str| l.to_lowercase().contains("enter to confirm") || l.to_lowercase().contains("enter to select");
+    if tail.iter().rev().take(3).any(|l| confirms(&l)) {
+        return true;
+    }
     // The highlighted answer is the last cursor line: Claude Code echoes a sent message with a ❯,
     // and its empty input box (a bare ❯) sits below that echo, never below a prompt.
     let last_cursor = tail.iter().rev().find(|l| l.chars().next().is_some_and(|c| CURSORS.contains(&c)));
@@ -170,6 +175,13 @@ mod tests {
     fn claude_permission_prompt() {
         let screen = lines("│ Do you want to proceed?\n│ ❯ 1. Yes\n│   2. No\n\n Esc to cancel · Tab to amend");
         assert!(is_visible(&screen));
+    }
+
+    #[test]
+    fn a_list_without_numbers() {
+        let screen = lines("  Claude in Chrome extension detected\n  ❯ No, keep browser tools off\n    Yes, use my browser\n  enter to confirm · esc to keep browser tools off");
+        assert!(is_visible(&screen));
+        assert_eq!(read(&screen), None);
     }
 
     #[test]

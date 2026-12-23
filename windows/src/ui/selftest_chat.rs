@@ -23,7 +23,7 @@ fn result(id: &str, output: &str, failed: bool) -> Value {
 
 const ANSWER: &str = "Fixed. `afterSignIn` passed `?to=` straight to `next()`, so a link like `/login?to=/login` sent a signed-in user back to the form.\n\n- Falls back to `/` when `to` is missing\n- Ignores `to` when it points at `/login`\n\n### How it behaves now\n\n| Link | Goes to |\n|---|---|\n| `/login` | `/` |\n| `/login?to=/account` | `/account` |\n\n```ts\nif (to.startsWith(\"/login\")) return next(\"/\")\n```\n\n**All 14 auth tests pass**, including two new ones. The rule is in [the router's guide](https://example.com/guide).";
 
-fn conversation() -> String {
+pub fn conversation() -> String {
     let patch = json!([{"oldStart": 19, "newStart": 19, "lines": ["   const url = new URL(req.url)", "-  return next(url.searchParams.get(\"to\"))", "+  // Never send a signed-in user back to the form.", "+  const to = url.searchParams.get(\"to\") ?? \"/\"", "+  if (to.startsWith(\"/login\")) return next(\"/\")", "+  return next(to)", " }"]}]);
     let mut edited = result("3", "ok", false);
     edited["toolUseResult"] = json!({"structuredPatch": patch});
@@ -43,6 +43,8 @@ fn conversation() -> String {
         call("6", "Bash", json!({"command": "npm test -- signout"})), result("6", "expected cookie to be cleared\n1 failed, 3 passed", true),
         call("7", "mcp__agterm__memory_add", json!({"title": "Sign-out keeps its cookie on Safari"})), result("7", "saved", false),
     ];
+    lines[2]["message"]["model"] = json!("claude-opus-5-5");
+    lines[2]["message"]["usage"] = json!({"input_tokens": 1200, "output_tokens": 800, "cache_read_input_tokens": 40_000, "cache_creation_input_tokens": 0});
     lines.push(call("8", "Bash", json!({"command": "npm test -- auth"})));
     lines.iter().map(|l| format!("{l}\n")).collect()
 }
@@ -65,17 +67,47 @@ pub fn show(app: &mut App, theme: ThemeId, open: bool, start: bool) {
 
 const SAID: &str = "sent from the chat";
 
-/// Types a message into the second tab's chat and presses Enter.
-pub fn send(app: &mut App, ctx: &egui::Context) {
-    app.selected = 1;
-    app.tabs[1].chat = Some(Box::default());
+/// Types a message into a tab's chat and presses Enter.
+pub fn send_to(app: &mut App, ctx: &egui::Context, tab: usize, text: &str) {
+    app.selected = tab;
+    app.tabs[tab].chat = Some(Box::default());
     let press = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
-    app.presses.extend([egui::Event::Text(SAID.into()), press(egui::Key::Enter)]);
+    app.presses.extend([egui::Event::Text(text.into()), press(egui::Key::Enter)]);
     ctx.request_repaint();
+}
+
+pub fn send(app: &mut App, ctx: &egui::Context) {
+    send_to(app, ctx, 1, SAID);
+}
+
+/// Asks the real agent (AGTERM_CHAT_LIVE) for one word.
+pub fn ask_live(app: &mut App, ctx: &egui::Context) {
+    // Never answers a trust or update prompt.
+    if crate::prompt::is_visible(&app.tabs[0].term.screen_lines()) {
+        app.services.problems.push("The agent is asking something, so nothing was sent.".into());
+        return;
+    }
+    send_to(app, ctx, 0, "Reply with only the word quagga, in bold.");
+}
+
+/// The WSL tab's conversation, read from Windows.
+pub fn show_wsl(app: &mut App) {
+    if let Some(i) = app.tabs.iter().position(|t| t.profile.wsl_distro().is_some()) {
+        app.selected = i;
+        app.tabs[i].chat = Some(Box::default());
+    }
+}
+
+/// Whether the shown chat still waits for its conversation.
+pub fn is_loading(app: &App) -> bool {
+    let live = std::env::var_os("AGTERM_CHAT_LIVE").is_some();
+    app.tabs.get(app.selected).is_some_and(|t| t.chat.as_ref().is_some_and(|c| {
+        if live { !c.has_reply("quagga") || t.status == crate::wire::Status::Working } else { (c.fixture.is_some() || t.facts.path.is_some()) && !c.is_loaded() }
+    }))
 }
 
 /// Whether the chat's answer and message reached the agents' terminals.
 pub fn typed(app: &App) -> Value {
-    let shows = |tab: usize, text: &str| app.tabs.get(tab).is_some_and(|t| (t.term.link().read)(2000).lines().any(|l| l.trim_end().ends_with(text)));
-    json!({"answered": shows(0, "3"), "sent": shows(1, SAID)})
+    let shows = |agent: &str, text: &str| app.tabs.iter().find(|t| t.agent == Some(agent)).is_some_and(|t| (t.term.link().read)(2000).contains(text));
+    json!({"answered": shows("claude", "\n3"), "refused": !shows("claude", "while it asks"), "sent": shows("codex", SAID), "replied": app.tabs.first().and_then(|t| t.chat.as_ref()).is_some_and(|c| c.has_reply("quagga")), "loaded": app.tabs.iter().map(|t| t.chat.as_ref().is_some_and(|c| c.is_loaded())).collect::<Vec<_>>()})
 }

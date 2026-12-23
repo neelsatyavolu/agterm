@@ -41,6 +41,7 @@ pub struct App {
     pub(crate) selftest: Option<SelfTest>,
     /// Keys the self-test presses at the next frame.
     pub(crate) presses: Vec<egui::Event>,
+    pressed_frames: usize,
     strip: tabbar::Strip,
     pub(crate) changes: changes::Panel,
     /// Quitting ends the tabs this time, whatever the setting.
@@ -84,6 +85,7 @@ impl App {
             agents,
             selftest,
             presses: Vec::new(),
+            pressed_frames: 0,
             strip: tabbar::Strip::default(),
             changes: changes::Panel::default(),
             end_tabs: false,
@@ -444,7 +446,11 @@ impl App {
 
 impl eframe::App for App {
     fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
-        input.events.append(&mut self.presses);
+        // Once what they're for has the keyboard.
+        if self.pressed_frames > 2 {
+            input.events.append(&mut self.presses);
+        }
+        self.pressed_frames = if self.presses.is_empty() { 0 } else { self.pressed_frames + 1 };
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {

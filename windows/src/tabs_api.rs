@@ -191,6 +191,7 @@ mod tests {
             write: Arc::new(move |b| sink.lock().unwrap().extend(b)),
             read: Arc::new(|n| format!("last {n}")),
             bracketed: Arc::new(|| true),
+            asking: Arc::new(|| false),
         };
         let dir = tempfile::tempdir().unwrap();
         let tab = |id: &str| TabInfo { tab_id: id.into(), title: id.into(), cwd: dir.path().to_string_lossy().into_owned(), ..Default::default() };

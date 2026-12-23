@@ -27,17 +27,19 @@ pub fn launch_args(distro: &str, cwd: Option<&str>) -> Vec<String> {
 pub const POLL_SCRIPT: &str = r#"b=$(sed -n 's/^btime //p' /proc/stat); hz=$(getconf CLK_TCK 2>/dev/null || echo 100)
 for f in $(grep -l -s -a -F AGTERM_TAB_ID= /proc/[0-9]*/environ 2>/dev/null); do
 d=${f%/environ}; p=${d#/proc/}
-t=$(tr '\0' '\n' < "$f" 2>/dev/null | sed -n 's/^AGTERM_TAB_ID=//p' | head -n 1)
+e=$(tr '\0' '\n' < "$f" 2>/dev/null)
+t=$(echo "$e" | sed -n 's/^AGTERM_TAB_ID=//p' | head -n 1)
 [ -n "$t" ] || continue
+h=$(echo "$e" | sed -n 's/^HOME=//p' | head -n 1)
 st=$(sed 's/.*) //' "$d/stat" 2>/dev/null)
 pp=$(echo "$st" | cut -d' ' -f2)
 [ -n "$st" ] || continue
 g=$(echo "$st" | awk '{ print ($3 == $6 && $5 != 0) ? 1 : 0 }')
 at=$(( b + $(echo "$st" | cut -d' ' -f20) / hz ))
 w=$(readlink "$d/cwd" 2>/dev/null)
-s=""; [ -r "$HOME/.claude/sessions/$p.json" ] && s=$(tr -d '\n\t' < "$HOME/.claude/sessions/$p.json")
+s=""; [ -r "$h/.claude/sessions/$p.json" ] && s=$(tr -d '\n\t' < "$h/.claude/sessions/$p.json")
 c=$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null)
-printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$t" "$p" "$pp" "$g" "$w" "$s" "$at" "$HOME" "$c"
+printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$t" "$p" "$pp" "$g" "$w" "$s" "$at" "$h" "$c"
 done"#;
 
 #[derive(Clone, Debug, Default, PartialEq)]
