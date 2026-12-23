@@ -22,15 +22,25 @@ pub fn heading(ui: &mut Ui, p: &Palette, text: &str, count: usize) {
     });
 }
 
+/// A row of buttons at the right, the first one last in the row.
+pub fn buttons<T>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> T) -> T {
+    let row = egui::Vec2::new(ui.available_width(), 28.0);
+    ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), body).inner
+}
+
 pub fn small(ui: &mut Ui, text: impl Into<String>, color: egui::Color32) {
     ui.add(egui::Label::new(RichText::new(text).size(12.0).color(color)).wrap());
 }
 
-/// Draws it, as tall as its content; false once it's closed (its button, Escape or a click outside). `tools` draws beside the
-/// close button, from the right.
 pub fn show(ctx: &egui::Context, p: &Palette, title: &str, tools: impl FnOnce(&mut Ui), body: impl FnOnce(&mut Ui)) -> bool {
+    show_titled(ctx, p, title, title, tools, body)
+}
+
+/// Draws it, as tall as its content; false once it's closed (its button, Escape or a click outside). `tools` draws beside the
+/// close button, from the right. `id` stays the same when the title changes.
+pub fn show_titled(ctx: &egui::Context, p: &Palette, id: &str, title: &str, tools: impl FnOnce(&mut Ui), body: impl FnOnce(&mut Ui)) -> bool {
     let screen = ctx.screen_rect();
-    let measured = egui::Id::new(("sheet-height", title));
+    let measured = egui::Id::new(("sheet-height", id));
     let height = ctx.data(|d| d.get_temp::<f32>(measured)).unwrap_or(*HEIGHT.end()).clamp(*HEIGHT.start(), *HEIGHT.end());
     let size = Vec2::new(WIDTH, height).min(screen.size() - Vec2::new(24.0, 74.0));
     let rect = Rect::from_min_size(Pos2::new(screen.center().x - size.x / 2.0, (screen.height() * 0.14).max(62.0).min(screen.height() - size.y - 12.0)), size);
@@ -51,7 +61,7 @@ pub fn show(ctx: &egui::Context, p: &Palette, title: &str, tools: impl FnOnce(&m
         ui.scope_builder(egui::UiBuilder::new().max_rect(row).layout(Layout::right_to_left(Align::Center)), tools);
         let inner = Rect::from_min_max(Pos2::new(rect.left() + SIDE, head.bottom()), rect.max - Vec2::new(8.0, 8.0));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)));
-        let shown = egui::ScrollArea::vertical().id_salt(title).auto_shrink(false).show(&mut child, |ui| {
+        let shown = egui::ScrollArea::vertical().id_salt(id).auto_shrink(false).show(&mut child, |ui| {
             ui.set_max_width(inner.width() - SIDE + 8.0);
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 5.0);
             body(ui);

@@ -50,6 +50,14 @@ No administrator rights are needed. Settings and tabs are kept in `%APPDATA%\agt
   the context used and your plan's limits.
 - **Project memory.** "Project memory" in the palette shows what agents saved for the repo of the tab you're in, and
   their latest handoffs (`src/ui/memory_view.rs`).
+- **Commit.** The changes panel's Commit button, or "Commit changes" in the palette, stages everything and commits it
+  with a message Claude Haiku (or Codex) drafts from the diff and you can edit; Commit & Push also pushes the
+  branch. A failed hook or push shows what git said. No pull requests yet.
+- **Worktrees.** Ctrl+Shift+N makes a branch in `~/.agterm/worktrees/<repo>/<branch>`, copies ignored `.env` files and
+  opens a tab there with the agent you pick. In WSL tabs `.agterm/worktree-setup.sh` runs first. "Remove this
+  worktree" says what would be lost, closes its tabs and deletes the folder; a branch with unmerged commits stays.
+- **Write a command.** Ctrl+Shift+K in a shell: describe what you want and Claude Haiku (or Codex) writes the command
+  for that shell. Enter puts it at the prompt, Ctrl+Enter runs it. (Ctrl+K deletes to the end of the line in bash.)
 - **Usage.** "Usage" in the palette adds up Claude Code's and Codex's conversations over the last 30 days, by day, model
   and project, at API prices (`src/spending.rs`): this PC's, and those in the WSL distros with open tabs.
 - **Hand off.** "Hand off to …" in the palette starts another agent in a new tab with this tab's conversation, saved
@@ -142,8 +150,7 @@ touches your tabs. Options:
 
 ## Not here yet (compared with the Mac app)
 
-- Cloud tabs, the phone app link, switching between several logins, worktrees, commit and pull request
-  drafting and Ctrl+K command writing. The Usage window doesn't show each login's limits.
+- Cloud tabs, the phone app link, switching between several logins and opening pull requests. The Usage window doesn't show each login's limits.
 - In the Chat view: Antigravity and OpenCode conversations.
 - cursor-agent doesn't get agterm's MCP server.
 - No ligatures.

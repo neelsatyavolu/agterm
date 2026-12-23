@@ -1,12 +1,15 @@
 //! What changed in a tab's repository: since its agent started, since the last commit, or on its
 //! branch. The same git calls as the Mac app (`GitPoller.swift`, `Review/DiffLoader.swift`).
 
+pub mod commit;
 pub mod diff;
+pub mod worktree;
 
 use crate::node::hidden;
 use diff::{Document, FileChange};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::io::Write;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
@@ -66,7 +69,7 @@ pub struct Repo {
 }
 
 /// Git for Windows, on PATH or where its installer puts it.
-fn native_git() -> Option<&'static PathBuf> {
+pub fn native_git() -> Option<&'static PathBuf> {
     static GIT: OnceLock<Option<PathBuf>> = OnceLock::new();
     GIT.get_or_init(|| {
         let name = if cfg!(windows) { "git.exe" } else { "git" };
@@ -106,6 +109,31 @@ impl Repo {
 
     fn git(&self, args: &[&str]) -> Option<String> {
         git(self.distro.as_deref(), &self.root, args)
+    }
+
+    /// For steps that change something: what git said when it failed. It never asks for a password
+    /// in a terminal, which there isn't.
+    fn run(&self, args: &[&str], input: &str) -> Result<String, String> {
+        let mut command = match &self.distro {
+            Some(distro) => {
+                let mut c = Command::new("wsl.exe");
+                c.args(["-d", distro, "-e", "env", "GIT_TERMINAL_PROMPT=0", "git"]);
+                c
+            }
+            None => Command::new(native_git().ok_or("Git isn't installed.")?),
+        };
+        command.env("GIT_TERMINAL_PROMPT", "0").args(["-C", &self.root]).args(args);
+        let mut child = hidden(&mut command).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(input.as_bytes());
+        }
+        let out = child.wait_with_output().map_err(|e| e.to_string())?;
+        if out.status.success() {
+            return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+        }
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        let lines: Vec<&str> = said.lines().filter(|l| !l.trim().is_empty()).collect();
+        Err(lines[lines.len().saturating_sub(6)..].join("\n"))
     }
 
     fn line(&self, args: &[&str]) -> Option<String> {

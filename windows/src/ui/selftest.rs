@@ -104,7 +104,25 @@ fn scenes() -> VecDeque<Scene> {
             app.usage = Some(super::usage_view::UsageView { period: 7 });
         }),
         ("usage-ink", |app, _| app.settings.theme = ThemeId::Ink),
-        ("finder-ink", |app, ctx| { app.usage = None; app.run(ctx, Command::Finder); }),
+        ("command-ink", |app, _| {
+            app.usage = None;
+            app.command_bar = Some(super::command_bar::CommandBar::written(&app.tabs[app.selected].id, "the five biggest files here", "Get-ChildItem -Recurse -File | Sort-Object Length -Descending | Select-Object -First 5 FullName, Length"));
+        }),
+        ("command-paper", |app, _| app.settings.theme = ThemeId::Paper),
+        ("commit-paper", |app, ctx| {
+            app.command_bar = None;
+            app.run(ctx, Command::Commit);
+            if let Some(view) = &mut app.commit {
+                view.write("fix: stop the login page redirecting to itself\n\n?to= could point back at /login, which bounced forever.");
+            }
+        }),
+        ("commit-ink", |app, _| app.settings.theme = ThemeId::Ink),
+        ("worktree-ink", |app, ctx| {
+            app.commit = None;
+            app.run(ctx, Command::NewWorktree);
+        }),
+        ("worktree-paper", |app, _| app.settings.theme = ThemeId::Paper),
+        ("finder-ink", |app, ctx| { app.worktree = None; app.settings.theme = ThemeId::Ink; app.run(ctx, Command::Finder); }),
         ("finder-paper", |app, _| {
             app.settings.theme = ThemeId::Paper;
             if let Some(f) = &mut app.finder { f.query = "split".into(); }

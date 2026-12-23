@@ -26,6 +26,8 @@ pub enum Command {
     ShowBeside(usize),
     Finder,
     Find,
+    /// Describe a command to have it written.
+    WriteCommand,
     /// Shows or hides the changes panel.
     Changes,
     Scroll(ScrollBy),
@@ -44,6 +46,11 @@ pub enum Command {
     /// The agent as a chat, or its terminal.
     Chat,
     Settings,
+    /// Commit what's changed in this tab's repo.
+    Commit,
+    /// A branch in a folder and tab of its own; or that folder removed.
+    NewWorktree,
+    RemoveWorktree,
     /// What agents saved for this tab's repo.
     Memory,
     /// Tokens and cost over the last 30 days.
@@ -94,6 +101,9 @@ pub fn shortcut(key: Key, m: Modifiers) -> Option<Command> {
         Key::Backtick => Some(Command::Chat),
         Key::E if m.shift => Some(Command::Changes),
         Key::F if m.shift => Some(Command::Find),
+        // Not Ctrl+K, which deletes to the end of the line in bash and zsh.
+        Key::N if m.shift => Some(Command::NewWorktree),
+        Key::K if m.shift => Some(Command::WriteCommand),
         Key::PageUp if m.shift => Some(Command::MoveTab(-1)),
         Key::PageDown if m.shift => Some(Command::MoveTab(1)),
         Key::Home if m.shift => Some(Command::Scroll(ScrollBy::Top)),

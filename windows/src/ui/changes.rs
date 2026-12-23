@@ -44,6 +44,8 @@ pub struct Panel {
     shown: Arc<Mutex<Shown>>,
     loading: Arc<AtomicBool>,
     loaded: Option<Instant>,
+    /// Commit was clicked.
+    pub commit: bool,
 }
 
 /// The tab whose changes to show.
@@ -158,6 +160,11 @@ impl Panel {
         let refresh = close.translate(Vec2::new(-29.0, 0.0));
         if icons::button(ui, refresh, Icon::Refresh, p, false, "Read the changes again").clicked() {
             self.loaded = None;
+        }
+        let commit = Rect::from_min_max(Pos2::new(refresh.left() - 72.0, refresh.top()), Pos2::new(refresh.left() - 6.0, refresh.bottom()));
+        if commit.left() > x {
+            let button = ui.put(commit, egui::Button::new(egui::RichText::new("Commit").size(12.5))).on_hover_text("Commit what's changed in this repository");
+            self.commit |= button.clicked();
         }
         !icons::button(ui, close, Icon::Close, p, false, "Hide changes (Ctrl+Shift+E)").clicked()
     }

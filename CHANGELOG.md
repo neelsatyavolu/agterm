@@ -14,6 +14,9 @@
 - Fixed: On Windows, slow touchpad scrolling moves the terminal.
 - Added: On Windows, a changes panel (Ctrl+Shift+E) with diffs, and lines changed and estimated cost in each tab.
 - Added: On Windows, a Usage window (Claude Code and Codex over the last 30 days, by day, model and project) and a Project Memory window. Open them from the command palette.
+- Added: On Windows, commit from the changes panel with a drafted message you can edit, and push the branch.
+- Added: On Windows, worktree tabs (Ctrl+Shift+N): a new branch in its own folder with the agent you pick. Remove them from the command palette.
+- Added: On Windows, Ctrl+Shift+K writes a shell command from your description.
 - Added: On Windows, team sessions, project memory inside WSL tabs, and questions from your other computers to Codex and Grok tabs.
 - Added: agterm for Windows can run tasks for your other computers itself: Settings → "Let my other computers run tasks on this PC". It replaces agterm-worker.exe and keeps its pairing.
 - Fixed: Commands run on a PC with Windows PowerShell 5.1 no longer print XML (`#< CLIXML`) around errors and progress.

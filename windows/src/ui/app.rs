@@ -36,6 +36,9 @@ pub struct App {
     /// Closed tabs, oldest first, to reopen.
     pub(crate) closed: Vec<SavedTab>,
     pub(crate) finder: Option<Finder>,
+    pub(crate) command_bar: Option<super::command_bar::CommandBar>,
+    pub(crate) commit: Option<super::commit_view::CommitView>,
+    pub(crate) worktree: Option<super::worktree_view::WorktreeView>,
     pub(crate) memory: Option<super::memory_view::MemoryView>,
     pub(crate) usage: Option<super::usage_view::UsageView>,
     pub(crate) scanner: Arc<super::usage_view::Scanner>,
@@ -88,6 +91,9 @@ impl App {
             services,
             renaming: None,
             settings_open: false,
+            command_bar: None,
+            commit: None,
+            worktree: None,
             memory: None,
             usage: None,
             scanner: Default::default(),
@@ -451,6 +457,9 @@ impl App {
         let subject = changes::Subject { tab: &tab.id, cwd: tab.cwd.as_deref(), distro: tab.profile.wsl_distro(), facts: tab.agent.map(|_| &tab.facts) };
         let panel = egui::SidePanel::right("changes").default_width((room * 0.42).min(560.0)).width_range(320.0..=(room * 0.7).max(320.0)).frame(egui::Frame::new().fill(p.bg.color()));
         self.settings.show_changes = panel.show(ctx, |ui| self.changes.show(ui, &subject, p, &self.repaint)).inner;
+        if std::mem::take(&mut self.changes.commit) {
+            self.run(ctx, super::keys::Command::Commit);
+        }
     }
 
     /// Puts dropped files and pasted images into the tab as paths.
@@ -554,6 +563,7 @@ impl eframe::App for App {
             });
         }
         self.finder(ctx);
+        self.command_bar(ctx);
         if self.settings_open {
             self.settings_window(ctx);
         }
@@ -595,7 +605,7 @@ impl App {
     }
 
     fn typing_in_terminal(&self) -> bool {
-        self.renaming.is_none() && self.finder.is_none() && !self.settings_open && self.memory.is_none() && self.usage.is_none() && !self.search.as_ref().is_some_and(|s| s.focused)
+        self.renaming.is_none() && self.finder.is_none() && self.command_bar.is_none() && self.commit.is_none() && self.worktree.is_none() && !self.settings_open && self.memory.is_none() && self.usage.is_none() && !self.search.as_ref().is_some_and(|s| s.focused)
     }
 
     /// Enter keeps the new name (empty clears it), Escape cancels.

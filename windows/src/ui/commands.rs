@@ -1,20 +1,28 @@
 //! What shortcuts, menus and the command palette do: tabs, splits and the palette's list.
 
 use super::app::App;
+use super::command_bar::{self, CommandBar};
+use super::commit_view::CommitView;
 use super::finder::{Finder, Item};
 use super::memory_view::{self, MemoryView};
 use super::usage_view::{Outcome, UsageView};
+use super::worktree_view::{self, Source, WorktreeView};
+use crate::changes::worktree::{self, Made};
 use super::keys::{Command, ScrollBy};
 use super::search::Search;
 use super::tab::{resume_line, Tab};
 use crate::panes::{self, Axis, Direction, Node};
 use crate::persist::{SavedTab, DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE};
 use crate::profiles::Profile;
+use crate::quick::Request;
+use crate::term::backend::recent_text;
 use crate::theme::{palette, ThemeId};
 use alacritty_terminal::grid::Scroll;
 
 /// How many closed tabs can be reopened, as in the Mac app.
 const CLOSED_KEPT: usize = 10;
+/// Scrollback looked through for the lines a command writer gets.
+const QUICK_LINES: usize = 400;
 
 impl App {
     pub(crate) fn run(&mut self, ctx: &egui::Context, command: Command) {
@@ -37,6 +45,10 @@ impl App {
             Command::FocusPane(direction) => self.focus_pane(direction),
             Command::Finder => self.finder = if self.finder.is_some() { None } else { Some(Finder::default()) },
             Command::Find => self.search = Some(self.search.take().map(Search::again).unwrap_or_else(Search::open)),
+            Command::WriteCommand => {
+                let tab = self.tabs.get(self.selected).filter(|_| self.command_bar.is_none() && self.can_write_command());
+                self.command_bar = tab.map(|t| CommandBar::for_tab(&t.id));
+            }
             Command::Changes => self.settings.show_changes = !self.settings.show_changes,
             Command::Chat => self.toggle_chat(),
             Command::HandOff(to) => self.hand_off(to),
@@ -55,10 +67,104 @@ impl App {
                 self.end_tabs = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
+            Command::Commit => self.open_commit(),
+            Command::NewWorktree => self.open_worktree(false),
+            Command::RemoveWorktree => self.open_worktree(true),
             Command::Memory => self.open_memory(),
             Command::Usage => self.open_usage(),
             Command::Settings => self.settings_open = !self.settings_open,
             Command::NextTab | Command::PrevTab | Command::MoveTab(_) => {}
+        }
+    }
+
+    /// At a shell's prompt; an agent has a prompt of its own.
+    fn can_write_command(&self) -> bool {
+        self.tabs.get(self.selected).is_some_and(|t| t.agent.is_none() && !t.shows_chat())
+    }
+
+    pub(crate) fn command_bar(&mut self, ctx: &egui::Context) {
+        let (Some(mut bar), Some(tab)) = (self.command_bar.take(), self.tabs.get(self.selected)) else { return };
+        if bar.tab != tab.id {
+            return;
+        }
+        match bar.show(ctx, palette(self.settings.theme)) {
+            command_bar::Outcome::Open => self.command_bar = Some(bar),
+            command_bar::Outcome::Closed => {}
+            command_bar::Outcome::Ask(text) => {
+                let request = Request {
+                    text,
+                    profile: tab.profile.id.clone(),
+                    distro: tab.profile.wsl_distro().map(String::from),
+                    cwd: tab.cwd.clone().unwrap_or_default(),
+                    output: recent_text(&*tab.term.term.lock(), QUICK_LINES),
+                };
+                bar.ask(request, self.repaint.clone());
+                self.command_bar = Some(bar);
+            }
+            command_bar::Outcome::Insert(command, run) => {
+                super::paste(&tab.term, &command);
+                if run {
+                    tab.term.type_bytes(b"\r".to_vec());
+                }
+            }
+        }
+    }
+
+    fn open_commit(&mut self) {
+        let Some(tab) = self.tabs.get(self.selected) else { return };
+        let (cwd, distro) = (tab.cwd.clone().unwrap_or_default(), tab.profile.wsl_distro().map(String::from));
+        self.commit = Some(CommitView::open(cwd, distro, self.selftest.is_none(), self.repaint.clone()));
+    }
+
+    fn open_worktree(&mut self, remove: bool) {
+        let Some(tab) = self.tabs.get(self.selected) else { return };
+        let source = Source { cwd: tab.cwd.clone().unwrap_or_default(), distro: tab.profile.wsl_distro().map(String::from) };
+        let agent = tab.agent.and_then(crate::agents::named).or(self.agents.first().copied());
+        self.worktree = Some(if remove { WorktreeView::remove(source, self.repaint.clone()) } else { WorktreeView::new_tab(source, agent, self.repaint.clone()) });
+    }
+
+    fn worktree_sheet(&mut self, ctx: &egui::Context) {
+        let Some(mut view) = self.worktree.take() else { return };
+        match view.show(ctx, palette(self.settings.theme), &self.agents) {
+            worktree_view::Outcome::Open => self.worktree = Some(view),
+            worktree_view::Outcome::Closed => {}
+            worktree_view::Outcome::Made(made, agent) => self.open_made_worktree(made, agent),
+            worktree_view::Outcome::Removing(removal) => {
+                self.worktree = Some(view);
+                self.leave_worktree(&removal);
+            }
+        }
+    }
+
+    /// Closes the tabs in a worktree that's going. The window closes with its last tab, so when
+    /// there's no other, one opens in the repository.
+    fn leave_worktree(&mut self, removal: &worktree::Removal) {
+        let inside = |tab: &Tab| {
+            let cwd = tab.cwd.as_deref().unwrap_or_default().replace('\\', "/");
+            cwd.strip_prefix(&removal.folder).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        if self.tabs.iter().all(inside) {
+            let Some(profile) = self.tabs.get(self.selected).map(|t| t.profile.clone()) else { return };
+            if !self.open_tab(profile.clone(), Some(&fresh(&profile, Some(removal.main.clone())))) {
+                return;
+            }
+        }
+        while let Some(i) = self.tabs.iter().position(inside) {
+            self.close_tab(i);
+        }
+    }
+
+    fn open_made_worktree(&mut self, made: Made, agent: Option<&'static crate::agents::AgentKind>) {
+        let Some(profile) = self.tabs.get(self.selected).map(|t| t.profile.clone()) else { return };
+        if !self.open_tab(profile.clone(), Some(&fresh(&profile, Some(made.folder)))) {
+            return;
+        }
+        self.selected = self.tabs.len() - 1;
+        // The script is for sh, which PowerShell and cmd tabs don't have.
+        let setup = (made.setup && profile.wsl_distro().is_some()).then(|| format!("sh {}", worktree::SETUP_SCRIPT));
+        let steps: Vec<String> = setup.into_iter().chain(agent.map(|a| a.commands[0].to_string())).collect();
+        if let Some(tab) = self.tabs.last_mut().filter(|_| !steps.is_empty()) {
+            tab.pending_command = Some(steps.join(" && "));
         }
     }
 
@@ -85,9 +191,13 @@ impl App {
         self.scanner.start(homes, self.repaint.clone());
     }
 
-    /// The Project Memory and Usage windows.
+    /// The Commit, Project Memory and Usage windows.
     pub(crate) fn sheets(&mut self, ctx: &egui::Context) {
         let p = palette(self.settings.theme);
+        if self.commit.as_mut().is_some_and(|view| !view.show(ctx, p)) {
+            self.commit = None;
+        }
+        self.worktree_sheet(ctx);
         if self.memory.as_mut().is_some_and(|view| !view.show(ctx, p)) {
             self.memory = None;
         }
@@ -304,6 +414,8 @@ impl App {
             item("Split down", "Alt+Shift+-", Command::Split(Axis::Rows)),
             item("Find in this tab", "Ctrl+Shift+F", Command::Find),
             item(if self.settings.show_changes { "Hide changes" } else { "Show changes" }, "Ctrl+Shift+E", Command::Changes),
+            item("Commit changes", "this repo", Command::Commit),
+            item("New worktree tab", "Ctrl+Shift+N", Command::NewWorktree),
             item("Project memory", "this repo", Command::Memory),
             item("Usage", "last 30 days", Command::Usage),
             item("Settings", "Ctrl+,", Command::Settings),
@@ -316,6 +428,12 @@ impl App {
         }
         if let Some(tab) = self.tabs.get(self.selected).filter(|t| t.can_chat()) {
             items.insert(2, item(if tab.chat.is_some() { "Show the terminal" } else { "Show as a chat" }, "Ctrl+`", Command::Chat));
+        }
+        if self.tabs.get(self.selected).and_then(|t| t.cwd.as_deref()).is_some_and(worktree::is_managed) {
+            items.push(item("Remove this worktree", "", Command::RemoveWorktree));
+        }
+        if self.can_write_command() {
+            items.insert(2, item("Write a command", "Ctrl+Shift+K", Command::WriteCommand));
         }
         if self.visible_split().is_some() {
             items.push(item("Unsplit: a tab for each pane", "", Command::Unsplit));

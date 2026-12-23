@@ -54,7 +54,7 @@ impl Place {
                 wsl.args(["-d", distro, "--cd", "/", "-e", "git"]);
                 wsl
             }
-            None => Command::new("git"),
+            None => Command::new(crate::changes::native_git()?),
         };
         let mut child = node::hidden(&mut command).arg("-C").arg(folder).args(args)
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
