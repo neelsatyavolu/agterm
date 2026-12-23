@@ -39368,7 +39368,7 @@ function publishOwnedPath(path4, token, onRenamedForReleaseForTest) {
     }
     return lock;
   } catch (error62) {
-    if (!existsSync2(path4) && readLockOwner(targetPath)?.token === token) {
+    if (readLockOwner(path4)?.token !== token && readLockOwner(targetPath)?.token === token) {
       rmSync(targetPath, { recursive: true, force: true });
     }
     throw error62;

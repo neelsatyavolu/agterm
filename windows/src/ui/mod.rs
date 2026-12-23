@@ -8,6 +8,7 @@ pub mod keys;
 pub mod poller;
 pub mod search;
 pub mod selftest;
+pub mod selftest_persist;
 pub mod selftest_script;
 pub mod services;
 pub mod settings;

@@ -43,22 +43,32 @@ fn short_hash(text: &str) -> String {
     Sha256::digest(text.as_bytes()).iter().take(4).map(|b| format!("{b:02x}")).collect()
 }
 
-/// `AGTERM_TEAM_SOCK`: a named pipe on Windows, a Unix socket in the data folder elsewhere.
-pub fn team_socket() -> String {
+/// A named pipe for this user and data folder on Windows, a Unix socket in the data folder elsewhere.
+fn socket(name: &str) -> String {
     #[cfg(windows)]
     {
         let user = std::env::var("USERNAME").unwrap_or_else(|_| "user".into());
         let user: String = user.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
         match std::env::var("AGTERM_STATE_DIR").ok().filter(|d| !d.is_empty()) {
-            Some(dir) => format!(r"\\.\pipe\agterm-team-{user}-{}", short_hash(&dir)),
-            None => format!(r"\\.\pipe\agterm-team-{user}"),
+            Some(dir) => format!(r"\\.\pipe\agterm-{name}-{user}-{}", short_hash(&dir)),
+            None => format!(r"\\.\pipe\agterm-{name}-{user}"),
         }
     }
     #[cfg(not(windows))]
     {
         let _ = short_hash;
-        data_dir().join("team.sock").to_string_lossy().into_owned()
+        data_dir().join(format!("{name}.sock")).to_string_lossy().into_owned()
     }
+}
+
+/// `AGTERM_TEAM_SOCK`, which agterm's MCP server calls.
+pub fn team_socket() -> String {
+    socket("team")
+}
+
+/// The sessions helper's (sessions/).
+pub fn sessions_socket() -> String {
+    socket("sessions")
 }
 
 /// The folder holding the MCP server: `mcp` next to agterm.exe, else (running from a checkout)

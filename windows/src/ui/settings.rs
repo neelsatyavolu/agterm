@@ -155,6 +155,8 @@ fn general(ui: &mut Ui, settings: &mut Settings, p: &Palette, facts: &Facts, act
             }
         });
     });
+    ui.checkbox(&mut settings.keep_running, "Keep tabs running when agterm quits");
+    note(ui, p, "Agents keep working, and their tabs are back when you open agterm again. Ctrl+Shift+P has \u{201c}Quit and end all tabs\u{201d}.");
     heading(ui, "Notifications");
     note(ui, p, "For tabs you aren't looking at. Clicking one opens its tab.");
     ui.checkbox(&mut settings.notify_attention, "When an agent needs you");

@@ -6,10 +6,12 @@ use crate::persist::SavedTab;
 use crate::profiles::{Profile, ProfileKind};
 use crate::shims::{self, TabSetup};
 use crate::status::{self, Signals};
-use crate::term::backend::{Spawn, Terminal};
+use crate::sessions::Shell;
+use crate::term::backend::Terminal;
 use crate::term::input;
 use crate::wire::Status;
 use crate::{prompt, wsl};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -40,27 +42,34 @@ fn home() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from)
 }
 
+/// agterm's own environment with a tab's variables over it. Windows ignores case in names, so
+/// a `Path` there gives way to the tab's `PATH`.
+fn whole_env(own: impl Iterator<Item = (String, String)>, tab: HashMap<String, String>) -> HashMap<String, String> {
+    let replaced = |name: &str| tab.keys().any(|k| if cfg!(windows) { k.eq_ignore_ascii_case(name) } else { k == name });
+    own.filter(|(name, _)| !replaced(name)).collect::<Vec<_>>().into_iter().chain(tab.clone()).collect()
+}
+
 impl Tab {
-    pub fn open(profile: Profile, saved: Option<&SavedTab>, setup: &TabSetup, number: u64,
+    pub fn open(profile: Profile, saved: Option<&SavedTab>, setup: &TabSetup,
                 repaint: Arc<dyn Fn() + Send + Sync>) -> std::io::Result<Tab> {
         let id = saved.map(|s| s.id.clone()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let cwd = saved.and_then(|s| s.cwd.clone());
-        let env = shims::tab_env(&profile, &id, setup);
-        let spawn = match &profile.kind {
-            ProfileKind::Native { program, args } => Spawn {
+        let env = whole_env(std::env::vars(), shims::tab_env(&profile, &id, setup));
+        let shell = match &profile.kind {
+            ProfileKind::Native { program, args } => Shell {
                 program: program.clone(),
                 args: args.clone(),
-                cwd: cwd.as_ref().map(PathBuf::from).filter(|p| p.is_dir()).or_else(home),
+                cwd: cwd.as_ref().map(PathBuf::from).filter(|p| p.is_dir()).or_else(home).map(|p| p.to_string_lossy().into_owned()),
                 env,
             },
-            ProfileKind::Wsl { distro } => Spawn {
+            ProfileKind::Wsl { distro } => Shell {
                 program: "wsl.exe".into(),
                 args: wsl::launch_args(distro, cwd.as_deref()),
-                cwd: home(),
+                cwd: home().map(|p| p.to_string_lossy().into_owned()),
                 env,
             },
         };
-        let term = Terminal::spawn(spawn, number, repaint)?;
+        let term = Terminal::open(&id, shell, repaint)?;
         Ok(Tab {
             id,
             profile,

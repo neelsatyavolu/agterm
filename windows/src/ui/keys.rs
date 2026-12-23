@@ -38,6 +38,8 @@ pub enum Command {
     FontSmaller,
     FontReset,
     Settings,
+    /// Quits and ends every tab, even when they're set to keep running.
+    QuitAndEnd,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

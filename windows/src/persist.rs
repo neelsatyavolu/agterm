@@ -35,6 +35,9 @@ pub struct Settings {
     pub notify_complete: bool,
     #[serde(default = "yes")]
     pub notify_sound: bool,
+    /// Tabs keep running when agterm quits (sessions/).
+    #[serde(default = "yes")]
+    pub keep_running: bool,
     /// Look for updates once a day.
     #[serde(default = "yes")]
     pub check_updates: bool,
@@ -57,6 +60,7 @@ impl Default for Settings {
             notify_attention: true,
             notify_complete: true,
             notify_sound: true,
+            keep_running: true,
             check_updates: true,
             run_tasks: false,
             teams_name: None,

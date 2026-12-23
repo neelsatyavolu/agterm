@@ -22,7 +22,12 @@ fn main() -> eframe::Result<()> {
             std::env::set_var("AGTERM_STATE_DIR", std::path::Path::new(&dir).join("state"));
         }
     }
+    if let Some(status) = agterm_win::sessions::run_if_asked(&args) {
+        std::process::exit(status);
+    }
     agterm_win::update::wait_for_old_version(&args);
+    let folder = agterm_win::instance::folder(&args);
+    let Some(_only) = agterm_win::instance::claim(folder.as_deref()) else { return Ok(()) };
     agterm_win::worker::set_up_folder();
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png")).ok();
     let mut viewport = egui::ViewportBuilder::default()
@@ -33,5 +38,5 @@ fn main() -> eframe::Result<()> {
         viewport = viewport.with_icon(icon);
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
-    eframe::run_native("agterm", options, Box::new(|cc| Ok(Box::new(agterm_win::ui::app::App::new(cc)))))
+    eframe::run_native("agterm", options, Box::new(|cc| Ok(Box::new(agterm_win::ui::app::App::new(cc, folder)))))
 }

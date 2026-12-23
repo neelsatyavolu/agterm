@@ -25,6 +25,8 @@ agterm-worker = { path = "../windows-worker" }
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
 egui = "0.31"
 alacritty_terminal = "0.25"
+# The sessions helper's pseudoterminals (ConPTY on Windows).
+portable-pty = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sysinfo = { version = "0.33", default-features = false, features = ["system"] }

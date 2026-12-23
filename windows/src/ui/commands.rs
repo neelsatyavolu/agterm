@@ -46,6 +46,10 @@ impl App {
                 self.settings_open = true;
                 self.settings_page = super::settings::Page::General;
             }
+            Command::QuitAndEnd => {
+                self.end_tabs = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
             Command::Settings => self.settings_open = !self.settings_open,
             Command::NextTab | Command::PrevTab | Command::MoveTab(_) => {}
         }
@@ -66,6 +70,14 @@ impl App {
         }
     }
 
+    /// A tab in `folder` (`agterm <folder>`); nothing for an empty one.
+    pub(crate) fn open_folder(&mut self, folder: String) {
+        let Some(profile) = self.default_profile().filter(|_| !folder.is_empty()) else { return };
+        if self.open_tab(profile.clone(), Some(&fresh(&profile, Some(folder)))) {
+            self.selected = self.tabs.len() - 1;
+        }
+    }
+
     fn new_agent_tab(&mut self, program: &'static str) {
         let Some(profile) = self.tabs.get(self.selected).map(|t| t.profile.clone()).or_else(|| self.default_profile()) else { return };
         self.new_tab(Some(&profile.id));
@@ -78,8 +90,7 @@ impl App {
         if let Some(distro) = profile.wsl_distro() {
             self.services.check_wsl_node(distro);
         }
-        self.next_number += 1;
-        match Tab::open(profile.clone(), saved, &self.services.setup, self.next_number, self.repaint.clone()) {
+        match Tab::open(profile.clone(), saved, &self.services.setup, self.repaint.clone()) {
             Ok(tab) => {
                 self.tabs.push(tab);
                 true
@@ -96,6 +107,7 @@ impl App {
             return;
         }
         let tab = self.tabs.remove(i);
+        tab.term.end();
         self.closed.push(tab.saved());
         let extra = self.closed.len().saturating_sub(CLOSED_KEPT);
         self.closed.drain(..extra);
@@ -227,6 +239,7 @@ impl App {
             item("Settings", "Ctrl+,", Command::Settings),
             item(if self.settings.theme == ThemeId::Ink { "Use the light theme (Paper)" } else { "Use the dark theme (Ink)" }, "theme", Command::SwitchTheme),
             item("Check for updates", "", Command::CheckForUpdates),
+            item("Quit and end all tabs", "", Command::QuitAndEnd),
         ];
         if !self.closed.is_empty() {
             items.insert(2, item("Reopen closed tab", "Ctrl+Shift+T", Command::ReopenTab));

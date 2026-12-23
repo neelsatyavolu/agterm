@@ -4,6 +4,7 @@ use super::finder::{self, Finder, Outcome};
 use super::keys;
 use super::search::Search;
 use super::selftest::SelfTest;
+use super::selftest_persist::PersistCheck;
 use super::services::{self, Services};
 use super::tab::Tab;
 use super::{poller::Watch, settings, style, tabbar};
@@ -39,6 +40,11 @@ pub struct App {
     pub(crate) agents: Vec<&'static AgentKind>,
     pub(crate) selftest: Option<SelfTest>,
     strip: tabbar::Strip,
+    /// Quitting ends the tabs this time, whatever the setting.
+    pub(crate) end_tabs: bool,
+    /// Show the window over others at the next frame.
+    come_forward: bool,
+    persist_check: Option<PersistCheck>,
     /// Whether agterm is the window you're using.
     window_focused: bool,
     pub(crate) repaint: Arc<dyn Fn() + Send + Sync>,
@@ -46,18 +52,18 @@ pub struct App {
     last_refresh: Instant,
     last_saved: Option<persist::State>,
     window_title: String,
-    pub(crate) next_number: u64,
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> App {
+    pub fn new(cc: &eframe::CreationContext<'_>, folder: Option<String>) -> App {
         style::install_fonts(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
         let repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(move || ctx.request_repaint());
         let state = persist::load(&paths::state_file());
         let profiles = profiles::discover();
         let services = services::start(repaint.clone(), &state.settings, &profiles);
-        let selftest = SelfTest::from_env();
+        let persist_check = PersistCheck::from_env();
+        let selftest = SelfTest::from_env().filter(|_| persist_check.is_none());
         let agents = agents::installed(&services.setup.bin, profiles.iter().any(|p| p.wsl_distro().is_some()));
         let mut app = App {
             profiles,
@@ -75,13 +81,15 @@ impl App {
             agents,
             selftest,
             strip: tabbar::Strip::default(),
+            end_tabs: false,
+            come_forward: false,
+            persist_check,
             window_focused: true,
             repaint,
             applied_theme: None,
             last_refresh: Instant::now() - Duration::from_secs(1),
             last_saved: None,
             window_title: String::new(),
-            next_number: 1,
         };
         if let Some(theme) = app.selftest.as_ref().and_then(|t| t.theme) {
             app.settings.theme = theme;
@@ -91,7 +99,8 @@ impl App {
                 if let Some(profile) = app.profiles.iter().find(|p| p.id == saved.profile).cloned() {
                     if app.open_tab(profile, Some(saved)) {
                         if let Some(tab) = app.tabs.last_mut() {
-                            tab.pending_command = super::tab::resume_line(saved);
+                            // Its shell may have kept running, agent and all.
+                            tab.pending_command = super::tab::resume_line(saved).filter(|_| !tab.term.resumed);
                         }
                     }
                 }
@@ -99,6 +108,9 @@ impl App {
             let open: Vec<&str> = app.tabs.iter().map(|t| t.id.as_str()).collect();
             app.splits = panes::prune(state.splits.clone(), &open);
             app.selected = state.selected.min(app.tabs.len().saturating_sub(1));
+        }
+        if let Some(folder) = folder {
+            app.open_folder(folder);
         }
         if app.tabs.is_empty() && app.selftest.is_none() {
             app.new_tab(None);
@@ -109,6 +121,10 @@ impl App {
     /// Twice a second: the poller's findings into each tab, then the snapshot for consult.
     fn refresh(&mut self) {
         let now = Instant::now();
+        if let Some(folder) = crate::instance::asked() {
+            self.open_folder(folder);
+            self.come_forward = true;
+        }
         let found = self.services.poller.found.lock().unwrap().clone();
         let seen: Vec<bool> = self.tabs.iter().map(|t| self.window_focused && self.is_visible(&t.id)).collect();
         let mut news = Vec::new();
@@ -408,11 +424,14 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
+        if std::mem::take(&mut self.come_forward) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
         self.window_focused = ctx.input(|i| i.focused) || self.selftest.is_some();
         for tab in self.services.notifier.take_clicked() {
             self.select_id(&tab);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.come_forward = true;
         }
         let split = self.visible_split().is_some();
         for command in keys::handle(ctx, self.tabs.get(self.selected).map(|t| &t.term), self.typing_in_terminal(), split) {
@@ -461,12 +480,19 @@ impl eframe::App for App {
             test.step(self, ctx);
             self.selftest = Some(test);
         }
+        if let Some(mut check) = self.persist_check.take() {
+            check.step(self, ctx);
+            self.persist_check = Some(check);
+        }
         ctx.request_repaint_after(Duration::from_millis(500));
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.last_saved = None;
         self.save_if_changed();
+        if self.selftest.is_some() || self.end_tabs || !self.settings.keep_running {
+            crate::sessions::client::end_all(&self.tabs.iter().map(|t| t.id.clone()).collect::<Vec<_>>());
+        }
     }
 }
 
