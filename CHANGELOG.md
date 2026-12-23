@@ -10,10 +10,12 @@
 - Added: On Windows, split panes, find in scrollback, a command palette (Ctrl+Shift+P), reopening closed tabs, notifications, and a new Settings window.
 - Added: On Windows, programs that use the mouse, such as vim, htop and lazygit, get drags, movement and right clicks too. Hold Shift to select text in them.
 - Added: On Windows, text you're composing with a Chinese, Japanese or Korean input method shows at the cursor.
+- Fixed: On Windows, Chinese, Japanese and Korean text shows instead of empty boxes.
 - Fixed: On Windows, slow touchpad scrolling moves the terminal.
 - Added: On Windows, a changes panel (Ctrl+Shift+E) with diffs, and lines changed and estimated cost in each tab.
 - Added: On Windows, team sessions, project memory inside WSL tabs, and questions from your other computers to Codex and Grok tabs.
 - Added: agterm for Windows can run tasks for your other computers itself: Settings → "Let my other computers run tasks on this PC". It replaces agterm-worker.exe and keeps its pairing.
+- Fixed: Commands run on a PC with Windows PowerShell 5.1 no longer print XML (`#< CLIXML`) around errors and progress.
 - Added: Agents on a Windows PC can send builds and tests to your Mac or another PC with `agterm-remote`. Paste the other computer's pairing code in Settings → Computers. The copy is the git repo without ignored files, so Git for Windows is needed for repos.
 - Fixed: A message from another agent, or from the Chat view's message box, no longer answers a permission prompt the agent is showing. The sender is told to try again, and your draft stays in the box.
 - Fixed: agterm no longer uses a full CPU core while a forked Claude Code conversation is open in a tab. It was reading the original conversation's subagent transcripts again every few seconds.

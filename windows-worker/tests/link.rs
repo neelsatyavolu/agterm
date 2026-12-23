@@ -246,3 +246,46 @@ fn reads_codes_from_pcs_and_macs() {
     assert_eq!((mac.name.as_str(), mac.system.as_str()), ("Studio", ""));
     assert_eq!(config::parse_code("agterm-mac:nonsense"), None);
 }
+
+/// A socket whose read timeouts look as they do on Windows.
+struct LikeWindows(TcpStream);
+
+impl Read for LikeWindows {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(buf).map_err(|e| if e.kind() == std::io::ErrorKind::WouldBlock { std::io::ErrorKind::TimedOut.into() } else { e })
+    }
+}
+
+impl Write for LikeWindows {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+/// Without `Patient`, OpenSSL 4 (not 3) fails this.
+#[test]
+fn a_quiet_moment_on_windows_doesnt_end_the_connection() {
+    let secret = crypto::new_secret();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let theirs = secret.clone();
+    let client = thread::spawn(move || {
+        let mut stream = connect(port, &theirs);
+        thread::sleep(Duration::from_millis(300));
+        let _ = stream.write_all(b"late");
+        thread::sleep(Duration::from_millis(300));
+    });
+    let ssl = Ssl::new(&server::context(&secret).unwrap()).unwrap();
+    let socket = LikeWindows(listener.accept().unwrap().0);
+    let mut stream = ssl.accept(agterm_worker::patient::Patient(socket)).map_err(|_| "handshake").unwrap();
+    let mut buf = [0; 16];
+    stream.get_ref().0 .0.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
+    assert!(stream.read(&mut buf).is_err(), "nothing was sent yet");
+    stream.get_ref().0 .0.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    assert_eq!(stream.read(&mut buf).map(|n| buf[..n].to_vec()).unwrap(), b"late");
+    client.join().unwrap();
+}

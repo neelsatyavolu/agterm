@@ -4,6 +4,7 @@
 use crate::{
     config::Pairing,
     crypto,
+    patient::Patient,
     server::CIPHERS,
     wire::{encode, Decoder, Message},
 };
@@ -28,7 +29,7 @@ pub enum Output<'a> {
 
 /// One command running there. Dropping it stops the command.
 pub struct Call<'a> {
-    stream: SslStream<TcpStream>,
+    stream: SslStream<Patient<TcpStream>>,
     decoder: Decoder,
     sink: Box<dyn FnMut(Output) -> io::Result<()> + 'a>,
     status: Option<i32>,
@@ -85,7 +86,7 @@ impl<'a> Call<'a> {
         tcp.set_nodelay(true).map_err(text)?;
         tcp.set_read_timeout(Some(CONNECT_TIMEOUT)).map_err(text)?;
         let ssl = context(&pairing.secret).and_then(|c| Ssl::new(&c)).map_err(|e| e.to_string())?;
-        let stream = ssl.connect(tcp).map_err(|_| "it refused the connection; its pairing code may have changed, so pair again".to_string())?;
+        let stream = ssl.connect(Patient(tcp)).map_err(|_| "it refused the connection; its pairing code may have changed, so pair again".to_string())?;
         let mut call = Call { stream, decoder: Decoder::default(), sink: Box::new(sink), status: None };
         for message in [Message::Auth(crypto::token(&pairing.secret)), Message::Exec(argv.to_vec())] {
             call.stream.write_all(&encode(&message)).map_err(text)?;
@@ -95,7 +96,7 @@ impl<'a> Call<'a> {
     }
 
     fn wait_at_most(&self, time: Duration) -> io::Result<()> {
-        self.stream.get_ref().set_read_timeout(Some(time))
+        self.stream.get_ref().0.set_read_timeout(Some(time))
     }
 
     /// Reads what has arrived; false when nothing had.

@@ -46,7 +46,31 @@ pub fn install_fonts(ctx: &egui::Context) {
     fonts.families.insert(FontFamily::Name("mono".into()), [vec!["jbm".to_string()], fallbacks.clone()].concat());
     fonts.families.insert(FontFamily::Name("mono-bold".into()), [vec!["jbm-bold".to_string(), "jbm".into()], fallbacks].concat());
     fonts.families.entry(FontFamily::Monospace).or_default().insert(0, "jbm".into());
-    ctx.set_fonts(fonts);
+    ctx.set_fonts(fonts.clone());
+    // These are tens of megabytes, so the window doesn't wait for them.
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        if add_east_asian(&mut fonts, &windir) {
+            ctx.set_fonts(fonts);
+            ctx.request_repaint();
+        }
+    });
+}
+
+/// Chinese and Japanese, then Korean, after every other font; false when none is installed.
+fn add_east_asian(fonts: &mut FontDefinitions, windir: &str) -> bool {
+    let candidates = [
+        ("cjk", format!("{windir}\\Fonts\\msyh.ttc"), "/System/Library/Fonts/Hiragino Sans GB.ttc"),
+        ("korean", format!("{windir}\\Fonts\\malgun.ttf"), "/System/Library/Fonts/AppleSDGothicNeo.ttc"),
+    ];
+    let mut found = false;
+    for (name, windows, mac) in candidates {
+        let Some(data) = system_font(&[&windows, mac]) else { continue };
+        fonts.font_data.insert(name.into(), Arc::new(FontData::from_owned(data)));
+        fonts.families.values_mut().for_each(|family| family.push(name.into()));
+        found = true;
+    }
+    found
 }
 
 pub fn apply(ctx: &egui::Context, p: &Palette) {

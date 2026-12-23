@@ -46,7 +46,7 @@ fn scenes() -> VecDeque<Scene> {
     }
     VecDeque::from([
         ("tab-1-paper", (|app, _| { app.selected = 0; app.settings.theme = ThemeId::Paper; }) as fn(&mut App, &egui::Context)),
-        ("composing-paper", |app, _| app.presses.push(egui::Event::Ime(egui::ImeEvent::Preedit("nihongo にほんご".into())))),
+        ("composing-paper", |app, _| app.presses.push(egui::Event::Ime(egui::ImeEvent::Preedit("nihongo にほんご 中文 한국어".into())))),
         ("chat-ink", |app, _| {
             app.presses.push(egui::Event::Ime(egui::ImeEvent::Preedit(String::new())));
             selftest_chat::show(app, ThemeId::Ink, false, false);

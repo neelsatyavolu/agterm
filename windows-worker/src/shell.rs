@@ -25,6 +25,7 @@ pub fn powershell_script(command: &str) -> String {
     format!(
         "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n\
          $OutputEncoding = [Console]::OutputEncoding\n\
+         $ProgressPreference = 'SilentlyContinue'\n\
          $global:LASTEXITCODE = 0\n\
          {command}\n\
          $agtermOk = $?\n\
@@ -42,7 +43,8 @@ pub fn encoded(script: &str) -> String {
 pub fn command(cwd: &Path, command: &str) -> Command {
     let mut cmd = if cfg!(windows) {
         let mut cmd = Command::new(format!("{}.exe", name()));
-        cmd.args(["-NoLogo", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand"])
+        // As text: with an encoded command, Windows PowerShell writes errors as XML into a pipe.
+        cmd.args(["-NoLogo", "-NonInteractive", "-OutputFormat", "Text", "-ExecutionPolicy", "Bypass", "-EncodedCommand"])
             .arg(encoded(&powershell_script(command)));
         cmd
     } else {
@@ -62,9 +64,9 @@ mod tests {
     fn script_runs_the_command_then_reports_its_status() {
         let script = powershell_script("cargo test");
         let lines: Vec<&str> = script.lines().collect();
-        assert_eq!(lines[3], "cargo test");
-        assert_eq!(lines[4], "$agtermOk = $?");
-        assert!(lines[5].starts_with("if ($global:LASTEXITCODE) { exit $global:LASTEXITCODE }"));
+        assert_eq!(lines[4], "cargo test");
+        assert_eq!(lines[5], "$agtermOk = $?");
+        assert!(lines[6].starts_with("if ($global:LASTEXITCODE) { exit $global:LASTEXITCODE }"));
     }
 
     #[test]

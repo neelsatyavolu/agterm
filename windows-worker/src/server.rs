@@ -5,6 +5,7 @@
 use crate::{
     config, crypto,
     exec::{self, Event, Failure, Running},
+    patient::Patient,
     wire::{self, Decoder, Message},
 };
 use openssl::ssl::{Ssl, SslContext, SslMethod, SslStream, SslVerifyMode, SslVersion};
@@ -103,13 +104,13 @@ fn handle(tcp: TcpStream, server: &Server) -> Result<(), Box<dyn Error>> {
     let config = config::load(&server.dir)?;
     let context = context(&config.secret)?;
     let ssl = Ssl::new(&context)?;
-    let stream = ssl.accept(tcp).map_err(|e| format!("handshake failed (wrong pairing code?): {e}"))?;
-    stream.get_ref().set_read_timeout(Some(POLL))?;
+    let stream = ssl.accept(Patient(tcp)).map_err(|e| format!("handshake failed (wrong pairing code?): {e}"))?;
+    stream.get_ref().0.set_read_timeout(Some(POLL))?;
     Connection { stream, token: crypto::token(&config.secret), exe: server.exe.clone() }.run()
 }
 
 struct Connection {
-    stream: SslStream<TcpStream>,
+    stream: SslStream<Patient<TcpStream>>,
     token: String,
     exe: PathBuf,
 }
