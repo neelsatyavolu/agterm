@@ -228,11 +228,11 @@ impl Tab {
             match out {
                 Out::Press(keys) => term.type_bytes(keys),
                 Out::ShowTerminal => close = true,
-                Out::Say(text) => {
+                Out::Say { text, written } => {
                     let (hub, id, problem, unsent, repaint) = (hub.clone(), self.id.clone(), chat.problem.clone(), chat.unsent.clone(), repaint.clone());
                     std::thread::spawn(move || {
                         let failed = hub.say(&id, &text).err();
-                        if failed.is_some() {
+                        if failed.is_some() && written {
                             unsent.lock().unwrap().push(text);
                         }
                         *problem.lock().unwrap() = failed;

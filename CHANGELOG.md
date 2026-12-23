@@ -5,7 +5,7 @@
 - Added: Agents can open a tab with a shell, a dev server or another agent, read any tab's output, and wait for another agent to finish. They can only type into and close tabs they opened. They can also send you a notification, check usage, and run commands on your paired computers as a tool.
 - Added: agterm for Windows updates itself. It checks once a day and installs when you click. 1.5.1 can't do this, so download agterm-windows.zip one more time.
 - Added: On Windows, tabs keep running when agterm quits or updates, and the next launch reconnects to them.
-- Added: On Windows, a Chat view (Ctrl+`) for Claude Code, Codex and Grok tabs, with steps, diffs, permission prompts and a message box that lists commands after `/` and files after `@`. It takes dropped files and pasted images, and shows the context used and your plan's limits.
+- Added: On Windows, a Chat view (Ctrl+`) for Claude Code, Codex and Grok tabs, with steps, diffs, permission prompts and a message box that lists commands after `/` and files after `@`. It takes dropped files and pasted images, shows the context used and your plan's limits, and has a menu to switch model or effort.
 - Added: On Windows, hand a tab's conversation to another agent: "Hand off to…" in the command palette.
 - Added: On Windows, split panes, find in scrollback, a command palette (Ctrl+Shift+P), reopening closed tabs, notifications, and a new Settings window.
 - Added: On Windows, a changes panel (Ctrl+Shift+E) with diffs, and lines changed and estimated cost in each tab.

@@ -5,6 +5,7 @@
 mod builtins;
 pub mod claude;
 pub mod commands;
+pub mod controls;
 pub mod files;
 pub mod codex;
 pub mod grok;

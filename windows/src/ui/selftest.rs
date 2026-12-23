@@ -52,6 +52,10 @@ fn scenes() -> VecDeque<Scene> {
         ("chat-open-paper", |app, _| selftest_chat::show(app, ThemeId::Paper, true, false)),
         // Answers the card with its key, then sends a message to the second tab's agent. Both terminals echo what they get.
         ("chat-answered-ink", |app, _| { selftest_chat::show(app, ThemeId::Ink, false, false); app.presses.push(egui::Event::Text("3".into())); }),
+        ("chat-models-ink", |app, ctx| {
+            selftest_chat::show(app, ThemeId::Ink, true, false);
+            ctx.memory_mut(|m| m.open_popup(super::chat::model_menu_id(&app.tabs[0].id)));
+        }),
         ("chat-commands-ink", |app, ctx| selftest_chat::type_in(app, ctx, ThemeId::Ink, "/re")),
         ("chat-files-paper", |app, ctx| selftest_chat::type_in(app, ctx, ThemeId::Paper, "look at @")),
         ("chat-file-chosen-ink", |app, ctx| selftest_chat::choose_second(app, ctx)),
@@ -77,7 +81,7 @@ fn scenes() -> VecDeque<Scene> {
                 version: "9.9.9".into(), url: String::new(), size: 1, sha256: String::new(), notes: notes.into(),
             }));
         }),
-        ("finder-ink", |app, ctx| { app.settings_open = false; app.run(ctx, Command::Finder); }),
+        ("finder-ink", |app, ctx| { app.settings_open = false; app.settings.theme = ThemeId::Ink; app.run(ctx, Command::Finder); }),
         ("finder-paper", |app, _| {
             app.settings.theme = ThemeId::Paper;
             if let Some(f) = &mut app.finder { f.query = "split".into(); }

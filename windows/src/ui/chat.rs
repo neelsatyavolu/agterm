@@ -57,7 +57,8 @@ pub struct Subject<'a> {
 /// What to do for the chat.
 pub enum Out {
     /// A message for the agent.
-    Say(String),
+    /// `written`: you wrote it, so it goes back in the box when it can't be delivered.
+    Say { text: String, written: bool },
     /// Keys for its terminal.
     Press(Vec<u8>),
     ShowTerminal,
@@ -277,7 +278,7 @@ impl Chat {
         let asking = prompt::is_visible(&lines());
         *self.problem.lock().unwrap() = asking.then(|| "answer the question first".to_string());
         if !asking {
-            out.push(Out::Say(std::mem::take(&mut self.draft).trim_end().to_string()));
+            out.push(Out::Say { text: std::mem::take(&mut self.draft).trim_end().to_string(), written: true });
             self.to_end = true;
         }
     }
@@ -434,8 +435,13 @@ impl Chat {
                 if let Some(usage) = s.usage.filter(|_| room > 620.0) {
                     // The plan's limits only where the line has room for them.
                     let details = usage.room_text().into_iter().take(if room > 900.0 { 3 } else { 1 });
-                    let parts = [usage.model.clone(), usage.cost_text()].into_iter().flatten().chain(details).collect::<Vec<_>>().join(" · ");
-                    ui.label(small(&parts, p.fg3()));
+                    let parts = usage.cost_text().into_iter().chain(details).collect::<Vec<_>>().join(" · ");
+                    if !parts.is_empty() {
+                        ui.label(small(&parts, p.fg3()));
+                    }
+                }
+                if room > 480.0 {
+                    model_menu(ui, s, out, p);
                 }
             });
         });
@@ -466,6 +472,36 @@ impl Chat {
             });
         });
     }
+}
+
+pub fn model_menu_id(tab: &str) -> egui::Id {
+    egui::Id::new(("agterm-model-menu", tab))
+}
+
+/// The model in use; clicking it lists the agent's models and effort levels.
+fn model_menu(ui: &mut Ui, s: &Subject, out: &mut Vec<Out>, p: &Palette) {
+    let name = s.usage.and_then(|u| u.model.as_deref()).unwrap_or("model");
+    let label = egui::Label::new(markdown::plain(&format!("{name} ▾"), 11.5, p.fg2())).sense(Sense::click());
+    let chip = ui.add(label).on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Model and effort");
+    let popup = model_menu_id(s.tab);
+    if chip.clicked() {
+        ui.memory_mut(|m| m.toggle_popup(popup));
+    }
+    egui::popup_above_or_below_widget(ui, popup, &chip, egui::AboveOrBelow::Above, egui::PopupCloseBehavior::CloseOnClick, |ui| {
+        ui.set_min_width(190.0);
+        let efforts = chat::controls::efforts(s.agent);
+        for (heading, choices) in [("Model", chat::controls::models(s.agent, s.home)), ("Effort", efforts)] {
+            if choices.is_empty() {
+                continue;
+            }
+            ui.label(egui::RichText::new(heading).size(11.0).color(p.fg3()));
+            for choice in choices {
+                if super::tabbar::menu_item(ui, &choice.title, "") {
+                    out.push(Out::Say { text: choice.command, written: false });
+                }
+            }
+        }
+    });
 }
 
 /// One answer as a row you can click.

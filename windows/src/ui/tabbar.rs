@@ -262,7 +262,7 @@ fn tab_menu(ui: &mut Ui, shown: &Shown, i: usize, tab: &Tab, actions: &mut Vec<A
 }
 
 /// A full-width menu row with its shortcut on the right.
-fn menu_item(ui: &mut Ui, label: &str, hint: &str) -> bool {
+pub(super) fn menu_item(ui: &mut Ui, label: &str, hint: &str) -> bool {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.0), Sense::click());
     let visuals = ui.visuals();
     if response.hovered() {

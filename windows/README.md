@@ -44,7 +44,8 @@ No administrator rights are needed. Settings and tabs are kept in `%APPDATA%\agt
 - **Chat view.** Ctrl+` shows a Claude Code, Codex or Grok tab as a conversation: messages, steps with their
   output and diffs, a card to answer permission prompts, and a box to write in, where `/` lists the agent's commands and `@` the folder's files. Nothing is sent while the agent is
   asking something, and a message that couldn't be delivered goes back in the box. Files dropped on it (or on a
-  terminal) go in as paths, and so does a pasted image, saved first. Below the box: the context used and what's left of your plan's limits.
+  terminal) go in as paths, and so does a pasted image, saved first. The line above the box shows the model (click it to switch model or effort),
+  the context used and your plan's limits.
 - **Hand off.** "Hand off to …" in the palette starts another agent in a new tab with this tab's conversation, saved
   in the repo's `.git/agterm/handoffs`.
 - **Updates.** agterm looks for a new version after launch and once a day, and installs it when you click.
@@ -135,7 +136,7 @@ touches your tabs. Options:
 - Cloud tabs, the phone app link, switching between several logins, worktrees, commit and pull request
   drafting, Ctrl+K command writing, the usage window and the
   Project Memory window.
-- In the Chat view: model and effort menus, and Antigravity and OpenCode conversations.
+- In the Chat view: Antigravity and OpenCode conversations.
 - `list_computers` and `run_on_computer`: a PC can run tasks for a Mac, but agents on it can't send them.
 - cursor-agent doesn't get agterm's MCP server.
 - No mouse reporting to programs (mouse selection always selects), no ligatures, no IME composing
