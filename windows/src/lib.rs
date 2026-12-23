@@ -34,3 +34,4 @@ pub mod teams;
 pub mod gitinfo;
 pub mod persist;
 pub mod ui;
+pub mod update;

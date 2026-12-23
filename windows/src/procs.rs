@@ -74,6 +74,14 @@ pub fn tab_processes(procs: &[Proc], shell: u32) -> TabProcesses {
     result
 }
 
+/// Whether a process with this id is running.
+pub fn is_running(pid: u32) -> bool {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+    let mut system = System::new();
+    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), true, ProcessRefreshKind::nothing());
+    system.process(Pid::from_u32(pid)).is_some_and(|p| p.status() != sysinfo::ProcessStatus::Zombie)
+}
+
 /// Every process on the machine, read with sysinfo.
 pub struct Snapshot {
     system: sysinfo::System,

@@ -18,6 +18,8 @@ fn main() -> eframe::Result<()> {
             std::env::set_var("AGTERM_STATE_DIR", std::path::Path::new(&dir).join("state"));
         }
     }
+    let args: Vec<String> = std::env::args().collect();
+    agterm_win::update::wait_for_old_version(&args);
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png")).ok();
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("agterm")

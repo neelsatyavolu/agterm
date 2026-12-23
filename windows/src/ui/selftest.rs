@@ -1,5 +1,5 @@
 //! `AGTERM_SELFTEST=<dir>`: opens tabs for the profiles in AGTERM_SELFTEST_PROFILES (ids, comma
-//! separated; default: every native profile and the first WSL distro), types a few checks into
+//! separated; default: every native profile; name a WSL distro to test in it), types a few checks into
 //! each, calls the consult socket, screenshots every tab in Ink and the first in Paper, writes
 //! report.json and quits. It uses a private state folder unless AGTERM_STATE_DIR is set.
 
@@ -54,11 +54,8 @@ impl SelfTest {
                 let wanted = std::env::var("AGTERM_SELFTEST_PROFILES").ok();
                 let ids: Vec<String> = match wanted {
                     Some(list) => list.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
-                    None => {
-                        let mut ids: Vec<String> = app.profiles.iter().filter(|p| p.wsl_distro().is_none()).map(|p| p.id.clone()).collect();
-                        ids.extend(app.profiles.iter().find(|p| p.wsl_distro().is_some()).map(|p| p.id.clone()));
-                        ids
-                    }
+                    // WSL distros only by name: they may be in use.
+                    None => app.profiles.iter().filter(|p| p.wsl_distro().is_none()).map(|p| p.id.clone()).collect(),
                 };
                 for id in ids {
                     app.new_tab(Some(&id));
