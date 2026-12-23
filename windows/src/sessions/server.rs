@@ -7,7 +7,7 @@ use crate::term::backend::SCROLLBACK;
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::term::{test::TermSize, Config, Term};
 use alacritty_terminal::vte::ansi::Processor;
-use interprocess::local_socket::{prelude::*, GenericFilePath, Stream};
+use interprocess::local_socket::{prelude::*, Stream};
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use std::collections::HashMap;
 use std::io::{BufReader, Read, Write};
@@ -186,7 +186,7 @@ impl Server {
             if let Some(dir) = std::path::Path::new(name).parent() {
                 std::fs::create_dir_all(dir)?;
             }
-            if Stream::connect(name.to_fs_name::<GenericFilePath>()?).is_ok() {
+            if Stream::connect(name.to_fs_name::<interprocess::local_socket::GenericFilePath>()?).is_ok() {
                 return Err(std::io::ErrorKind::AddrInUse.into());
             }
         }
