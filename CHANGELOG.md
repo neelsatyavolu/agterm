@@ -12,6 +12,7 @@
 - Added: On Windows, team sessions, project memory inside WSL tabs, and questions from your other computers to Codex and Grok tabs.
 - Added: agterm for Windows can run tasks for your Macs itself: Settings → "Let my Macs run tasks on this PC". It replaces agterm-worker.exe and keeps its pairing.
 - Fixed: A message from another agent, or from the Chat view's message box, no longer answers a permission prompt the agent is showing. The sender is told to try again, and your draft stays in the box.
+- Fixed: agterm no longer uses a full CPU core while a forked Claude Code conversation is open in a tab. It was reading the original conversation's subagent transcripts again every few seconds.
 - Fixed: Long messages between agents no longer arrive split into pieces.
 
 ## 1.5.1 — 2026-12-20

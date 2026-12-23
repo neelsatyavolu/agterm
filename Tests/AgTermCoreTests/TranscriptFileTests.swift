@@ -48,6 +48,20 @@ final class TranscriptFileTests: XCTestCase {
         XCTAssertEqual(end, UInt64(long.count * 2 + 9))
     }
 
+    /// A forked Claude session links to the original's subagent transcripts: the link's own size
+    /// would read as a file that got shorter, and start it over on every poll.
+    func testMeasuresTheFileALinkPointsTo() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("agent.jsonl"), link = dir.appendingPathComponent("link.jsonl")
+        try Data(repeating: 0x0A, count: 5000).write(to: file)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+        XCTAssertEqual(TranscriptFile.attributes(link.path)?[.size] as? UInt64, 5000)
+        XCTAssertEqual(TranscriptFile.attributes(link.path)?[.size] as? UInt64, TranscriptFile.read(link.path, from: 0) { _ in })
+        XCTAssertNil(TranscriptFile.attributes(dir.appendingPathComponent("none").path))
+    }
+
     func testMissingFileIsNil() {
         XCTAssertNil(TranscriptFile.read(url.path, from: 0) { _ in })
     }

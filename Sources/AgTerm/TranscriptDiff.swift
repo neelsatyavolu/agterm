@@ -82,7 +82,7 @@ final class TranscriptDiff {
     func claudeTitle(sessionID: String, completion: @escaping (String?) -> Void) {
         run(key: "claude-title:" + sessionID, completion: completion) {
             guard let file = self.claudeFile(sessionID),
-                  let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? UInt64 else { return nil }
+                  let size = TranscriptFile.attributes(file.path)?[.size] as? UInt64 else { return nil }
             self.lock.lock()
             var scan = self.titles[file.path]
             self.lock.unlock()
@@ -118,7 +118,7 @@ final class TranscriptDiff {
     func codexTitle(cwd: String, since start: Date, completion: @escaping (String?) -> Void) {
         run(key: "codex-title:" + cwd, completion: completion) {
             guard let file = Self.codexRollout(cwd: cwd, since: start),
-                  let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? UInt64 else { return nil }
+                  let size = TranscriptFile.attributes(file.path)?[.size] as? UInt64 else { return nil }
             let threadName = self.threadName(of: file)
             self.lock.lock()
             var scan = self.codexTitles[file.path]
@@ -140,7 +140,7 @@ final class TranscriptDiff {
     private func threadName(of rollout: URL) -> String? {
         guard let range = rollout.path.range(of: "/sessions/", options: .backwards) else { return nil }
         let index = String(rollout.path[..<range.lowerBound]) + "/session_index.jsonl"
-        guard let size = (try? FileManager.default.attributesOfItem(atPath: index))?[.size] as? UInt64 else { return nil }
+        guard let size = TranscriptFile.attributes(index)?[.size] as? UInt64 else { return nil }
         lock.lock()
         var cached = threadNames[index]
         lock.unlock()
@@ -168,7 +168,7 @@ final class TranscriptDiff {
 
     private func events(_ file: URL, parser makeParser: () -> any TranscriptLineParser) -> [UsageEvent]? {
         // Not URL.resourceValues: it caches on the URL, and cached URLs are reused.
-        guard let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? UInt64 else { return nil }
+        guard let size = TranscriptFile.attributes(file.path)?[.size] as? UInt64 else { return nil }
         lock.lock()
         var tail = tails[file.path]
         lock.unlock()

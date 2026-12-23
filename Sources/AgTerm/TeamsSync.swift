@@ -83,7 +83,7 @@ final class TeamsSync {
             // Per file, so URLs and strings made while reading are freed as it goes.
             autoreleasepool {
                 // Not URL.resourceValues: it caches on the URL.
-                guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
+                guard let attributes = TranscriptFile.attributes(file.path),
                       let modified = attributes[.modificationDate] as? Date, modified >= cutoff,
                       let size = attributes[.size] as? UInt64 else { return }
                 var tail = memory.tails[file.path]

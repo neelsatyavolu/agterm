@@ -3,6 +3,12 @@ import Foundation
 /// Reads what an agent appended to its transcript since the last read, a few MB at a time, so a
 /// long transcript is never held in memory whole and a growing one is never read from the start.
 public enum TranscriptFile {
+    /// The file's attributes, or those of the file it links to. `attributesOfItem` describes a link
+    /// itself, and a forked Claude session's subagent transcripts are links to the original's.
+    public static func attributes(_ path: String) -> [FileAttributeKey: Any]? {
+        try? FileManager.default.attributesOfItem(atPath: URL(fileURLWithPath: path).resolvingSymlinksInPath().path)
+    }
+
     /// Calls `line` with each complete line from `offset` on (without its newline or a trailing
     /// `\r`) and returns the offset just past the last one. A trailing partial line is left for
     /// the next read. Nil when the file can't be opened or read.

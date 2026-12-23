@@ -104,7 +104,7 @@ final class TranscriptFollower: @unchecked Sendable {
             }
         }
         if target.agent == .agy { return refreshAgy() }
-        guard let path, let attributes = try? FileManager.default.attributesOfItem(atPath: path.path),
+        guard let path, let attributes = TranscriptFile.attributes(path.path),
               let fileSize = attributes[.size] as? UInt64 else { return false }
         let fileDate = attributes[.modificationDate] as? Date
         if fileSize == size, fileDate == modified { return false }

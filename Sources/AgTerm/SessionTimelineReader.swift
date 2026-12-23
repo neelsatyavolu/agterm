@@ -66,7 +66,7 @@ final class SessionTimelineReader {
     /// Feeds the bytes added to `file` since the last read; starts over if it got shorter.
     private func tail<P: SessionTimelineFeed>(_ file: URL, _ make: () -> P) -> P? {
         // Not URL.resourceValues: it caches on the URL.
-        guard let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? UInt64 else { return nil }
+        guard let size = TranscriptFile.attributes(file.path)?[.size] as? UInt64 else { return nil }
         let known = tails[file.path]
         if let known, known.offset == size, let feed = known.feed as? P { return feed }
         var offset: UInt64 = 0
