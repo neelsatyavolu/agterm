@@ -93,6 +93,13 @@ pub fn choose_second(app: &mut App, ctx: &egui::Context) {
     ctx.request_repaint();
 }
 
+/// Drops a file whose name has a space after the message so far.
+pub fn drop_file(app: &mut App, ctx: &egui::Context) {
+    let path = std::env::temp_dir().join("a screenshot.png");
+    app.dropping.push(egui::DroppedFile { path: Some(path), ..Default::default() });
+    ctx.request_repaint();
+}
+
 pub fn send(app: &mut App, ctx: &egui::Context) {
     send_to(app, ctx, 1, SAID);
 }

@@ -18,6 +18,7 @@ pub mod selftest_chat;
 pub mod selftest_persist;
 pub mod selftest_script;
 pub mod selftest_teams;
+mod drops;
 pub mod services;
 pub mod settings;
 pub mod style;
@@ -33,6 +34,10 @@ use alacritty_terminal::term::TermMode;
 pub fn clipboard_paste(_ctx: &egui::Context, term: &Terminal) {
     let text = arboard::Clipboard::new().and_then(|mut c| c.get_text());
     if let Ok(text) = text {
-        term.type_bytes(input::paste_bytes(&text, term.mode().contains(TermMode::BRACKETED_PASTE)));
+        paste(term, &text);
     }
+}
+
+pub fn paste(term: &Terminal, text: &str) {
+    term.type_bytes(input::paste_bytes(text, term.mode().contains(TermMode::BRACKETED_PASTE)));
 }

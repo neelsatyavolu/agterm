@@ -7,7 +7,7 @@ use crate::term::backend::SCROLLBACK;
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::term::{test::TermSize, Config, Term};
 use alacritty_terminal::vte::ansi::Processor;
-use interprocess::local_socket::{prelude::*, GenericFilePath, ListenerOptions, Stream};
+use interprocess::local_socket::{prelude::*, GenericFilePath, Stream};
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use std::collections::HashMap;
 use std::io::{BufReader, Read, Write};
@@ -190,12 +190,7 @@ impl Server {
                 return Err(std::io::ErrorKind::AddrInUse.into());
             }
         }
-        let listener = ListenerOptions::new().name(name.to_fs_name::<GenericFilePath>()?).try_overwrite(true).create_sync()?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(name, std::fs::Permissions::from_mode(0o600))?;
-        }
+        let listener = crate::pipe::listen(name)?;
         let server = Arc::new(Server { sessions: Mutex::default(), connections: AtomicUsize::new(0), last_used: Mutex::new(Instant::now()) });
         let accepting = server.clone();
         std::thread::spawn(move || {

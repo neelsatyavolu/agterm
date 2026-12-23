@@ -234,9 +234,23 @@ impl Chat {
 
     /// Puts text in the message box with the caret at its end.
     fn fill(&mut self, ctx: &egui::Context, s: &Subject, text: String) {
-        let end = egui::text::CCursor::new(text.chars().count());
+        let end = text.chars().count();
         self.draft = text;
-        let id = composer_id(s.tab);
+        self.put_caret(ctx, s.tab, end);
+    }
+
+    /// Adds text to the message at the caret.
+    pub fn insert(&mut self, ctx: &egui::Context, tab: &str, text: &str) {
+        let caret = egui::TextEdit::load_state(ctx, composer_id(tab)).and_then(|t| t.cursor.char_range()).map(|r| r.primary.index);
+        let caret = caret.unwrap_or(usize::MAX).min(self.draft.chars().count());
+        let at = self.draft.char_indices().nth(caret).map_or(self.draft.len(), |(i, _)| i);
+        self.draft.insert_str(at, text);
+        self.put_caret(ctx, tab, caret + text.chars().count());
+    }
+
+    fn put_caret(&self, ctx: &egui::Context, tab: &str, at: usize) {
+        let end = egui::text::CCursor::new(at);
+        let id = composer_id(tab);
         let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
         state.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
         state.store(ctx, id);

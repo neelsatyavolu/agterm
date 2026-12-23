@@ -39,6 +39,9 @@ pub struct App {
     /// The agents installed on this PC, for the new-tab menu.
     pub(crate) agents: Vec<&'static AgentKind>,
     pub(crate) selftest: Option<SelfTest>,
+    drops: super::drops::Drops,
+    /// Files the self-test drops on the window at the next frame.
+    pub(crate) dropping: Vec<egui::DroppedFile>,
     /// Keys the self-test presses at the next frame.
     pub(crate) presses: Vec<egui::Event>,
     pressed_frames: usize,
@@ -84,7 +87,9 @@ impl App {
             search: None,
             agents,
             selftest,
+            dropping: Vec::new(),
             presses: Vec::new(),
+            drops: Default::default(),
             pressed_frames: 0,
             strip: tabbar::Strip::default(),
             changes: changes::Panel::default(),
@@ -425,6 +430,18 @@ impl App {
         self.settings.show_changes = panel.show(ctx, |ui| self.changes.show(ui, &subject, p, &self.repaint)).inner;
     }
 
+    /// Puts dropped files and pasted images into the tab as paths.
+    fn take_drops(&mut self, ctx: &egui::Context) {
+        let paths = self.drops.take(ctx, &std::env::temp_dir().join("agterm-images"));
+        let typing = self.typing_in_terminal();
+        let Some(tab) = self.tabs.get_mut(self.selected).filter(|_| typing && !paths.is_empty()) else { return };
+        let text = super::drops::typed(&paths, tab.profile.wsl_distro().is_some());
+        match &mut tab.chat {
+            Some(chat) => chat.insert(ctx, &tab.id, &text),
+            None => super::paste(&tab.term, &text),
+        }
+    }
+
     /// Problems agterm ran into, until you dismiss them.
     fn problems(&mut self, ctx: &egui::Context) {
         let p = palette(self.settings.theme);
@@ -446,6 +463,7 @@ impl App {
 
 impl eframe::App for App {
     fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
+        input.dropped_files.append(&mut self.dropping);
         // Once what they're for has the keyboard.
         if self.pressed_frames > 2 {
             input.events.append(&mut self.presses);
@@ -483,6 +501,7 @@ impl eframe::App for App {
         for command in keys::handle(ctx, self.tabs.get(self.selected).map(|t| &t.term), self.typing_in_terminal() && !self.in_chat(), split) {
             self.run(ctx, command);
         }
+        self.take_drops(ctx);
         if self.last_refresh.elapsed() >= Duration::from_millis(500) {
             self.last_refresh = Instant::now();
             self.refresh();

@@ -17,6 +17,7 @@ pub mod iso;
 pub mod prices;
 pub mod usage;
 pub mod paths;
+pub mod pipe;
 pub mod profiles;
 pub mod prompt;
 pub mod rpc;
