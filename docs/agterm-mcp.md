@@ -38,6 +38,9 @@ from its own tab with `open_tab`, so it can't answer another agent's permission 
 most 12 opened tabs at a time. A message from `send_message` isn't typed while the receiving agent is asking its
 user something, because Enter would pick an answer; the sender gets an error and can try again.
 
+That rule keeps well-behaved agents out of each other's way. It isn't a security boundary: the socket trusts the
+tab id a caller gives, and any program running as you can reach it, or your terminals, without this server.
+
 ## How it reaches the app
 
 The server connects to `AGTERM_TEAM_SOCK` (a Unix socket on macOS, a named pipe on Windows) and sends
