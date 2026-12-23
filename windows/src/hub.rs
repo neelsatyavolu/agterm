@@ -1,6 +1,7 @@
 //! What the UI shares with the socket server and the My machines client: a snapshot of every
 //! tab (refreshed by the UI twice a second) and a way to type into a tab from any thread.
 
+use crate::procs::is_running;
 use crate::term::input::paste_bytes;
 use crate::wire::Status;
 use std::collections::HashMap;
@@ -52,6 +53,8 @@ pub struct TabInfo {
     pub branch: Option<String>,
     /// Every process in the tab (native tabs), for matching a consult call's callerPid.
     pub pids: Vec<u32>,
+    /// The agent's own processes (native tabs).
+    pub agent_pids: Vec<u32>,
     pub last_output: Option<i64>,
     pub usage: Option<crate::usage::Usage>,
 }
@@ -180,7 +183,8 @@ impl Hub {
             start
         };
         std::thread::sleep(start.saturating_duration_since(Instant::now()));
-        let still_there = || self.tab(tab_id).and_then(|t| t.agent).as_deref() == Some(agent.as_str());
+        // The snapshot can be a second old: without its agent, the text would run at the shell's prompt.
+        let still_there = || self.tab(tab_id).is_some_and(|t| t.agent.as_deref() == Some(agent.as_str()) && (t.agent_pids.is_empty() || t.agent_pids.iter().any(|p| is_running(*p))));
         let link = self.link(tab_id).ok_or_else(gone)?;
         if !still_there() {
             return Err(gone());
@@ -240,6 +244,16 @@ mod tests {
         let before = typed.lock().unwrap().len();
         assert!(hub.deliver("a", "x").unwrap_err().contains("asking its user"));
         assert_eq!(typed.lock().unwrap().len(), before);
+        // Its process ended, but the window hasn't noticed yet.
+        asks.store(false, Ordering::SeqCst);
+        let mut child = std::process::Command::new(if cfg!(windows) { "whoami" } else { "true" }).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let ended = child.id();
+        child.wait().unwrap();
+        let link = hub.link("a").unwrap();
+        hub.update(vec![TabInfo { agent_pids: vec![ended], ..tab("a", Some("claude"), &[]) }], HashMap::from([("a".to_string(), link.clone())]));
+        assert_eq!(hub.deliver("a", "x").unwrap_err(), "That tab's agent has exited.");
+        hub.update(vec![TabInfo { agent_pids: vec![std::process::id()], ..tab("a", Some("claude"), &[]) }], HashMap::from([("a".to_string(), link)]));
+        hub.deliver("a", "x").unwrap();
         hub.update(vec![tab("a", None, &[])], HashMap::new());
         assert_eq!(hub.deliver("a", "x").unwrap_err(), "That tab's agent has exited.");
     }

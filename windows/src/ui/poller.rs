@@ -20,6 +20,7 @@ pub struct Watch {
 pub struct Detected {
     pub agent: Option<&'static str>,
     pub pids: Vec<u32>,
+    pub agent_pids: Vec<u32>,
     pub cwd: Option<String>,
     pub conversation: Option<String>,
     pub busy: Option<bool>,
@@ -73,6 +74,7 @@ impl Poller {
                             found.insert(w.tab_id.clone(), Detected {
                                 agent: t.agent,
                                 pids: vec![],
+                                agent_pids: vec![],
                                 branch: t.cwd.as_deref().and_then(|c| gitinfo::branch(&readable_path(c, Some(distro)))),
                                 cwd: t.cwd,
                                 conversation: t.claude_session.as_ref().map(|s| s.0.clone()),
@@ -107,6 +109,7 @@ fn native(all: &[procs::Proc], shell: u32) -> Detected {
         running: tab.agent.is_some().then(|| Running { argv: tab.agent_argv, cwd: tab.cwd.clone().unwrap_or_default(), start: tab.agent_start }),
         cwd: tab.cwd,
         pids: tab.pids,
+        agent_pids: tab.agent_pids,
         conversation,
         busy: session.and_then(|s| s.1),
         home,

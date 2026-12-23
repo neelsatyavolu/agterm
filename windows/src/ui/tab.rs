@@ -37,6 +37,7 @@ pub struct Tab {
     pub cwd: Option<String>,
     pub branch: Option<String>,
     pub pids: Vec<u32>,
+    pub agent_pids: Vec<u32>,
     pub running: Option<crate::conversations::Running>,
     /// Where its agent keeps its conversations.
     pub home: PathBuf,
@@ -93,6 +94,7 @@ impl Tab {
             cwd,
             branch: None,
             pids: Vec::new(),
+            agent_pids: Vec::new(),
             running: None,
             home: PathBuf::new(),
             facts: Facts::default(),
@@ -136,6 +138,7 @@ impl Tab {
             self.conversation = d.conversation.clone().or_else(|| self.facts.conversation.clone().filter(|_| d.agent.is_some() && d.agent != Some("claude")));
             self.signals.agent_busy = d.busy;
             self.pids = d.pids.clone();
+            self.agent_pids = d.agent_pids.clone();
             if d.cwd.is_some() {
                 self.cwd = d.cwd.clone();
             }
@@ -167,6 +170,7 @@ impl Tab {
             wsl_distro: self.profile.wsl_distro().map(String::from),
             branch: self.branch.clone(),
             pids: self.pids.clone(),
+            agent_pids: self.agent_pids.clone(),
             usage: self.facts.usage.clone(),
             last_output: self.term.last_output.map(|t| crate::iso::now() - t.elapsed().as_secs() as i64),
         }
