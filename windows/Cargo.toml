@@ -40,6 +40,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 arboard = { version = "3", default-features = false, features = ["image-data"] }
 ed25519-dalek = "2"
 base64 = "0.22"
+tar = "0.4"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 pulldown-cmark = { version = "0.13.6", default-features = false }
 

@@ -6,6 +6,7 @@ pub mod changes;
 pub mod chat;
 mod chat_menu;
 pub mod chat_rows;
+pub mod computers;
 pub mod facts;
 pub mod finder;
 pub mod icons;

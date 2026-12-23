@@ -144,12 +144,13 @@ impl Write for Call<'_> {
         if data.is_empty() {
             return Ok(0); // an empty frame would end the input
         }
+        // It may stop reading early (tar does, at the archive's end); `finish` says how it went.
+        if self.status.is_some() {
+            return Ok(data.len());
+        }
         let piece = &data[..data.len().min(CHUNK)];
         self.stream.write_all(&encode(&Message::Input(piece.to_vec())))?;
         while self.status.is_none() && self.take()? {}
-        if self.status.is_some() {
-            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "the command ended before it read everything"));
-        }
         Ok(piece.len())
     }
 

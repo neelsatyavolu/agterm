@@ -70,7 +70,11 @@ fn scenes() -> VecDeque<Scene> {
         ("settings-general-paper", |app, _| { app.selected = 0; app.settings.show_changes = false; settings_page(app, Page::General); }),
         ("settings-appearance-paper", |app, _| settings_page(app, Page::Appearance)),
         ("settings-agents-ink", |app, _| { app.settings.theme = ThemeId::Ink; settings_page(app, Page::Agents); }),
-        ("settings-computers-ink", |app, _| settings_page(app, Page::Computers)),
+        ("settings-computers-ink", |app, _| {
+            let pairing = agterm_worker::config::Pairing { addresses: vec![], host: "studio.local".into(), name: "Mac Studio".into(), port: 47820, secret: agterm_worker::crypto::new_secret(), system: String::new() };
+            app.computers.borrow_mut().add(&agterm_worker::config::code(&pairing));
+            settings_page(app, Page::Computers);
+        }),
         ("settings-computers-paper", |app, _| app.settings.theme = ThemeId::Paper),
         // Starts the worker in this run's own folder and port; `finish` stops it.
         ("settings-tasks-on-ink", |app, _| { app.settings.run_tasks = true; app.services.tasks.turn(true); }),

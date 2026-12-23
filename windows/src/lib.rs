@@ -21,6 +21,7 @@ pub mod paths;
 pub mod pipe;
 pub mod profiles;
 pub mod prompt;
+pub mod remote;
 pub mod rpc;
 pub mod status;
 pub mod term;

@@ -16,8 +16,9 @@ pub fn install(exec: &Path, bin: &Path) -> std::io::Result<Vec<PathBuf>> {
     std::fs::create_dir_all(bin)?;
     let source = std::fs::metadata(exec)?;
     let mut written = Vec::new();
-    // agterm-exec under its own name starts the other agents with a first prompt.
-    let own: &[&str] = &["agterm-exec"];
+    // agterm-exec under its own name starts the other agents with a first prompt; as agterm-remote
+    // it runs commands on paired computers.
+    let own: &[&str] = &["agterm-exec", crate::remote::PROGRAM];
     let commands = mcp::SUPPORTED.iter().map(|agent| crate::agents::named(agent).map(|k| k.commands).unwrap_or(&[])).chain([own]);
     for commands in commands {
         for command in commands {

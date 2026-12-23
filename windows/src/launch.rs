@@ -21,6 +21,8 @@ pub struct Context {
     pub memory_env: BTreeMap<String, String>,
     /// Server names the user already configured for this agent.
     pub configured: Vec<String>,
+    /// Paired computers `agterm-remote` reaches: name, and whether it's a Windows PC.
+    pub computers: Vec<(String, bool)>,
     /// The real CLI is a .cmd/.bat file, which can't take arguments with line breaks.
     pub batch: bool,
 }
@@ -38,6 +40,9 @@ pub fn server(ctx: &Context) -> Option<Server> {
         env.extend(project.env(&format!("agterm-{}", ctx.tab_id)));
     }
     env.extend(ctx.memory_env.clone());
+    if !ctx.computers.is_empty() {
+        env.insert("AGTERM_COMPUTERS".into(), "1".into());
+    }
     Some(Server { name: agterm_mcp::server_name(&ctx.configured).into(), command: node.clone(), args: vec![bundle.clone()], env })
 }
 
@@ -49,7 +54,8 @@ fn instructions(server: &Server, ctx: &Context) -> String {
         Some(_) => Some(Saved::Unread),
         None => (!ctx.memory_env.is_empty()).then_some(Saved::Unread),
     };
-    let text = agterm_mcp::instructions(&server.name, memory.as_ref(), &ctx.configured);
+    let mut text = agterm_mcp::instructions(&server.name, memory.as_ref(), &ctx.configured);
+    text += &agterm_mcp::computers(&ctx.computers);
     if ctx.batch { text.split_whitespace().collect::<Vec<_>>().join(" ") } else { text }
 }
 
@@ -98,6 +104,15 @@ mod tests {
         assert_eq!(&p.args[4..], ["-p", "hi"]);
         // cmd.exe takes 8,191 characters at most, quotes doubled.
         assert!(p.args.iter().map(|a| a.len() + a.matches('"').count() + 3).sum::<usize>() < 7_500);
+    }
+
+    #[test]
+    fn paired_computers_turn_the_tools_on() {
+        let p = plan("claude", &[], &ctx(), |_| None).unwrap();
+        assert!(!p.args.concat().contains("AGTERM_COMPUTERS") && !p.args.concat().contains("run_on_computer"));
+        let c = Context { computers: vec![("Studio".into(), false), ("Tower".into(), true)], ..ctx() };
+        let text = plan("claude", &[], &c, |_| None).unwrap().args.concat();
+        assert!(text.contains(r#""AGTERM_COMPUTERS":"1""#) && text.contains("\"Studio\" (Mac), \"Tower\" (Windows PC)"));
     }
 
     #[test]

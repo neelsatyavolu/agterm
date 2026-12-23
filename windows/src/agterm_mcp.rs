@@ -90,6 +90,19 @@ pub fn instructions(server: &str, memory: Option<&Saved>, configured: &[String])
     text
 }
 
+/// What agents are told of the paired computers; "" with none.
+pub fn computers(paired: &[(String, bool)]) -> String {
+    if paired.is_empty() {
+        return String::new();
+    }
+    let names: Vec<String> = paired.iter().map(|(name, windows)| format!("\"{name}\" ({})", if *windows { "Windows PC" } else { "Mac" })).collect();
+    format!("\n\n### Other computers
+The user paired {} for running commands. Use `run_on_computer` (in a shell, `agterm-remote run -- \"<command>\"`) for
+full builds, test suites and other heavy work, or what needs that system. It runs in a copy of this project there, without
+git-ignored files, so install dependencies in the command. A Mac runs its login shell, a PC PowerShell; `list_computers`
+says which and whether each answers.", names.join(", "))
+}
+
 /// How an agent takes its first prompt, or None when agterm doesn't know.
 pub fn prompt_args(agent: &str, prompt: &str) -> Option<Vec<String>> {
     let prompt = prompt.to_string();

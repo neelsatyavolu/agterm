@@ -31,6 +31,7 @@ pub struct App {
     pub(crate) renaming: Option<(usize, String)>,
     pub(crate) settings_open: bool,
     pub(crate) settings_page: settings::Page,
+    pub(crate) computers: std::cell::RefCell<super::computers::Computers>,
     pub(crate) splits: Vec<Node>,
     /// Closed tabs, oldest first, to reopen.
     pub(crate) closed: Vec<SavedTab>,
@@ -85,6 +86,7 @@ impl App {
             renaming: None,
             settings_open: false,
             settings_page: settings::Page::General,
+            computers: std::cell::RefCell::new(super::computers::Computers::load(crate::remote::computers::file())),
             splits: Vec::new(),
             closed: Vec::new(),
             finder: None,
@@ -258,6 +260,7 @@ impl App {
             wsl_node: self.services.machines.wsl_node.lock().unwrap().iter().map(|(k, v)| (k.clone(), *v)).collect(),
             update: self.services.updater.state(),
             tasks: &self.services.tasks,
+            computers: &self.computers,
         };
         let mut actions = Vec::new();
         self.settings_open = settings::show(ctx, &mut self.settings_page, &mut self.settings, p, facts, &mut actions);

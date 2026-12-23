@@ -5,6 +5,7 @@
 //! (Exe copies, not .cmd scripts: a batch file would ask "Terminate batch job (Y/N)?" on every
 //! Ctrl+C the agent is sent, and can't pass JSON arguments safely.)
 
+use crate::remote::{self, computers};
 use crate::{agents, agterm_mcp, launch, memory, mcp, node, paths};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -12,6 +13,9 @@ use std::process::Command;
 /// Runs the wrapper; returns the exit code.
 pub fn run(argv0: &str, mut args: Vec<String>) -> i32 {
     let mut agent = agents::program_stem(argv0);
+    if agent == remote::PROGRAM {
+        return remote::run(&args);
+    }
     if agent == "agterm-exec" {
         if args.is_empty() {
             eprintln!("usage: agterm-exec <agent> [arguments…]");
@@ -77,6 +81,7 @@ fn context(agent: &str, batch: bool) -> launch::Context {
         memory: if want_memory { memory::project(&cwd, &paths::projects_dir(), |d| d.join(".git").exists()) } else { None },
         memory_env: Default::default(),
         configured: configured_servers(agent, &cwd),
+        computers: computers::load(&computers::file()).into_iter().map(|c| (c.name.clone(), computers::is_windows(&c))).collect(),
         batch,
     }
 }

@@ -2,6 +2,7 @@
 //! like the Mac app's Settings window.
 
 use super::icons::{self, Icon};
+use super::computers::Computers;
 use super::tasks::Tasks;
 use crate::teams::sessions::State as TeamState;
 use crate::persist::{Settings, DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE};
@@ -51,6 +52,7 @@ pub struct Facts<'a> {
     pub wsl_node: Vec<(String, bool)>,
     pub update: UpdateState,
     pub tasks: &'a Tasks,
+    pub computers: &'a std::cell::RefCell<Computers>,
 }
 
 pub enum Action {
@@ -314,6 +316,13 @@ fn computers(ui: &mut Ui, settings: &mut Settings, p: &Palette, facts: &Facts, a
     }
     if let Some(error) = &tasks.error {
         problem(ui, p, error);
+    }
+    ui.add_space(6.0);
+    heading(ui, "Send tasks to other computers");
+    let error = facts.computers.borrow_mut().show(ui, p);
+    note(ui, p, "Agents here can run builds and tests on these with agterm-remote, in a copy of the project. The code is in the other computer's agterm Settings, where it lets your Macs run tasks on it. New tabs' agents are told about it.");
+    if let Some(error) = error {
+        problem(ui, p, &error);
     }
 }
 
