@@ -231,6 +231,7 @@ impl App {
             profiles: &self.profiles,
             teams: self.services.account.state(),
             teams_error: self.services.account.last_error.lock().unwrap().clone(),
+            team: self.services.team.state(),
             node: self.services.node.as_ref().map(|n| n.display().to_string()),
             bundle: self.services.bundle,
             wsl_node: self.services.machines.wsl_node.lock().unwrap().iter().map(|(k, v)| (k.clone(), *v)).collect(),
@@ -256,6 +257,11 @@ impl App {
                 });
             }
             Action::CancelLinking => self.services.account.cancel_linking(),
+            Action::Team(team) => {
+                self.services.team.choose(&team);
+                self.settings.team = Some(team);
+            }
+            Action::ShareWithTeam { enabled, messages } => self.services.team.share(enabled, messages),
             Action::SignOut => self.services.account.sign_out(),
             Action::CheckForUpdates => self.services.updater.check_in_background(),
             Action::InstallUpdate(release) => self.services.updater.install(release),

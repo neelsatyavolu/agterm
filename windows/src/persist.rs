@@ -38,6 +38,9 @@ pub struct Settings {
     /// Tabs keep running when agterm quits (sessions/).
     #[serde(default = "yes")]
     pub keep_running: bool,
+    /// The team whose agents yours share with, when you're in several.
+    #[serde(default)]
+    pub team: Option<String>,
     /// The changes panel is open.
     #[serde(default)]
     pub show_changes: bool,
@@ -64,6 +67,7 @@ impl Default for Settings {
             notify_complete: true,
             notify_sound: true,
             keep_running: true,
+            team: None,
             show_changes: false,
             check_updates: true,
             run_tasks: false,

@@ -65,7 +65,12 @@ mod tests {
         assert!(first.is_some());
         assert!(lock(dir.path()).unwrap().is_none());
         drop(first);
-        assert!(lock(dir.path()).unwrap().is_some());
+        // A process another test is starting may hold a copy of the file for a moment (macOS).
+        let deadline = Instant::now() + QUITTING;
+        while lock(dir.path()).unwrap().is_none() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]

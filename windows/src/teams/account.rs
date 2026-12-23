@@ -33,6 +33,9 @@ fn keyring_entry() -> Option<keyring::Entry> {
 }
 
 pub fn token() -> Option<String> {
+    if crate::ui::selftest_teams::STAND_IN.get().is_some() {
+        return Some("selftest".into());
+    }
     keyring_entry()?.get_password().ok().filter(|t| !t.is_empty())
 }
 

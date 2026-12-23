@@ -21,6 +21,9 @@ fn main() -> eframe::Result<()> {
         if std::env::var_os("AGTERM_STATE_DIR").is_none() {
             std::env::set_var("AGTERM_STATE_DIR", std::path::Path::new(&dir).join("state"));
         }
+        if std::env::var_os("AGTERM_PERSIST_CHECK").is_none() {
+            agterm_win::ui::selftest_teams::StandIn::start();
+        }
     }
     if let Some(status) = agterm_win::sessions::run_if_asked(&args) {
         std::process::exit(status);

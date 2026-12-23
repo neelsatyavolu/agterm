@@ -1,5 +1,5 @@
 //! Everything started once at launch besides the window: the agent wrappers and WSL scripts,
-//! the local socket for agents, the tab poller, the Teams account and My machines.
+//! the local socket for agents, the tab poller, the Teams account, My machines and team sessions.
 
 use super::facts::FactFinder;
 use super::poller::Poller;
@@ -13,6 +13,7 @@ use crate::profiles::Profile;
 use crate::shims::{self, TabSetup};
 use crate::teams::account::Account;
 use crate::teams::machines::Machines;
+use crate::teams::sessions::TeamSessions;
 use crate::update::Updater;
 use crate::wsl::scripts::{self, WindowsServer};
 use crate::{answer, node, paths, rpc};
@@ -25,6 +26,7 @@ pub struct Services {
     pub facts: Arc<FactFinder>,
     pub account: Arc<Account>,
     pub machines: Arc<Machines>,
+    pub team: Arc<TeamSessions>,
     pub notifier: Notifier,
     pub updater: Arc<Updater>,
     pub tasks: Tasks,
@@ -83,7 +85,8 @@ pub fn start(repaint: Arc<dyn Fn() + Send + Sync>, settings: &Settings, profiles
     let account = Account::load(settings.teams_name.clone(), settings.teams_email.clone());
     let machines = Machines::new(account.clone(), hub.clone(), node.clone(), settings.connect_machines);
     machines.start();
-    let handlers = Arc::new(Handlers { hub: hub.clone(), board: BoardFile::new(paths::board_file()), machines: Some(machines.clone()) });
+    let team = TeamSessions::start(machines.clone(), hub.clone(), settings.team.clone(), repaint.clone());
+    let handlers = Arc::new(Handlers { hub: hub.clone(), board: BoardFile::new(paths::board_file()), machines: Some(machines.clone()), team: Some(team.clone()) });
     let handler: rpc::Handler = Arc::new(move |method, params| handlers.serve(method, params));
     if let Err(e) = rpc::serve(&setup.socket, handler) {
         problems.push(format!("Couldn't open agterm's socket {}: {e}", setup.socket));
@@ -93,5 +96,5 @@ pub fn start(repaint: Arc<dyn Fn() + Send + Sync>, settings: &Settings, profiles
     let tasks = Tasks::start(settings.run_tasks, repaint.clone());
     let facts = FactFinder::start(repaint.clone());
     let poller = Poller::start(repaint);
-    Services { hub, poller, facts, account, machines, notifier, updater, tasks, setup, node, bundle: bundle.is_some(), problems }
+    Services { hub, poller, facts, account, machines, team, notifier, updater, tasks, setup, node, bundle: bundle.is_some(), problems }
 }

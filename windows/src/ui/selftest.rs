@@ -50,6 +50,7 @@ fn scenes() -> VecDeque<Scene> {
         ("settings-appearance-paper", |app, _| settings_page(app, Page::Appearance)),
         ("settings-agents-ink", |app, _| { app.settings.theme = ThemeId::Ink; settings_page(app, Page::Agents); }),
         ("settings-computers-ink", |app, _| settings_page(app, Page::Computers)),
+        ("settings-computers-paper", |app, _| app.settings.theme = ThemeId::Paper),
         // Starts the worker in this run's own folder and port; `finish` stops it.
         ("settings-tasks-on-ink", |app, _| { app.settings.run_tasks = true; app.services.tasks.turn(true); }),
         ("settings-update-ink", |app, _| {
@@ -250,6 +251,7 @@ impl SelfTest {
             "wsl_node": *app.services.machines.wsl_node.lock().unwrap(),
             "bin": std::fs::read_dir(&app.services.setup.bin).map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>()).unwrap_or_default(),
             "tasks": {"running": tasks.running, "code": tasks.code.is_some(), "error": tasks.error},
+            "teams_calls": super::selftest_teams::STAND_IN.get().map(|s| s.calls()),
             "problems": app.services.problems,
         });
         crate::worker::disable();

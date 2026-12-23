@@ -3,6 +3,7 @@
 
 use super::icons::{self, Icon};
 use super::tasks::Tasks;
+use crate::teams::sessions::State as TeamState;
 use crate::persist::{Settings, DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE};
 use crate::profiles::Profile;
 use crate::teams::account::State;
@@ -44,6 +45,7 @@ pub struct Facts<'a> {
     pub profiles: &'a [Profile],
     pub teams: State,
     pub teams_error: Option<String>,
+    pub team: TeamState,
     pub node: Option<String>,
     pub bundle: bool,
     pub wsl_node: Vec<(String, bool)>,
@@ -55,6 +57,8 @@ pub enum Action {
     SignIn,
     CancelLinking,
     SignOut,
+    Team(String),
+    ShareWithTeam { enabled: bool, messages: bool },
     CheckForUpdates,
     InstallUpdate(Release),
     RunTasks(bool),
@@ -281,6 +285,9 @@ fn computers(ui: &mut Ui, settings: &mut Settings, p: &Palette, facts: &Facts, a
         ui.checkbox(&mut settings.connect_machines, "Connect my other computers");
     });
     note(ui, p, "Agents here and on your computers signed in to the same account can see, ask and message each other.");
+    if matches!(facts.teams, State::SignedIn { .. }) {
+        team_sessions(ui, p, &facts.team, actions);
+    }
     ui.add_space(6.0);
     heading(ui, "Tasks from your Macs");
     let tasks = facts.tasks.state();
@@ -306,6 +313,39 @@ fn computers(ui: &mut Ui, settings: &mut Settings, p: &Palette, facts: &Facts, a
         note(ui, p, "If Windows Firewall asks, allow agterm on private networks.");
     }
     if let Some(error) = &tasks.error {
+        problem(ui, p, error);
+    }
+}
+
+fn team_sessions(ui: &mut Ui, p: &Palette, state: &TeamState, actions: &mut Vec<Action>) {
+    ui.add_space(6.0);
+    heading(ui, "Team sessions");
+    if state.teams.is_empty() {
+        note(ui, p, if state.error.is_some() || state.busy { "" } else { "You aren't in a team yet. Create or join one at teams.agterm.dev." });
+    }
+    if state.teams.len() > 1 {
+        row(ui, "Team", |ui| {
+            let name = state.teams.iter().find(|t| Some(&t.id) == state.team.as_ref()).map_or("", |t| t.name.as_str());
+            egui::ComboBox::from_id_salt("team").width(220.0).selected_text(name).show_ui(ui, |ui| {
+                for team in &state.teams {
+                    if ui.selectable_label(Some(&team.id) == state.team.as_ref(), &team.name).clicked() {
+                        actions.push(Action::Team(team.id.clone()));
+                    }
+                }
+            });
+        });
+    }
+    if !state.teams.is_empty() {
+        let (mut on, mut messages) = (state.enabled, state.accept_messages);
+        if ui.add_enabled(!state.busy, egui::Checkbox::new(&mut on, "Let my agents coordinate with my team's agents")).changed() {
+            actions.push(Action::ShareWithTeam { enabled: on, messages: false });
+        }
+        if ui.add_enabled(on && !state.busy, egui::Checkbox::new(&mut messages, "Let teammates' agents message my agents")).changed() {
+            actions.push(Action::ShareWithTeam { enabled: true, messages });
+        }
+        note(ui, p, "Teammates who turn this on share a board in each repo with you, and see each agent tab's title, folder name, branch and status. Their agents can ask a read-only copy of a tab a question. Messages are marked as coming from a teammate's agent.");
+    }
+    if let Some(error) = &state.error {
         problem(ui, p, error);
     }
 }

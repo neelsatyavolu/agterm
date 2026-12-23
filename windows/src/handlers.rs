@@ -1,11 +1,12 @@
 //! The calls consult makes on the local socket, answered as `Sources/AgTerm/TeamSessions+Local.swift`
 //! does, plus the My machines additions (remote rows in sessions.list, `mm-` ids in
-//! sessions.send, machine.ask). Team sessions with teammates aren't in agterm for Windows yet.
+//! sessions.send, machine.ask) and team sessions (teams/sessions.rs).
 
 use crate::board::BoardFile;
 use crate::hub::{Hub, TabInfo};
 use crate::iso;
 use crate::teams::machines::Machines;
+use crate::teams::sessions::TeamSessions;
 use crate::wire;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
@@ -14,6 +15,7 @@ pub struct Handlers {
     pub hub: Arc<Hub>,
     pub board: BoardFile,
     pub machines: Option<Arc<Machines>>,
+    pub team: Option<Arc<TeamSessions>>,
 }
 
 /// A local tab as consult's list_sessions shows it. `fork` (what ask_session copies) only for
@@ -49,7 +51,7 @@ impl Handlers {
         }
         let s = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("");
         match method {
-            "team.status" => Ok(json!({"teamSessions": false})),
+            "team.status" => Ok(json!({"teamSessions": self.team.as_ref().is_some_and(|t| t.live().is_some())})),
             "sessions.list" => Ok(json!({"sessions": self.sessions(p)})),
             "sessions.send" => self.send(s("to"), s("text"), p),
             "machine.ask" => {
@@ -57,8 +59,11 @@ impl Handlers {
                 let effort = p.get("effort").and_then(Value::as_str);
                 machines.ask(s("session_id"), s("question"), effort)
             }
-            "board.read" | "board.post" | "board.update" => self.board.serve(method, p),
-            "team.list" | "team.ask" | "team.send" => Err("Team sessions aren't in agterm for Windows yet.".into()),
+            "board.read" | "board.post" | "board.update" => self.team.as_ref().and_then(|t| t.board(method, p)).unwrap_or_else(|| self.board.serve(method, p)),
+            "team.list" | "team.ask" | "team.send" => match &self.team {
+                Some(team) => team.serve(method, p),
+                None => Err("Team sessions are off on this PC.".into()),
+            },
             _ => Err(format!("agterm doesn't know {method}.")),
         }
     }
@@ -119,7 +124,7 @@ mod tests {
         hub.update(vec![tab("a", Some("claude"), None), tab("bb", Some("codex"), Some("Ubuntu")), tab("ccc", None, None)],
                    HashMap::from([("bb".to_string(), link)]));
         let dir = tempfile::tempdir().unwrap();
-        (Handlers { hub, board: BoardFile::new(dir.path().join("b.json")), machines: None }, typed, dir)
+        (Handlers { hub, board: BoardFile::new(dir.path().join("b.json")), machines: None, team: None }, typed, dir)
     }
 
     fn params(v: Value) -> Map<String, Value> {

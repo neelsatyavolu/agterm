@@ -79,6 +79,18 @@ check("memory saves and searches", /Check entry/.test((await call("memory_search
 const posted = await call("broadcast", { kind: "note", text: "mcp check" });
 check("the board takes a note", !posted.failed, posted.text);
 
+// The Windows self-test signs agterm in to a stand-in agterm Teams with one teammate, Ana.
+const team = await call("list_team_sessions");
+const theirs = team.data?.sessions?.find((s) => s.member === "Ana");
+if (process.env.AGTERM_TEAMS_URL?.startsWith("http://127.0.0.1")) {
+  check("list_team_sessions shows a teammate's session", Boolean(theirs), team.text);
+  const answer = await call("ask_team_session", { session_id: theirs?.session_id, question: "What is the queue called?" });
+  check("ask_team_session brings the answer back", answer.data?.answer === "The queue is called jobs.", answer.text);
+  const told = await call("message_team_session", { session_id: theirs?.session_id, message: "Thanks" });
+  check("message_team_session sends", !told.failed, told.text);
+  check("broadcast goes to the team's board", /tb_team/.test(JSON.stringify(posted)), posted.text);
+}
+
 if (agentTab) {
   const sessions = await call("list_sessions");
   check("list_sessions shows the agent", sessions.data?.sessions?.some((s) => s.session_id === agentTab), sessions.text);

@@ -12,6 +12,7 @@ pub mod search;
 pub mod selftest;
 pub mod selftest_persist;
 pub mod selftest_script;
+pub mod selftest_teams;
 pub mod services;
 pub mod settings;
 pub mod style;
