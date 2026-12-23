@@ -26,7 +26,7 @@ fn gh(repo: &Repo) -> Result<Command, String> {
     Ok(match &repo.distro {
         Some(distro) => {
             let mut command = Command::new("wsl.exe");
-            command.args(["-d", distro, "--cd", &repo.root, "-e", "gh"]);
+            command.args(["-d", distro, "--cd", &repo.root, "-e", "env", "GH_PROMPT_DISABLED=1", "gh"]);
             command
         }
         None => {
@@ -81,7 +81,7 @@ fn open_with(gh: &dyn Fn() -> Result<Command, String>, branch: &str, base: &str,
         command.env("GH_PROMPT_DISABLED", "1").args(args);
         super::feed(&mut command, input)
     };
-    let mine = run(&["pr", "list", "--head", branch, "--state", "open", "--json", "url", "--limit", "1"], "")?;
+    let mine = run(&["pr", "list", "--head", branch, "--base", base, "--state", "open", "--json", "url", "--limit", "1"], "")?;
     if let Some(url) = serde_json::from_str::<Value>(&mine).ok().and_then(|v| v[0]["url"].as_str().map(String::from)) {
         return Ok(url);
     }

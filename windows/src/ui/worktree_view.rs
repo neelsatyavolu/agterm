@@ -98,7 +98,7 @@ impl WorktreeView {
         let enter = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
         let busy = matches!(self.step, Step::Making(..) | Step::Removing(..));
         let title = if matches!(self.step, Step::New { .. } | Step::Making(..)) { "New worktree tab" } else { "Remove this worktree" };
-        let open = sheet::show_titled(ctx, p, "worktree", title, |_| {}, |ui| {
+        let open = sheet::show_titled(ctx, p, "worktree", title, sheet::FORM, |_| {}, |ui| {
             if let Some(problem) = &self.problem {
                 small(ui, problem, p.warn().color());
             }
@@ -166,6 +166,7 @@ fn remove_form(ui: &mut Ui, p: &Palette, removal: &Removal) -> bool {
     if removal.uncommitted > 0 {
         small(ui, format!("{} not committed will be lost.", count(removal.uncommitted, "changed file", "changed files")), p.warn().color());
     }
+    small(ui, "Ignored files in it, such as .env, go too.", p.fg2());
     let branch = match removal.unmerged {
         _ if removal.branch.is_empty() => String::new(),
         Some(0) if removal.uncommitted == 0 => format!("The branch {} has nothing of its own, so it goes too.", removal.branch),

@@ -42754,7 +42754,7 @@ On a Windows PC the command is PowerShell; on Windows PowerShell 5.1 "&&" doesn'
       ];
       const timeout = AbortSignal.timeout((args.timeout_seconds ?? 1800) * 1e3);
       try {
-        const work = run2(words, { cwd: args.cwd ?? process.cwd(), signal: AbortSignal.any([extra.signal, shutdown.signal, timeout]) });
+        const work = run2(words, { cwd: args.cwd, signal: AbortSignal.any([extra.signal, shutdown.signal, timeout]) });
         const { code, output: output2 } = await withProgress2(extra, progressIntervalMs, (s) => `running on ${args.computer ?? "the other computer"} (${s}s)`, work);
         const text = tail(output2);
         return { ...code === 0 ? {} : { isError: true }, ...ok2(`${text}

@@ -102,7 +102,9 @@ fn command_line(words: &[String], windows: bool) -> String {
             (_, false) => format!("'{}'", word.replace('\'', "'\\''")),
         }
     };
-    words.iter().map(quoted).collect::<Vec<_>>().join(" ")
+    let line = words.iter().map(quoted).collect::<Vec<_>>().join(" ");
+    // PowerShell takes a quoted first word for text, not a program.
+    if windows && line.starts_with('\'') { format!("& {line}") } else { line }
 }
 
 /// Its home folder, with forward slashes, and what runs commands there.
@@ -182,12 +184,15 @@ fn perform(task: &Task) -> Result<i32, (String, i32)> {
     let (remote_home, _) = describe(there).map_err(failed(format!("can't reach {name}")))?;
     let remote = remote_folder(&folder, &here.home, &remote_home, &here.client());
     let _lock = lock(&remote, name);
-    let started = crate::iso::now() as u64;
     if !task.no_sync {
         note(&format!("copying {} to {name}…", folder.display()));
+        if here.reach(&folder).join(".git").is_file() {
+            note("this is a git worktree, so git commands won't work in the copy");
+        }
         copy::push(&here, &folder, there, &remote).map_err(failed(format!("copying to {name} failed")))?;
     }
     let before = if task.back { copy::before(there, &remote).map_err(failed(format!("listing files on {name} failed")))? } else { Default::default() };
+    let mine = if task.back { copy::local(&here.reach(&folder)).map_err(|e| (e, 1))? } else { Default::default() };
     let inside = here.cwd.strip_prefix(&folder).map(slashes).unwrap_or_default();
     let remote_cwd = if inside.is_empty() { remote.clone() } else { format!("{remote}/{inside}") };
     note(&format!("running on {name} in {remote_cwd}"));
@@ -195,7 +200,7 @@ fn perform(task: &Task) -> Result<i32, (String, i32)> {
     if !task.back {
         return Ok(status);
     }
-    match copy::pull(there, &remote, &here.reach(&folder), &before, started) {
+    match copy::pull(there, &remote, &here.reach(&folder), &before, &mine) {
         Ok((count, kept)) => {
             let kept = if kept > 0 { format!(" (kept {kept} you changed here meanwhile)") } else { String::new() };
             note(&format!("copied {count} changed file(s) back from {name}{kept}"));
@@ -237,6 +242,7 @@ mod tests {
         assert!(parse(&words("--back")).is_err());
         assert_eq!(command_line(&["a; b".into()], true), "a; b");
         assert_eq!(command_line(&["echo".into(), "it's".into()], true), "echo 'it''s'");
+        assert_eq!(command_line(&["C:\\Program Files\\x.exe".into(), "-v".into()], true), "& 'C:\\Program Files\\x.exe' -v");
         assert_eq!(command_line(&["echo".into(), "it's".into()], false), "echo 'it'\\''s'");
     }
 

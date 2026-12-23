@@ -73,8 +73,11 @@ pub fn list_here(place: &Place, folder: &Path) -> Result<Manifest, String> {
         None => "git is needed to leave out the files it ignores, and it isn't working here; install Git for Windows",
     };
     let (true, listed) = place.git(folder, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"], Vec::new()).ok_or(cant)? else { return Err(cant.into()) };
-    let wanted: HashSet<String> = names(&listed).collect();
-    Ok(all.into_iter().filter(|(path, _)| path.starts_with(".git/") || wanted.contains(path)).collect())
+    // Windows keeps a name's case but doesn't tell by it: git's may differ from the folder's.
+    let same = |path: &str| if cfg!(windows) { path.to_lowercase() } else { path.to_string() };
+    let wanted: HashSet<String> = names(&listed).map(|p| same(&p)).collect();
+    // agterm's own part of .git holds conversations handed from agent to agent: they stay here.
+    Ok(all.into_iter().filter(|(path, _)| (path.starts_with(".git/") && !path.starts_with(".git/agterm/")) || wanted.contains(&same(path))).collect())
 }
 
 /// Files git has as executable: Windows doesn't keep that, and a Mac needs it to run them.
@@ -154,30 +157,49 @@ pub fn before(from: &Pairing, remote: &str) -> Result<Manifest, String> {
     list_there(from, remote)
 }
 
-/// Copies back what changed there since `before`, except .git and files changed here after
-/// `started` (Unix seconds). Returns how many came back and how many were kept.
-pub fn pull(from: &Pairing, remote: &str, folder: &Path, before: &Manifest, started: u64) -> Result<(usize, usize), String> {
-    let after = list_there(from, remote)?;
+/// Every file in `folder` here, to notice your own edits while the command runs (`pull`).
+pub fn local(folder: &Path) -> Result<Manifest, String> {
     let mut data = Vec::new();
-    files::changed(folder, started, &words(&EXCLUDED), &mut data).map_err(|e| e.to_string())?;
-    let keep: HashSet<String> = names(&data).collect();
+    files::manifest(folder, &words(&EXCLUDED), &mut data).map_err(|e| format!("couldn't read {}: {e}", folder.display()))?;
+    Ok(parse(&data, 0))
+}
+
+/// Copies back what changed there since `before`, except .git and files changed here since
+/// `mine`. Returns how many came back and how many were kept.
+pub fn pull(from: &Pairing, remote: &str, folder: &Path, before: &Manifest, mine: &Manifest) -> Result<(usize, usize), String> {
+    let after = list_there(from, remote)?;
     let changed: Vec<&String> = after.iter().filter(|(path, entry)| !path.starts_with(".git/") && before.get(*path) != Some(entry)).map(|(path, _)| path).collect();
-    let (kept, wanted): (Vec<&String>, Vec<&String>) = changed.into_iter().partition(|p| keep.contains(*p));
-    if wanted.is_empty() {
-        return Ok((0, kept.len()));
+    if changed.is_empty() {
+        return Ok((0, 0));
     }
     let argv = if has_worker(from) { words(&["agterm-worker", "pack", remote]) } else { sh(r#"COPYFILE_DISABLE=1 exec tar -c -f - --no-mac-metadata --no-xattrs -C "$1" --null -T -"#, remote) };
     let archive = std::env::temp_dir().join(format!("agterm-remote-{}.tar", uuid::Uuid::new_v4()));
-    let result = fetch(from, &argv, &path_list(wanted.iter().copied()), &archive).and_then(|()| {
+    let result = fetch(from, &argv, &path_list(changed.iter().copied()), &archive).and_then(|()| {
         let mut file = std::fs::File::open(&archive).map_err(|e| e.to_string())?;
-        // Skips anything that would land outside the folder.
-        files::receive(folder, &mut file, &mut std::io::stderr()).map_err(|e| e.to_string())
+        unpack(folder, &mut file, &changed.iter().map(|p| p.as_str()).collect(), mine).map_err(|e| e.to_string())
     });
     let _ = std::fs::remove_file(&archive);
     match result? {
-        true => Ok((wanted.len(), kept.len())),
-        false => Err("some files were left out".into()),
+        (true, back, kept) => Ok((back, kept)),
+        (false, ..) => Err("some files were left out".into()),
     }
+}
+
+/// Unpacks the files asked for and nothing else the archive holds, checking right before each is
+/// written that it's still as it was in `mine`. Whether all fit in the folder, how many were
+/// written and how many kept.
+fn unpack(folder: &Path, archive: &mut dyn Read, asked: &HashSet<&str>, mine: &Manifest) -> std::io::Result<(bool, usize, usize)> {
+    let (mut back, mut kept) = (0, 0);
+    let ok = files::receive_only(folder, archive, &mut std::io::stderr(), &mut |path| {
+        if !asked.contains(path) {
+            return false;
+        }
+        let now = std::fs::symlink_metadata(folder.join(path)).ok().map(|m| (m.len(), files::mtime(&m)));
+        let same = now.as_ref() == mine.get(path);
+        if same { back += 1 } else { kept += 1 }
+        same
+    })?;
+    Ok((ok, back, kept))
 }
 
 fn fetch(from: &Pairing, argv: &[String], paths: &[u8], archive: &Path) -> Result<(), String> {
@@ -204,6 +226,24 @@ mod tests {
     }
 
     #[test]
+    fn brings_back_only_what_was_asked_for_and_not_over_your_edits() {
+        let (dir, there) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        for name in ["a.txt", "b.txt"] {
+            std::fs::write(dir.path().join(name), "here").unwrap();
+        }
+        for name in ["a.txt", "b.txt", "new.txt", "hook"] {
+            std::fs::write(there.path().join(name), "from there").unwrap();
+        }
+        let mine = local(dir.path()).unwrap();
+        std::fs::write(dir.path().join("b.txt"), "edited meanwhile").unwrap();
+        let mut tar = Vec::new();
+        files::pack(there.path(), &mut &b"a.txt\0b.txt\0new.txt\0hook"[..], &mut tar).unwrap();
+        assert_eq!(unpack(dir.path(), &mut &tar[..], &HashSet::from(["a.txt", "b.txt", "new.txt"]), &mine).unwrap(), (true, 2, 1));
+        let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap_or_default();
+        assert_eq!([read("a.txt"), read("b.txt"), read("new.txt"), read("hook")], ["from there", "edited meanwhile", "from there", ""]);
+    }
+
+    #[test]
     fn sends_what_git_keeps_and_not_what_it_ignores() {
         let dir = tempfile::tempdir().unwrap();
         let write = |path: &str| { let f = dir.path().join(path); std::fs::create_dir_all(f.parent().unwrap()).unwrap(); std::fs::write(f, "x").unwrap(); };
@@ -216,5 +256,7 @@ mod tests {
         std::fs::write(dir.path().join(".gitignore"), ".env\n").unwrap();
         let sent = list_here(&here, dir.path()).unwrap();
         assert!(!sent.contains_key(".env") && sent.contains_key("src/b.rs") && sent.contains_key(".git/HEAD"));
+        write(".git/agterm/handoffs/x.md");
+        assert!(!list_here(&here, dir.path()).unwrap().contains_key(".git/agterm/handoffs/x.md"));
     }
 }

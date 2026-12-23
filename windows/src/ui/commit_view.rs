@@ -148,7 +148,7 @@ impl CommitView {
             None => "Commit".into(),
         };
         // It stays until git is done, so its result is seen.
-        sheet::show_titled(ctx, p, "commit", &title, |_| {}, |ui| self.body(ui, p)) || working
+        sheet::show_titled(ctx, p, "commit", &title, 640.0, |_| {}, |ui| self.body(ui, p)) || working
     }
 
     fn can_commit(&self) -> bool {

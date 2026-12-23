@@ -19,6 +19,10 @@ impl Place {
     pub fn here() -> std::io::Result<Place> {
         let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
         if let (Some(distro), Some(cwd), Some(home)) = (var("AGTERM_WSL"), var("AGTERM_WSL_CWD"), var("AGTERM_WSL_HOME")) {
+            // Its copy there is named after the folder, so `..` could name one outside agterm-tasks.
+            if !cwd.starts_with('/') || cwd.split('/').any(|part| part == "..") {
+                return Err(std::io::Error::other(format!("{cwd} isn't a full path in {distro}")));
+            }
             return Ok(Place { cwd: cwd.into(), home: home.into(), distro: Some(distro) });
         }
         Ok(Place { cwd: std::env::current_dir()?, home: config::home(), distro: None })
@@ -35,7 +39,7 @@ impl Place {
 
     pub fn reach(&self, path: &Path) -> PathBuf {
         match &self.distro {
-            Some(distro) => reach(&path.to_string_lossy(), distro),
+            Some(distro) => paths::from_wsl(&path.to_string_lossy(), distro),
             None => path.into(),
         }
     }
@@ -66,26 +70,9 @@ impl Place {
     }
 }
 
-/// A distro's folder as Windows opens it: its drives under /mnt aren't in the distro's share.
-fn reach(path: &str, distro: &str) -> PathBuf {
-    let drive = path.strip_prefix("/mnt/").and_then(|rest| {
-        let (letter, inside) = rest.split_once('/').unwrap_or((rest, ""));
-        (letter.len() == 1 && letter.as_bytes()[0].is_ascii_alphabetic()).then(|| format!("{}:\\{}", letter.to_uppercase(), inside.replace('/', "\\")))
-    });
-    drive.map(PathBuf::from).unwrap_or_else(|| paths::from_wsl(path, distro))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn reaches_a_distros_folders_and_the_pcs_drives() {
-        assert_eq!(reach("/home/me/shop", "Ubuntu").to_string_lossy(), r"\\wsl.localhost\Ubuntu\home\me\shop");
-        assert_eq!(reach("/mnt/c/code/shop", "Ubuntu").to_string_lossy(), r"C:\code\shop");
-        assert_eq!(reach("/mnt/d", "Ubuntu").to_string_lossy(), r"D:\");
-        assert_eq!(reach("/mnt/wsl/x", "Ubuntu").to_string_lossy(), r"\\wsl.localhost\Ubuntu\mnt\wsl\x");
-    }
 
     #[test]
     fn a_home_folder_is_never_the_project() {

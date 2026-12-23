@@ -116,14 +116,30 @@ pub fn to_wsl_path(path: &Path) -> Option<String> {
     Some(format!("/mnt/{}{}", drive.to_ascii_lowercase(), &text[2..]))
 }
 
-/// A folder inside a WSL distro as Windows opens it.
+/// A folder inside a WSL distro as Windows opens it: the PC's own drives directly, which it can't
+/// reach through the distro.
 pub fn from_wsl(path: &str, distro: &str) -> PathBuf {
+    let drive = path.strip_prefix("/mnt/").and_then(|rest| {
+        let (letter, inside) = rest.split_once('/').unwrap_or((rest, ""));
+        (letter.len() == 1 && letter.as_bytes()[0].is_ascii_alphabetic()).then(|| format!("{}:\\{}", letter.to_uppercase(), inside.replace('/', "\\")))
+    });
+    if let Some(path) = drive {
+        return path.into();
+    }
     PathBuf::from(format!(r"\\wsl.localhost\{distro}{}", path.replace('/', "\\")))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reaches_a_distros_folders_and_the_pcs_drives() {
+        assert_eq!(from_wsl("/home/me/shop", "Ubuntu").to_string_lossy(), r"\\wsl.localhost\Ubuntu\home\me\shop");
+        assert_eq!(from_wsl("/mnt/c/code/shop", "Ubuntu").to_string_lossy(), r"C:\code\shop");
+        assert_eq!(from_wsl("/mnt/d", "Ubuntu").to_string_lossy(), r"D:\");
+        assert_eq!(from_wsl("/mnt/wsl/x", "Ubuntu").to_string_lossy(), r"\\wsl.localhost\Ubuntu\mnt\wsl\x");
+    }
 
     #[test]
     fn wsl_paths() {

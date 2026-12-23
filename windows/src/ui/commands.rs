@@ -285,7 +285,7 @@ impl App {
         let p = palette(self.settings.theme);
         let what = tab.agent.and_then(crate::agents::named).map_or("A program", |a| a.title);
         let mut close = ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
-        let open = sheet::show_titled(ctx, p, "closing", "Close this tab?", |_| {}, |ui| {
+        let open = sheet::show_titled(ctx, p, "closing", "Close this tab?", sheet::QUESTION, |_| {}, |ui| {
             sheet::small(ui, format!("{what} is still running in \u{201c}{}\u{201d}. Closing the tab ends it.", tab.title()), p.fg2());
             ui.add_space(6.0);
             close |= sheet::buttons(ui, |ui| ui.button("Close tab").clicked());
