@@ -1,13 +1,14 @@
 //! The extra arguments that give an agent agterm's MCP server,
 //! ported from `Sources/AgTermCore/AgentLaunch.swift` and `AgentMCPLaunch.swift`: an inline
 //! `--mcp-config` for Claude Code and Amp, `-c mcp_servers.<name>=…` for Codex, and an inline
-//! config variable for OpenCode and Kilo. The user's own config files are never changed.
+//! config variable for OpenCode and Kilo, and a plugin folder (`--plugin-dir`) for Cursor Agent. The user's own config files are never changed.
 
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
+use std::path::Path;
 
 /// Agents agterm adds its server to. (Cursor Agent's plugin folder isn't wired on Windows yet.)
-pub const SUPPORTED: [&str; 5] = ["claude", "codex", "opencode", "kilo", "amp"];
+pub const SUPPORTED: [&str; 6] = ["claude", "codex", "opencode", "kilo", "amp", "cursor-agent"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Server {
@@ -24,6 +25,7 @@ const CODEX_UTILITY: &[&str] = &["login", "logout", "mcp", "mcp-server", "app-se
 const OPENCODE_UTILITY: &[&str] = &["completion", "acp", "mcp", "attach", "run", "debug", "providers", "auth", "agent",
                                     "upgrade", "uninstall", "serve", "models", "stats", "export", "import", "github",
                                     "pr", "session", "web"];
+const CURSOR_UTILITY: &[&str] = &["login", "logout", "status", "update", "mcp"];
 const AMP_UTILITY: &[&str] = &["login", "logout", "mcp", "threads", "update"];
 
 /// Subcommands that don't open a session, so they get no extra arguments.
@@ -33,6 +35,7 @@ pub fn utility_commands(agent: &str) -> &'static [&'static str] {
         "codex" => CODEX_UTILITY,
         "opencode" | "kilo" => OPENCODE_UTILITY,
         "amp" => AMP_UTILITY,
+        "cursor-agent" => CURSOR_UTILITY,
         _ => &[],
     }
 }
@@ -49,6 +52,22 @@ fn standard(servers: &[Server]) -> Value {
         map.insert(s.name.clone(), json!({"command": s.command, "args": s.args, "env": s.env}));
     }
     Value::Object(map)
+}
+
+/// Cursor Agent: agterm's plugin written to `dir`, and the arguments that load it. Cursor lists its
+/// server as plugin-agterm-<name>.
+pub fn cursor_args(user: &[String], servers: &[Server], instructions: &str, dir: &Path) -> Option<Vec<String>> {
+    let files = [
+        (".cursor-plugin/plugin.json", json!({"name": "agterm", "description": "Project memory and other agents, from agterm"}).to_string()),
+        ("mcp.json", json!({"mcpServers": standard(servers)}).to_string()),
+        ("rules/agterm.mdc", format!("---\ndescription: agterm\nalwaysApply: true\n---\n\n{instructions}\n")),
+    ];
+    for (name, text) in files {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent()?).ok()?;
+        std::fs::write(path, text).ok()?;
+    }
+    Some([vec!["--plugin-dir".into(), dir.to_str()?.into()], user.to_vec()].concat())
 }
 
 /// Claude Code: `--mcp-config <json>` and `--append-system-prompt`, before your own arguments.

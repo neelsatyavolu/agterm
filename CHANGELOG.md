@@ -17,6 +17,8 @@
 - Added: On Windows, commit from the changes panel with a drafted message you can edit, push the branch, and open a pull request (needs the GitHub CLI).
 - Added: On Windows, worktree tabs (Ctrl+Shift+N): a new branch in its own folder with the agent you pick. Remove them from the command palette.
 - Added: On Windows, Ctrl+Shift+K writes a shell command from your description.
+- Added: On Windows, Cursor Agent gets agterm's MCP server in PowerShell and Command Prompt tabs.
+- Added: On Windows, the Usage window shows Codex's plan limits.
 - Added: On Windows, team sessions, project memory inside WSL tabs, and questions from your other computers to Codex and Grok tabs.
 - Added: agterm for Windows can run tasks for your other computers itself: Settings → "Let my other computers run tasks on this PC". It replaces agterm-worker.exe and keeps its pairing.
 - Fixed: Commands run on a PC with Windows PowerShell 5.1 no longer print XML (`#< CLIXML`) around errors and progress.

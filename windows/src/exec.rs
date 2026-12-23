@@ -106,6 +106,7 @@ fn configured_servers(agent: &str, cwd: &Path) -> Vec<String> {
             let codex_home = std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".codex"));
             mcp::codex_server_names(&std::fs::read_to_string(codex_home.join("config.toml")).unwrap_or_default())
         }
+        "cursor-agent" => std::iter::once(home.as_path()).chain(cwd.ancestors()).flat_map(|dir| keys(dir.join(".cursor").join("mcp.json"), "/mcpServers")).collect(),
         _ => Vec::new(),
     }
 }

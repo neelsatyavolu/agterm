@@ -154,5 +154,5 @@ touches your tabs. Options:
 - Cloud tabs, the phone app link and switching between several logins. The Usage window shows
   Codex's plan limits but not Claude's.
 - In the Chat view: Antigravity and OpenCode conversations.
-- cursor-agent doesn't get agterm's MCP server.
+- cursor-agent in WSL tabs doesn't get agterm's MCP server.
 - No ligatures.

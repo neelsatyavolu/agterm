@@ -71,6 +71,8 @@ pub fn plan(agent: &str, user: &[String], ctx: &Context, instructions_file: impl
         "claude" => mcp::claude_args(user, &servers, &text),
         "codex" => mcp::codex_args(user, &servers, &text),
         "amp" => mcp::amp_args(user, &servers),
+        // Not in WSL, where the wrapper has no folder to write it to.
+        "cursor-agent" => mcp::cursor_args(user, &servers, &text, &instructions_file(&text)?.with_extension("cursor")),
         _ => {
             let variable = mcp::inline_config_variable(agent)?;
             let file = instructions_file(&text);
@@ -122,6 +124,16 @@ mod tests {
         let c = Context { configured: vec!["agterm".into()], ..ctx() };
         assert!(plan("codex", &[], &c, |_| None).unwrap().args[1].starts_with("mcp_servers.agterm-app="));
         assert_eq!(plan("gemini", &[], &ctx(), |_| None), None);
+    }
+
+    #[test]
+    fn cursor_gets_a_plugin_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = plan("cursor-agent", &["hi".into()], &ctx(), |_| Some(dir.path().join("t1.md"))).unwrap();
+        assert_eq!((p.args[0].as_str(), p.args[2].as_str()), ("--plugin-dir", "hi"));
+        let read = |name: &str| std::fs::read_to_string(PathBuf::from(&p.args[1]).join(name)).unwrap();
+        assert!(read("mcp.json").contains(r#""AGTERM_TAB_ID":"t1""#) && read("rules/agterm.mdc").starts_with("---\n") && read(".cursor-plugin/plugin.json").contains("agterm"));
+        assert_eq!(plan("cursor-agent", &["login".into()], &ctx(), |_| None), None);
     }
 
     fn project(dir: &str) -> memory::Project {
