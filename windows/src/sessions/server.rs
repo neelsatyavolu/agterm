@@ -47,8 +47,11 @@ impl EventListener for Listener {
     }
 }
 
+/// A tag and its data.
+type Frame = (u8, Vec<u8>);
+
 struct Window {
-    frames: Sender<(u8, Vec<u8>)>,
+    frames: Sender<Frame>,
     behind: Arc<AtomicUsize>,
 }
 
@@ -133,7 +136,7 @@ impl Session {
     }
 
     /// A new window: what's on the screen now, then everything after it.
-    fn watch(&self) -> (Receiver<(u8, Vec<u8>)>, Arc<AtomicUsize>, Size) {
+    fn watch(&self) -> (Receiver<Frame>, Arc<AtomicUsize>, Size) {
         let (frames, receiver) = channel();
         let behind = Arc::new(AtomicUsize::new(0));
         let mut screen = self.screen.lock().unwrap();

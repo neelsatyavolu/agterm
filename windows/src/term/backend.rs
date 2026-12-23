@@ -242,7 +242,7 @@ fn show_output(term: &FairMutex<Term<Proxy>>, proxy: &Proxy, from_shell: &Receiv
         match client::next(from_shell, deadline) {
             Ok(Some(FromShell::Output(bytes))) => parser.advance(&mut *term.lock(), &bytes),
             Ok(None) => parser.stop_sync(&mut *term.lock()),
-            Ok(Some(FromShell::Exited)) | Err(()) => return proxy.send_event(Event::Exit),
+            Ok(Some(FromShell::Exited)) | Err(_) => return proxy.send_event(Event::Exit),
         }
         proxy.send_event(Event::Wakeup);
     }

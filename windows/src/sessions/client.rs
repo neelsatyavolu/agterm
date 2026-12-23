@@ -2,7 +2,7 @@
 
 use super::{connect, read_frame, server::Server, write_frame, Reply, Request, Shell, Size, EXITED, INPUT, OUTPUT, RESIZE};
 use crate::paths;
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{channel, Receiver, RecvError, RecvTimeoutError, Sender};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -154,14 +154,14 @@ fn follow(mut output: std::io::BufReader<interprocess::local_socket::Stream>, he
     let _ = to.send(FromShell::Exited);
 }
 
-/// Waits for the shell until `deadline`; None when it passes first.
-pub fn next(from: &Receiver<FromShell>, deadline: Option<Instant>) -> Result<Option<FromShell>, ()> {
+/// Waits for the shell until `deadline`; None when it passes first. An error once it's gone.
+pub fn next(from: &Receiver<FromShell>, deadline: Option<Instant>) -> Result<Option<FromShell>, RecvError> {
     match deadline {
-        None => from.recv().map(Some).map_err(drop),
+        None => from.recv().map(Some),
         Some(at) => match from.recv_timeout(at.saturating_duration_since(Instant::now())) {
             Ok(event) => Ok(Some(event)),
             Err(RecvTimeoutError::Timeout) => Ok(None),
-            Err(RecvTimeoutError::Disconnected) => Err(()),
+            Err(RecvTimeoutError::Disconnected) => Err(RecvError),
         },
     }
 }
@@ -208,9 +208,9 @@ mod tests {
         assert_eq!((again.pid, again.size.cols), (pid, 70));
         text(&from, if cfg!(windows) { "one-$" } else { "one-42" });
         again.writer()(b"exit\r".to_vec());
-        let deadline = Some(Instant::now() + Duration::from_secs(20));
-        while !matches!(next(&from, deadline), Ok(Some(FromShell::Exited))) {
-            assert!(Instant::now() < deadline.unwrap(), "the shell never ended");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !matches!(next(&from, Some(deadline)), Ok(Some(FromShell::Exited))) {
+            assert!(Instant::now() < deadline, "the shell never ended");
         }
         let left = connect(&name, &Request { op: "list".into(), ..Request::default() }).unwrap().1.sessions;
         assert!(left.is_empty());
