@@ -103,9 +103,23 @@ impl Updater {
         (self.repaint)();
     }
 
+    /// Moves to `next` unless an update is being checked for or installed: two at once would share files.
+    fn begin(&self, next: State) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if matches!(*state, State::Checking | State::Downloading(..) | State::Restarting) {
+            return false;
+        }
+        *state = next;
+        drop(state);
+        (self.repaint)();
+        true
+    }
+
     /// Checks on this thread. A background check that fails says nothing: the PC may be offline.
     pub fn check_now(&self, quiet: bool) {
-        self.set(State::Checking);
+        if !self.begin(State::Checking) {
+            return;
+        }
         self.set(match check() {
             Ok(Some(release)) => State::Available(release),
             Ok(None) => State::Current(Some(Instant::now())),
@@ -121,7 +135,9 @@ impl Updater {
 
     /// Downloads and installs `release`, then starts it; the window quits when it sees Restarting.
     pub fn install(self: &Arc<Self>, release: Release) {
-        self.set(State::Downloading(release.clone(), 0));
+        if !self.begin(State::Downloading(release.clone(), 0)) {
+            return;
+        }
         let me = self.clone();
         std::thread::spawn(move || {
             let result = me.download(&release).and_then(|zip| {
@@ -170,6 +186,17 @@ pub fn wait_for_old_version(args: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_update_at_a_time() {
+        let updater = Updater { state: Mutex::new(State::Current(None)), automatic: AtomicBool::new(false), repaint: Arc::new(|| {}) };
+        assert!(updater.begin(State::Checking));
+        assert!(!updater.begin(State::Checking));
+        updater.set(State::Restarting);
+        assert!(!updater.begin(State::Checking));
+        updater.set(State::Failed("offline".into()));
+        assert!(updater.begin(State::Checking));
+    }
 
     #[test]
     fn offers_only_newer_releases() {

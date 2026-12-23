@@ -102,12 +102,17 @@ fn swap(staging: &Path, app: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// `agterm.exe.agterm-old-1234`: the name `swap` gives a file it replaces.
+fn is_old(name: &str) -> bool {
+    name.rsplit_once(OLD).and_then(|(_, end)| end.strip_prefix('-')).is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Deletes what earlier updates renamed aside. A file still running stays for next time.
 pub fn clean(app: &Path) {
     let mut folders = vec![app.to_path_buf(), app.join("mcp")];
     while let Some(folder) = folders.pop() {
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-            if entry.file_name().to_string_lossy().contains(OLD) {
+            if is_old(&entry.file_name().to_string_lossy()) {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
@@ -117,6 +122,14 @@ pub fn clean(app: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cleans_only_what_an_update_renamed() {
+        assert!(is_old("agterm.exe.agterm-old-1234"));
+        for other in ["notes.agterm-old.txt", "agterm.exe.agterm-old-", "a.agterm-old-12.txt", "agterm.exe"] {
+            assert!(!is_old(other), "{other}");
+        }
+    }
     use std::io::Write;
 
     fn zip(files: &[(&str, &str)]) -> Vec<u8> {

@@ -66,6 +66,8 @@ pub enum Out {
 #[derive(Default)]
 pub struct Chat {
     pub draft: String,
+    /// Messages that couldn't be delivered, on their way back to the box.
+    pub unsent: Arc<Mutex<Vec<String>>>,
     /// A conversation to show in place of the agent's (self-test).
     pub fixture: Option<(String, PathBuf)>,
     /// What went wrong with the last message.
@@ -169,6 +171,7 @@ impl Chat {
     pub fn show(&mut self, ui: &mut Ui, area: Rect, s: Subject, lines: impl Fn() -> Vec<String>, p: &Palette, repaint: &Arc<dyn Fn() + Send + Sync>) -> Vec<Out> {
         let working = s.status == Status::Working;
         self.working_since = working.then(|| self.working_since.unwrap_or_else(Instant::now));
+        self.take_back_unsent();
         self.read_screen(&s, &lines);
         self.load(&s, working || self.card.is_some(), repaint);
         self.take_blocks();
@@ -246,6 +249,15 @@ impl Chat {
         let at = self.draft.char_indices().nth(caret).map_or(self.draft.len(), |(i, _)| i);
         self.draft.insert_str(at, text);
         self.put_caret(ctx, tab, caret + text.chars().count());
+    }
+
+    /// Puts undelivered messages back, above what you've written since.
+    fn take_back_unsent(&mut self) {
+        let unsent = std::mem::take(&mut *self.unsent.lock().unwrap());
+        if !unsent.is_empty() {
+            let written = std::mem::take(&mut self.draft);
+            self.draft = unsent.into_iter().chain((!written.is_empty()).then_some(written)).collect::<Vec<_>>().join("\n\n");
+        }
     }
 
     fn put_caret(&self, ctx: &egui::Context, tab: &str, at: usize) {
@@ -470,4 +482,19 @@ fn answer(ui: &mut Ui, key: &str, label: &str, selected: bool, size: f32, ground
     ui.painter().text(rect.left_center() + Vec2::new(12.0, 0.0), egui::Align2::LEFT_CENTER, key, font(size * 0.96, true), p.warn().color());
     ui.painter().galley(rect.left_top() + Vec2::new(32.0, 4.5), galley, p.fg.color());
     response.clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_undelivered_message_comes_back() {
+        let mut chat = Chat { draft: "and run the tests".into(), ..Chat::default() };
+        chat.unsent.lock().unwrap().push("fix the login".into());
+        chat.take_back_unsent();
+        assert_eq!(chat.draft, "fix the login\n\nand run the tests");
+        chat.take_back_unsent();
+        assert_eq!(chat.draft, "fix the login\n\nand run the tests");
+    }
 }

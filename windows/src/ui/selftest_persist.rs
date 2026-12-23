@@ -37,7 +37,7 @@ impl PersistCheck {
                 // The first launch opened one tab by itself.
                 let wanted: Vec<String> = app.profiles.iter().filter(|p| p.wsl_distro().is_none()).map(|p| p.id.clone()).collect();
                 let open = app.tabs.first().map(|t| t.profile.id.clone());
-                wanted.iter().filter(|id| Some(*id) != open.as_ref()).for_each(|id| app.new_tab(Some(id)));
+                wanted.iter().filter(|id| Some(*id) != open.as_ref()).for_each(|id| { let _ = app.new_tab(Some(id)); });
                 self.stage += 1;
             }
             (_, 1) if self.after(4) => {

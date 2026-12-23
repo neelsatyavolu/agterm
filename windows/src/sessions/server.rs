@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 
 /// A window this far behind is disconnected; it connects again and gets a snapshot instead.
 const MAX_BEHIND: usize = 16 * 1024 * 1024;
+/// A snapshot goes in pieces: a frame has a size limit, and a long styled scrollback can pass it.
+const SNAPSHOT_PIECE: usize = 64 * 1024;
 /// How long the helper stays with nothing to do.
 const IDLE: Duration = Duration::from_secs(20);
 /// Output still on its way when the shell ends.
@@ -53,6 +55,8 @@ type Frame = (u8, Vec<u8>);
 struct Window {
     frames: Sender<Frame>,
     behind: Arc<AtomicUsize>,
+    /// How far behind it may fall: a long scrollback at the start doesn't count against it.
+    most: usize,
 }
 
 struct Screen {
@@ -131,7 +135,7 @@ impl Session {
             parser.advance(term, bytes);
             unfinished.extend(bytes);
             unfinished.drain(..unfinished.len() - snapshot::unfinished(unfinished));
-            windows.retain(|w| w.behind.fetch_add(n, Ordering::Relaxed) < MAX_BEHIND && w.frames.send((OUTPUT, bytes.to_vec())).is_ok());
+            windows.retain(|w| w.behind.fetch_add(n, Ordering::Relaxed) < w.most && w.frames.send((OUTPUT, bytes.to_vec())).is_ok());
         }
     }
 
@@ -146,8 +150,8 @@ impl Session {
         let mut first = snapshot::draw(term, self.title.lock().unwrap().as_deref());
         first.extend(unfinished.iter());
         behind.fetch_add(first.len(), Ordering::Relaxed);
-        let _ = frames.send((OUTPUT, first));
-        windows.push(Window { frames, behind: behind.clone() });
+        first.chunks(SNAPSHOT_PIECE).for_each(|piece| drop(frames.send((OUTPUT, piece.to_vec()))));
+        windows.push(Window { frames, behind: behind.clone(), most: MAX_BEHIND + first.len() });
         (receiver, behind, self.size.lock().unwrap().clone())
     }
 

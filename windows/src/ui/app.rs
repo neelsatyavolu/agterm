@@ -47,6 +47,10 @@ pub struct App {
     pressed_frames: usize,
     strip: tabbar::Strip,
     pub(crate) changes: changes::Panel,
+    /// Saved tabs that couldn't be opened, kept for the next launch: their shells may still be running.
+    unopened: Vec<persist::SavedTab>,
+    /// Why the last hand-off failed.
+    pub(crate) handoff_problem: Arc<std::sync::Mutex<Option<String>>>,
     /// Quitting ends the tabs this time, whatever the setting.
     pub(crate) end_tabs: bool,
     /// Show the window over others at the next frame.
@@ -93,6 +97,8 @@ impl App {
             pressed_frames: 0,
             strip: tabbar::Strip::default(),
             changes: changes::Panel::default(),
+            unopened: Vec::new(),
+            handoff_problem: Arc::default(),
             end_tabs: false,
             come_forward: false,
             persist_check,
@@ -114,6 +120,8 @@ impl App {
                             // Its shell may have kept running, agent and all.
                             tab.pending_command = super::tab::resume_line(saved).filter(|_| !tab.term.resumed);
                         }
+                    } else {
+                        app.unopened.push(saved.clone());
                     }
                 }
             }
@@ -136,6 +144,9 @@ impl App {
         if let Some(folder) = crate::instance::asked() {
             self.open_folder(folder);
             self.come_forward = true;
+        }
+        if let Some(problem) = self.handoff_problem.lock().unwrap().take() {
+            self.services.problems.push(problem);
         }
         let found = self.services.poller.found.lock().unwrap().clone();
         let seen: Vec<bool> = self.tabs.iter().map(|t| self.window_focused && self.is_visible(&t.id)).collect();
@@ -219,7 +230,7 @@ impl App {
     }
 
     pub(crate) fn state(&self) -> persist::State {
-        persist::State { settings: self.settings.clone(), tabs: self.tabs.iter().map(Tab::saved).collect(), selected: self.selected, splits: self.splits.clone() }
+        persist::State { settings: self.settings.clone(), tabs: self.tabs.iter().map(Tab::saved).chain(self.unopened.iter().cloned()).collect(), selected: self.selected, splits: self.splits.clone() }
     }
 
     fn save_if_changed(&mut self) {
@@ -559,7 +570,7 @@ impl eframe::App for App {
         self.last_saved = None;
         self.save_if_changed();
         if self.selftest.is_some() || self.end_tabs || !self.settings.keep_running {
-            crate::sessions::client::end_all(&self.tabs.iter().map(|t| t.id.clone()).collect::<Vec<_>>());
+            crate::sessions::client::end_all(&self.tabs.iter().map(|t| t.id.clone()).chain(self.unopened.iter().map(|t| t.id.clone())).collect::<Vec<_>>());
         }
     }
 }

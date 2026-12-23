@@ -161,7 +161,7 @@ impl Handlers {
 }
 
 /// The line that starts the agent called `name`, with its first prompt.
-fn agent_line(name: &str, prompt: Option<&str>, wsl: bool) -> Result<String, String> {
+pub fn agent_line(name: &str, prompt: Option<&str>, wsl: bool) -> Result<String, String> {
     let kind = agents::ALL.iter().find(|k| k.id == name || k.commands.contains(&name)).ok_or_else(|| {
         format!("agterm doesn't know the agent {name}. It knows {}.", agents::ALL.iter().map(|k| k.id).collect::<Vec<_>>().join(", "))
     })?;

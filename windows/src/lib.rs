@@ -42,6 +42,7 @@ pub mod shims;
 pub mod wsl;
 pub mod answer;
 pub mod handlers;
+pub mod handoff;
 pub mod hub;
 pub mod teams;
 pub mod gitinfo;

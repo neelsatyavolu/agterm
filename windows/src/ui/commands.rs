@@ -18,8 +18,8 @@ impl App {
     pub(crate) fn run(&mut self, ctx: &egui::Context, command: Command) {
         let n = self.tabs.len();
         match command {
-            Command::NewTab => self.new_tab(None),
-            Command::NewTabWith(profile) => self.new_tab(Some(&profile)),
+            Command::NewTab => { let _ = self.new_tab(None); }
+            Command::NewTabWith(profile) => { let _ = self.new_tab(Some(&profile)); }
             Command::NewAgentTab(program) => self.new_agent_tab(program),
             Command::CloseTab => self.close_tab(self.selected),
             Command::ReopenTab => self.reopen_tab(),
@@ -37,6 +37,7 @@ impl App {
             Command::Find => self.search = Some(self.search.take().map(Search::again).unwrap_or_else(Search::open)),
             Command::Changes => self.settings.show_changes = !self.settings.show_changes,
             Command::Chat => self.toggle_chat(),
+            Command::HandOff(to) => self.hand_off(to),
             Command::Scroll(by) => self.scroll(by),
             Command::Copy(text) => ctx.copy_text(text),
             Command::FontBigger => self.settings.font_size = (self.settings.font_size + 1.0).min(MAX_FONT_SIZE),
@@ -64,12 +65,14 @@ impl App {
 
     /// A tab with a profile, or the default one; in the current tab's folder when both see the
     /// same files.
-    pub(crate) fn new_tab(&mut self, profile_id: Option<&str>) {
-        let Some(profile) = profile_id.and_then(|id| self.profiles.iter().find(|p| p.id == id).cloned()).or_else(|| self.default_profile()) else { return };
+    pub(crate) fn new_tab(&mut self, profile_id: Option<&str>) -> bool {
+        let Some(profile) = profile_id.and_then(|id| self.profiles.iter().find(|p| p.id == id).cloned()).or_else(|| self.default_profile()) else { return false };
         let here = self.tabs.get(self.selected).filter(|t| t.profile.wsl_distro() == profile.wsl_distro()).and_then(|t| t.cwd.clone());
         if self.open_tab(profile.clone(), Some(&fresh(&profile, here))) {
             self.selected = self.tabs.len() - 1;
+            return true;
         }
+        false
     }
 
     /// A tab in `folder` (`agterm <folder>`); nothing for an empty one.
@@ -82,7 +85,10 @@ impl App {
 
     fn new_agent_tab(&mut self, program: &'static str) {
         let Some(profile) = self.tabs.get(self.selected).map(|t| t.profile.clone()).or_else(|| self.default_profile()) else { return };
-        self.new_tab(Some(&profile.id));
+        // Not into the tab that was last before, when this one couldn't start.
+        if !self.new_tab(Some(&profile.id)) {
+            return;
+        }
         if let Some(tab) = self.tabs.last_mut() {
             tab.pending_command = Some(program.to_string());
         }
@@ -206,9 +212,20 @@ impl App {
     /// The selected tab's agent as a chat, or its terminal again.
     fn toggle_chat(&mut self) {
         if let Some(tab) = self.tabs.get_mut(self.selected).filter(|t| t.can_chat()) {
-            tab.chat = if tab.chat.is_some() { None } else { Some(Box::default()) };
+            tab.toggle_chat();
             self.search = None;
         }
+    }
+
+    /// Off the UI thread: it reads the conversation, then asks this window for the tab.
+    fn hand_off(&mut self, to: &'static str) {
+        let Some(kind) = crate::agents::ALL.iter().find(|k| k.id == to) else { return };
+        let Some((tab, path)) = self.tabs.get(self.selected).map(|t| (t.info(), t.facts.path.clone())) else { return };
+        let (hub, problem, repaint) = (self.services.hub.clone(), self.handoff_problem.clone(), self.repaint.clone());
+        std::thread::spawn(move || {
+            *problem.lock().unwrap() = crate::handoff::start(&hub, &tab, path, kind).err();
+            repaint();
+        });
     }
 
     /// Every pane of the current split back in a tab of its own.
@@ -265,6 +282,10 @@ impl App {
             let what = t.agent.map(|a| format!("{a} · {}", t.status.label())).unwrap_or_else(|| "tab".into());
             Item { title: format!("Go to {}", t.title()), hint: what, command: Command::GoTo(i) }
         }));
+        if let Some(now) = self.tabs.get(self.selected).and_then(|t| t.agent) {
+            let others = self.agents.iter().filter(|a| a.id != now && crate::agterm_mcp::prompt_args(a.id, "").is_some());
+            items.extend(others.map(|a| Item { title: format!("Hand off to {}", a.title), hint: "new tab".into(), command: Command::HandOff(a.id) }));
+        }
         items.extend(self.agents.iter().map(|a| Item { title: format!("New tab with {}", a.title), hint: "agent".into(), command: Command::NewAgentTab(a.commands[0]) }));
         items.extend(self.profiles.iter().map(|p| Item { title: format!("New {} tab", p.name), hint: "profile".into(), command: Command::NewTabWith(p.id.clone()) }));
         items

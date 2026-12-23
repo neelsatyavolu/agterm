@@ -15,6 +15,8 @@ pub enum Command {
     /// Starts this agent in a new tab in the current folder.
     NewAgentTab(&'static str),
     ReopenTab,
+    /// Another agent, by id, carries on this tab's conversation in a new tab.
+    HandOff(&'static str),
     RenameTab,
     MoveTab(isize),
     Split(Axis),

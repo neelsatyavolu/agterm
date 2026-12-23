@@ -44,6 +44,8 @@ pub struct Tab {
     pub facts: Facts,
     /// Its agent shown as a chat instead of its terminal.
     pub chat: Option<Box<Chat>>,
+    /// The chat while its terminal is shown: it keeps what you were writing.
+    hidden_chat: Option<Box<Chat>>,
     /// Typed once the shell has printed its prompt.
     pub pending_command: Option<String>,
     /// The title it had when saved, until the shell sets one.
@@ -99,6 +101,7 @@ impl Tab {
             home: PathBuf::new(),
             facts: Facts::default(),
             chat: saved.filter(|s| s.chat).map(|_| Box::default()),
+            hidden_chat: None,
             pending_command: None,
             restored_title: saved.and_then(|s| s.title.clone()),
         })
@@ -194,6 +197,13 @@ impl Tab {
         self.agent.is_some_and(|a| chat::AGENTS.contains(&a))
     }
 
+    pub fn toggle_chat(&mut self) {
+        match self.chat.take() {
+            Some(chat) => self.hidden_chat = Some(chat),
+            None => self.chat = Some(self.hidden_chat.take().unwrap_or_default()),
+        }
+    }
+
     pub fn shows_chat(&self) -> bool {
         self.chat.as_ref().is_some_and(|c| c.fixture.is_some() || self.can_chat())
     }
@@ -219,16 +229,20 @@ impl Tab {
                 Out::Press(keys) => term.type_bytes(keys),
                 Out::ShowTerminal => close = true,
                 Out::Say(text) => {
-                    let (hub, id, problem, repaint) = (hub.clone(), self.id.clone(), chat.problem.clone(), repaint.clone());
+                    let (hub, id, problem, unsent, repaint) = (hub.clone(), self.id.clone(), chat.problem.clone(), chat.unsent.clone(), repaint.clone());
                     std::thread::spawn(move || {
-                        *problem.lock().unwrap() = hub.say(&id, &text).err();
+                        let failed = hub.say(&id, &text).err();
+                        if failed.is_some() {
+                            unsent.lock().unwrap().push(text);
+                        }
+                        *problem.lock().unwrap() = failed;
                         repaint();
                     });
                 }
             }
         }
         if close {
-            self.chat = None;
+            self.toggle_chat();
         }
         ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|at| rect.contains(at)))
     }

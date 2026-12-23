@@ -2,11 +2,13 @@
 
 use super::{connect, read_frame, server::Server, write_frame, Reply, Request, Shell, Size, EXITED, INPUT, OUTPUT, RESIZE};
 use crate::paths;
-use std::sync::mpsc::{channel, Receiver, RecvError, RecvTimeoutError, Sender};
+use std::sync::mpsc::{channel, sync_channel, Receiver, RecvError, RecvTimeoutError, Sender, SyncSender};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 const START_TIMEOUT: Duration = Duration::from_secs(6);
+/// Pieces of output (64 KB at most) waiting to be drawn; past that the helper holds the rest.
+const MAX_WAITING: usize = 64;
 
 /// The socket of the helper this agterm uses.
 static HELPER: OnceLock<String> = OnceLock::new();
@@ -91,7 +93,7 @@ impl Link {
         let (_, opened) = connect(&helper, &Request { shell: Some(shell), size, ..request("open") })?;
         let (output, Reply { size, .. }) = connect(&helper, &request("output"))?;
         let (input, _) = connect(&helper, &request("input"))?;
-        let (from_shell, received) = channel();
+        let (from_shell, received) = sync_channel(MAX_WAITING);
         let (to_shell, typed) = channel();
         let (socket, again) = (helper.clone(), request("output"));
         std::thread::spawn(move || follow(output, &socket, &again, &from_shell));
@@ -135,7 +137,7 @@ pub fn end_all(ids: &[String]) {
 }
 
 /// Passes the shell's output on. A window that fell too far behind was let go: it connects again.
-fn follow(mut output: std::io::BufReader<interprocess::local_socket::Stream>, helper: &str, again: &Request, to: &Sender<FromShell>) {
+fn follow(mut output: std::io::BufReader<interprocess::local_socket::Stream>, helper: &str, again: &Request, to: &SyncSender<FromShell>) {
     loop {
         match read_frame(&mut output) {
             Ok((OUTPUT, bytes)) => {
@@ -180,6 +182,26 @@ mod tests {
             }
         }
         seen
+    }
+
+    /// A window that stops drawing holds a bounded amount of output, and still gets the end of it.
+    #[cfg(unix)]
+    #[test]
+    fn a_flood_waits_for_the_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = dir.path().join("s.sock").to_string_lossy().into_owned();
+        let _server = Server::start(&name).unwrap();
+        let shell = Shell { program: "/bin/sh".into(), args: vec!["-c".into(), "yes 'a line of output' | head -c 40000000; echo THE-END; sleep 20".into()], env: std::env::vars().collect(), ..Shell::default() };
+        let (link, from) = Link::open(name, "t", shell, Size { cols: 90, lines: 20, width: 8, height: 16 }).unwrap();
+        std::thread::sleep(Duration::from_secs(3));
+        let (mut end, deadline) = (Vec::new(), Instant::now() + Duration::from_secs(20));
+        while !String::from_utf8_lossy(&end).contains("THE-END") {
+            let Ok(Some(FromShell::Output(bytes))) = next(&from, Some(deadline)) else { panic!("the end never came") };
+            end.extend(bytes);
+            // Only the last piece matters, with room for a split one.
+            end.drain(..end.len().saturating_sub(70_000));
+        }
+        link.end();
     }
 
     #[test]
