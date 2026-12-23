@@ -61,15 +61,18 @@ fn standard(servers: &[Server]) -> Value {
     Value::Object(map)
 }
 
-/// Cursor Agent: agterm's plugin written to `dir`, and the arguments that load it. Cursor lists its
-/// server as plugin-agterm-<name>.
-pub fn cursor_args(user: &[String], servers: &[Server], instructions: &str, dir: &Path) -> Option<Vec<String>> {
-    let files = [
+/// Cursor Agent: agterm's plugin, as the files in its folder. Cursor lists its server as plugin-agterm-<name>.
+pub fn cursor_files(servers: &[Server], instructions: &str) -> [(&'static str, String); 3] {
+    [
         (".cursor-plugin/plugin.json", json!({"name": "agterm", "description": "Project memory and other agents, from agterm"}).to_string()),
         ("mcp.json", json!({"mcpServers": standard(servers)}).to_string()),
         ("rules/agterm.mdc", format!("---\ndescription: agterm\nalwaysApply: true\n---\n\n{instructions}\n")),
-    ];
-    for (name, text) in files {
+    ]
+}
+
+/// The plugin written to `dir`, and the arguments that load it.
+pub fn cursor_args(user: &[String], servers: &[Server], instructions: &str, dir: &Path) -> Option<Vec<String>> {
+    for (name, text) in cursor_files(servers, instructions) {
         let path = dir.join(name);
         std::fs::create_dir_all(path.parent()?).ok()?;
         std::fs::write(path, text).ok()?;

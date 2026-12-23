@@ -131,6 +131,9 @@ pub fn agent_wrapper(agent: &str, server: Option<&WindowsServer>, skip: bool) ->
         computers: server.computers.clone(),
         ..Default::default()
     };
+    if let Some(files) = launch::cursor_files(&ctx).filter(|_| agent == "cursor-agent") {
+        return out + &cursor_start(&files);
+    }
     match launch::plan(agent, &[], &ctx, |_| None) {
         Some(plan) => {
             for (key, value) in &plan.env {
@@ -141,6 +144,18 @@ pub fn agent_wrapper(agent: &str, server: Option<&WindowsServer>, skip: bool) ->
         }
         None => out + "exec \"$real\" \"$@\"\n",
     }
+}
+
+/// Writes Cursor's plugin to a folder of this tab's in the distro and starts Cursor with it, or
+/// without it when it can't be written.
+fn cursor_start(files: &[(&str, String)]) -> String {
+    let writes: Vec<String> = files.iter().map(|(name, text)| format!("printf '%s' {} > \"$plugin/{name}\"", sh_word(text))).collect();
+    format!(
+        "plugin=\"${{XDG_CACHE_HOME:-$HOME/.cache}}/agterm/cursor-$AGTERM_TAB_ID\"\n\
+         if (umask 077; mkdir -p \"$plugin/.cursor-plugin\" \"$plugin/rules\" &&\n{}); then\n  \
+         exec \"$real\" --plugin-dir \"$plugin\" \"$@\"\nfi\nexec \"$real\" \"$@\"\n",
+        writes.join(" &&\n")
+    )
 }
 
 /// `agterm-remote` in a distro: the Windows program at `exe` (as WSL reaches it), told where it was run.
@@ -238,6 +253,33 @@ mod tests {
         assert!(agent_wrapper("codex", None, false).ends_with("exec \"$real\" \"$@\"\n"));
         let oc = agent_wrapper("opencode", Some(&server()), false);
         assert!(oc.contains("[ -z \"$OPENCODE_CONFIG_CONTENT\" ] && OPENCODE_CONFIG_CONTENT="));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cursor_starts_with_a_plugin_it_wrote() {
+        use std::process::Command;
+        let dir = tempfile::tempdir().unwrap();
+        let (bin, real, home) = (dir.path().join("bin"), dir.path().join("real"), dir.path().join("it's home"));
+        for folder in [&bin, &real, &home] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        write_program(&bin.join("cursor-agent"), agent_wrapper("cursor-agent", Some(&server()), false)).unwrap();
+        write_program(&real.join("cursor-agent"), "#!/bin/sh\nprintf '%s\\n' \"$@\"\n".into()).unwrap();
+        let run = |home: &Path, words: &[&str]| {
+            let path = format!("{}:{}:/usr/bin:/bin", bin.display(), real.display());
+            let out = Command::new(bin.join("cursor-agent")).args(words).env("PATH", path).env("HOME", home).env("AGTERM_TAB_ID", "t7")
+                .env_remove("XDG_CACHE_HOME").env_remove("AGTERM_MCP").current_dir(dir.path()).output().unwrap();
+            String::from_utf8(out.stdout).unwrap().lines().map(String::from).collect::<Vec<_>>()
+        };
+        let plugin = home.join(".cache/agterm/cursor-t7");
+        assert_eq!(run(&home, &["fix it", "now"]), ["--plugin-dir", plugin.to_str().unwrap(), "fix it", "now"]);
+        let config: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(plugin.join("mcp.json")).unwrap()).unwrap();
+        let ours = &config["mcpServers"]["agterm"];
+        assert_eq!((ours["env"]["AGTERM_TAB_ID"].as_str(), ours["args"][0].as_str()), (Some("t7"), Some(r"C:\Users\me\agterm\mcp\agterm-mcp.bundle.mjs")));
+        assert!(plugin.join(".cursor-plugin/plugin.json").exists() && plugin.join("rules/agterm.mdc").exists());
+        assert_eq!(run(&home, &["login"]), ["login"]);
+        assert_eq!(run(Path::new("/dev/null"), &["hi"]), ["hi"]);
     }
 
     #[test]

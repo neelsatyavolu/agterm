@@ -71,7 +71,6 @@ pub fn plan(agent: &str, user: &[String], ctx: &Context, instructions_file: impl
         "claude" => mcp::claude_args(user, &servers, &text),
         "codex" => mcp::codex_args(user, &servers, &text),
         "amp" => mcp::amp_args(user, &servers),
-        // Not in WSL, where the wrapper has no folder to write it to.
         "cursor-agent" => mcp::cursor_args(user, &servers, &text, &instructions_file(&text)?.with_extension("cursor")),
         _ => {
             let variable = mcp::inline_config_variable(agent)?;
@@ -81,6 +80,13 @@ pub fn plan(agent: &str, user: &[String], ctx: &Context, instructions_file: impl
         }
     }?;
     Some(Plan { args, env: Vec::new() })
+}
+
+/// Cursor's plugin for a WSL wrapper, which writes the files itself when it starts.
+pub fn cursor_files(ctx: &Context) -> Option<[(&'static str, String); 3]> {
+    let server = server(ctx)?;
+    let text = instructions(&server, ctx);
+    Some(mcp::cursor_files(&[server], &text))
 }
 
 #[cfg(test)]

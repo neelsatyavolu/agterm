@@ -21,7 +21,7 @@
 - Added: On Windows, tabs can go down the left side: Settings → Appearance.
 - Added: On Windows, closing a tab asks first when an agent or program is still running in it.
 - Added: On Windows, Settings → General can keep the PC awake while agents work.
-- Added: On Windows, Cursor Agent gets agterm's MCP server in PowerShell and Command Prompt tabs.
+- Added: On Windows, Cursor Agent gets agterm's MCP server.
 - Added: On Windows, the Usage window shows Codex's plan limits.
 - Added: On Windows, team sessions, project memory inside WSL tabs, and questions from your other computers to Codex and Grok tabs.
 - Added: agterm for Windows can run tasks for your other computers itself: Settings → "Let my other computers run tasks on this PC". It replaces agterm-worker.exe and keeps its pairing.
