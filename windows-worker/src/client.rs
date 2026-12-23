@@ -16,8 +16,7 @@ use std::{
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long a read waits: short while sending, so replies never pile up unread.
-const PEEK: Duration = Duration::from_millis(1);
+/// How long a read waits once everything is sent.
 const WAIT: Duration = Duration::from_millis(500);
 const CHUNK: usize = 64 * 1024;
 
@@ -91,12 +90,19 @@ impl<'a> Call<'a> {
         for message in [Message::Auth(crypto::token(&pairing.secret)), Message::Exec(argv.to_vec())] {
             call.stream.write_all(&encode(&message)).map_err(text)?;
         }
-        call.wait_at_most(PEEK).map_err(text)?;
         Ok(call)
     }
 
-    fn wait_at_most(&self, time: Duration) -> io::Result<()> {
-        self.stream.get_ref().0.set_read_timeout(Some(time))
+    /// Reads what has already arrived, so replies never pile up unread while sending. Without a
+    /// timeout: Windows rounds a short one up, which took 0.1 s for every piece sent.
+    fn drain(&mut self) -> io::Result<()> {
+        self.stream.get_ref().0.set_nonblocking(true)?;
+        let read = (|| {
+            while self.status.is_none() && self.take()? {}
+            Ok(())
+        })();
+        self.stream.get_ref().0.set_nonblocking(false)?;
+        read
     }
 
     /// Reads what has arrived; false when nothing had.
@@ -130,7 +136,7 @@ impl<'a> Call<'a> {
         let text = |e: io::Error| e.to_string();
         if self.status.is_none() {
             self.stream.write_all(&encode(&Message::Input(Vec::new()))).map_err(text)?;
-            self.wait_at_most(WAIT).map_err(text)?;
+            self.stream.get_ref().0.set_read_timeout(Some(WAIT)).map_err(text)?;
         }
         while self.status.is_none() {
             self.take().map_err(text)?;
@@ -151,7 +157,7 @@ impl Write for Call<'_> {
         }
         let piece = &data[..data.len().min(CHUNK)];
         self.stream.write_all(&encode(&Message::Input(piece.to_vec())))?;
-        while self.status.is_none() && self.take()? {}
+        self.drain()?;
         Ok(piece.len())
     }
 
