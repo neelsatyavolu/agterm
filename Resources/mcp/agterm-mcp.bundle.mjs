@@ -38962,7 +38962,7 @@ async function serveStdio(server, shutdown) {
 // agterm-memory-tools.mjs
 import { createHash } from "node:crypto";
 import { mkdirSync as mkdirSync4 } from "node:fs";
-import { dirname as dirname5, join as join9 } from "node:path";
+import { dirname as dirname6, join as join10 } from "node:path";
 
 // agmux-debug.mjs
 import { openSync, fstatSync, readSync, closeSync, constants } from "node:fs";
@@ -39047,15 +39047,57 @@ import {
   readdirSync as readdirSync2,
   readFileSync as readFileSync5,
   readlinkSync,
-  renameSync as renameSync2,
   rmSync,
-  lstatSync,
-  symlinkSync,
+  lstatSync as lstatSync2,
   unlinkSync,
   writeFileSync as writeFileSync2,
   existsSync as existsSync2
 } from "node:fs";
-import { basename, dirname as dirname3, join as join6 } from "node:path";
+import { basename, dirname as dirname4, join as join7 } from "node:path";
+
+// agmux-lock-files.mjs
+import { lstatSync, renameSync as renameSync2, symlinkSync } from "node:fs";
+import { dirname as dirname3, join as join6 } from "node:path";
+var BUSY_CODES = /* @__PURE__ */ new Set(["EPERM", "EACCES", "EBUSY"]);
+var BUSY_RETRY_MS = 1e3;
+var sleepArray = new Int32Array(new SharedArrayBuffer(4));
+var symlink = symlinkSync;
+function present2(path4) {
+  try {
+    lstatSync(path4);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function renameWhenFree(from, to, { platform = process.platform, rename: rename2 = renameSync2 } = {}) {
+  const deadline = Date.now() + BUSY_RETRY_MS;
+  while (true) {
+    try {
+      return rename2(from, to);
+    } catch (error62) {
+      if (platform !== "win32" || !BUSY_CODES.has(error62?.code) || Date.now() >= deadline) throw error62;
+      Atomics.wait(sleepArray, 0, 0, 5);
+    }
+  }
+}
+function publishLock(targetName, path4) {
+  try {
+    symlink(targetName, path4, "dir");
+  } catch (error62) {
+    if (error62?.code !== "EPERM") throw error62;
+    const taken = () => Object.assign(new Error(`lock already exists: ${path4}`), { code: "EEXIST" });
+    if (present2(path4)) throw taken();
+    try {
+      renameSync2(join6(dirname3(path4), targetName), path4);
+    } catch (renameError) {
+      if (present2(path4) || BUSY_CODES.has(renameError?.code)) throw taken();
+      throw renameError;
+    }
+  }
+}
+
+// agmux-memory-store.mjs
 var KINDS2 = ["note", "decision", "pin", "issue", "fact"];
 var SOURCES = ["user", "agent", "system"];
 var STATUSES = ["current", "superseded", "resolved"];
@@ -39067,7 +39109,7 @@ var TITLE_MAX_CHARS = 200;
 var CONTENT_MAX_CHARS = 12e3;
 var SOURCE_PRECEDENCE = { agent: 1, system: 2, user: 3 };
 var LOCK_CONTENTION_CODES = /* @__PURE__ */ new Set(["EEXIST", "ENOTEMPTY", "ENOTDIR", "EISDIR"]);
-var sleepArray = new Int32Array(new SharedArrayBuffer(4));
+var sleepArray2 = new Int32Array(new SharedArrayBuffer(4));
 function nowIso() {
   return (/* @__PURE__ */ new Date()).toISOString();
 }
@@ -39081,8 +39123,8 @@ function emptyStore(projectId = "") {
   };
 }
 function resolvePaths(env = process.env) {
-  const storePath = env.AGMUX_MEMORY_STORE || join6(process.cwd(), "memory.json");
-  const mdPath = env.AGMUX_MEMORY_MD || join6(process.cwd(), ".agmux", "MEMORY.md");
+  const storePath = env.AGMUX_MEMORY_STORE || join7(process.cwd(), "memory.json");
+  const mdPath = env.AGMUX_MEMORY_MD || join7(process.cwd(), ".agmux", "MEMORY.md");
   const projectId = env.AGMUX_PROJECT_ID || env.AGMUX_THREAD_ID || "";
   const extraRaw = String(env.AGMUX_MEMORY_MD_EXTRA || "").trim();
   let mdExtra = [];
@@ -39120,12 +39162,12 @@ function loadStore(storePath, projectId = "") {
   }
 }
 function atomicWrite(path4, content) {
-  const dir = dirname3(path4);
+  const dir = dirname4(path4);
   mkdirSync2(dir, { recursive: true });
   const tmp = `${path4}.${process.pid}.${Date.now()}.${randomUUID3()}.tmp`;
   try {
     writeFileSync2(tmp, content, "utf8");
-    renameSync2(tmp, path4);
+    renameWhenFree(tmp, path4);
   } finally {
     rmSync(tmp, { force: true });
   }
@@ -39269,13 +39311,13 @@ function lockOptions(options = {}) {
 }
 function safeOwnedTarget(path4, rolePath = path4) {
   try {
-    if (!lstatSync(path4).isSymbolicLink()) return null;
+    if (!lstatSync2(path4).isSymbolicLink()) return null;
     const target = readlinkSync(path4);
     if (target !== basename(target) || !target.startsWith(`${basename(rolePath)}.owner-`)) {
       return null;
     }
-    const targetPath = join6(dirname3(path4), target);
-    if (!lstatSync(targetPath).isDirectory()) return null;
+    const targetPath = join7(dirname4(path4), target);
+    if (!lstatSync2(targetPath).isDirectory()) return null;
     return targetPath;
   } catch {
     return null;
@@ -39283,7 +39325,7 @@ function safeOwnedTarget(path4, rolePath = path4) {
 }
 function pathPresent(path4) {
   try {
-    lstatSync(path4);
+    lstatSync2(path4);
     return true;
   } catch {
     return false;
@@ -39291,10 +39333,10 @@ function pathPresent(path4) {
 }
 function readLockOwner(path4, rolePath = path4) {
   try {
-    const isSymlink = lstatSync(path4).isSymbolicLink();
+    const isSymlink = lstatSync2(path4).isSymbolicLink();
     const targetPath = isSymlink ? safeOwnedTarget(path4, rolePath) : null;
     if (isSymlink && !targetPath) return null;
-    const owner = JSON.parse(readFileSync5(join6(path4, "owner.json"), "utf8"));
+    const owner = JSON.parse(readFileSync5(join7(path4, "owner.json"), "utf8"));
     if (targetPath && (typeof owner?.token !== "string" || !basename(targetPath).endsWith(`-${owner.token}`))) {
       return null;
     }
@@ -39305,11 +39347,11 @@ function readLockOwner(path4, rolePath = path4) {
 }
 function publishOwnedPath(path4, token, onRenamedForReleaseForTest) {
   const targetName = `${basename(path4)}.owner-${process.pid}-${token}`;
-  const targetPath = join6(dirname3(path4), targetName);
+  const targetPath = join7(dirname4(path4), targetName);
   mkdirSync2(targetPath);
   try {
     writeFileSync2(
-      join6(targetPath, "owner.json"),
+      join7(targetPath, "owner.json"),
       JSON.stringify({ pid: process.pid, acquiredAt: nowIso(), token })
     );
     if (readLockOwner(targetPath)?.token !== token) {
@@ -39317,7 +39359,7 @@ function publishOwnedPath(path4, token, onRenamedForReleaseForTest) {
       error62.code = "EEXIST";
       throw error62;
     }
-    symlinkSync(targetName, path4, "dir");
+    publishLock(targetName, path4);
     const lock = { lockPath: path4, token, onRenamedForReleaseForTest };
     if (!lockIsOwned(lock)) {
       const error62 = new Error("lock ownership changed during publication");
@@ -39376,7 +39418,7 @@ function acquireStoreLock(storePath, inputOptions = {}) {
         `timed out after ${options.retryMs}ms waiting for memory store lock: ${lockPath}; if its owner crashed, remove the lock only after confirming no agent is active`
       );
     }
-    Atomics.wait(sleepArray, 0, 0, 10);
+    Atomics.wait(sleepArray2, 0, 0, 10);
   }
 }
 function acquireReclaimGuard(lockPath, options) {
@@ -39417,13 +39459,13 @@ function reclaimAbandonedGuard(guardPath, options) {
   }
   const quarantinePath = `${guardPath}.quarantine-${process.pid}-${randomUUID3()}`;
   try {
-    renameSync2(guardPath, quarantinePath);
+    renameWhenFree(guardPath, quarantinePath);
   } catch {
     releaseStoreLock(recovery);
     return false;
   }
   const quarantinedOwner = readLockOwner(quarantinePath, guardPath);
-  const quarantinedRecovery = readLockOwner(join6(quarantinePath, "recovery"));
+  const quarantinedRecovery = readLockOwner(join7(quarantinePath, "recovery"));
   if (quarantinedOwner?.token !== owner.token || quarantinedRecovery?.token !== recovery.token) {
     restoreQuarantinedLock(quarantinePath, guardPath);
     return false;
@@ -39433,7 +39475,7 @@ function reclaimAbandonedGuard(guardPath, options) {
 }
 function acquireRecoveryClaim(guardPath, parentToken, options) {
   if (readLockOwner(guardPath)?.token !== parentToken) return null;
-  const recoveryPath = join6(guardPath, "recovery");
+  const recoveryPath = join7(guardPath, "recovery");
   const token = randomUUID3();
   try {
     const recovery = publishOwnedPath(
@@ -39456,17 +39498,17 @@ function acquireRecoveryClaim(guardPath, parentToken, options) {
   return null;
 }
 function reclaimAbandonedRecoveryClaim(guardPath, parentToken, options) {
-  const recoveryPath = join6(guardPath, "recovery");
+  const recoveryPath = join7(guardPath, "recovery");
   const owner = readLockOwner(recoveryPath);
   if (readLockOwner(guardPath)?.token !== parentToken || !ownerIsExpiredAndDead(owner, options) || readLockOwner(guardPath)?.token !== parentToken || readLockOwner(recoveryPath)?.token !== owner.token) {
     return false;
   }
-  const quarantinePath = join6(
+  const quarantinePath = join7(
     guardPath,
     `recovery.quarantine-${process.pid}-${randomUUID3()}`
   );
   try {
-    renameSync2(recoveryPath, quarantinePath);
+    renameWhenFree(recoveryPath, quarantinePath);
   } catch {
     return false;
   }
@@ -39484,7 +39526,7 @@ function reclaimAbandonedLock(lockPath, options) {
   if (!ownerIsExpiredAndDead(owner, options)) return false;
   const quarantinePath = `${lockPath}.quarantine-${process.pid}-${randomUUID3()}`;
   try {
-    renameSync2(lockPath, quarantinePath);
+    renameWhenFree(lockPath, quarantinePath);
   } catch {
     return false;
   }
@@ -39507,17 +39549,17 @@ function cleanupAbandonedQuarantines(lockPath, options) {
   const prefix = `${basename(lockPath)}.quarantine-`;
   let candidates;
   try {
-    candidates = readdirSync2(dirname3(lockPath), { withFileTypes: true }).filter((entry) => (entry.isDirectory() || entry.isSymbolicLink()) && entry.name.startsWith(prefix));
+    candidates = readdirSync2(dirname4(lockPath), { withFileTypes: true }).filter((entry) => (entry.isDirectory() || entry.isSymbolicLink()) && entry.name.startsWith(prefix));
   } catch {
     return;
   }
   for (const entry of candidates) {
-    const path4 = join6(dirname3(lockPath), entry.name);
+    const path4 = join7(dirname4(lockPath), entry.name);
     const owner = readLockOwner(path4, lockPath);
     if (!ownerIsExpiredAndDead(owner, options)) continue;
     const cleanupPath = `${path4}.cleanup-${process.pid}-${randomUUID3()}`;
     try {
-      renameSync2(path4, cleanupPath);
+      renameWhenFree(path4, cleanupPath);
     } catch {
       continue;
     }
@@ -39536,18 +39578,18 @@ function restoreQuarantinedLock(quarantinePath, lockPath) {
   try {
     const symlinkTarget = safeOwnedTarget(quarantinePath, lockPath);
     if (symlinkTarget) {
-      symlinkSync(basename(symlinkTarget), lockPath, "dir");
+      publishLock(basename(symlinkTarget), lockPath);
       if (readLockOwner(lockPath)?.token === owner.token) unlinkSync(quarantinePath);
       return;
     }
     const targetName = `${basename(lockPath)}.owner-${process.pid}-${owner.token}`;
-    const targetPath = join6(dirname3(lockPath), targetName);
-    renameSync2(quarantinePath, targetPath);
+    const targetPath = join7(dirname4(lockPath), targetName);
+    renameWhenFree(quarantinePath, targetPath);
     try {
-      symlinkSync(targetName, lockPath, "dir");
+      publishLock(targetName, lockPath);
     } catch (error62) {
       try {
-        renameSync2(targetPath, quarantinePath);
+        renameWhenFree(targetPath, quarantinePath);
       } catch {
       }
       throw error62;
@@ -39575,7 +39617,7 @@ function cleanupAbandonedOwnerTargets(rolePath, options) {
   const prefix = `${basename(rolePath)}.owner-`;
   let entries;
   try {
-    entries = readdirSync2(dirname3(rolePath), { withFileTypes: true });
+    entries = readdirSync2(dirname4(rolePath), { withFileTypes: true });
   } catch {
     return;
   }
@@ -39583,18 +39625,18 @@ function cleanupAbandonedOwnerTargets(rolePath, options) {
   for (const entry of entries) {
     if (!entry.isSymbolicLink()) continue;
     try {
-      referenced.add(readlinkSync(join6(dirname3(rolePath), entry.name)));
+      referenced.add(readlinkSync(join7(dirname4(rolePath), entry.name)));
     } catch {
     }
   }
   for (const entry of entries) {
     if (!entry.isDirectory() || !entry.name.startsWith(prefix) || referenced.has(entry.name)) continue;
-    const path4 = join6(dirname3(rolePath), entry.name);
+    const path4 = join7(dirname4(rolePath), entry.name);
     const owner = readLockOwner(path4);
     if (!ownerIsExpiredAndDead(owner, options) || !entry.name.endsWith(`-${owner.token}`)) continue;
     const cleanup = `${path4}.cleanup-${process.pid}-${randomUUID3()}`;
     try {
-      renameSync2(path4, cleanup);
+      renameWhenFree(path4, cleanup);
     } catch {
       continue;
     }
@@ -39609,7 +39651,7 @@ function releaseStoreLock(lock) {
   if (!lockIsOwned(lock)) return false;
   const releasePath = `${lock.lockPath}.release-${process.pid}-${lock.token}`;
   try {
-    renameSync2(lock.lockPath, releasePath);
+    renameWhenFree(lock.lockPath, releasePath);
   } catch {
     return false;
   }
@@ -40153,17 +40195,15 @@ import {
   readdirSync as readdirSync3,
   readFileSync as readFileSync6,
   readlinkSync as readlinkSync2,
-  renameSync as renameSync3,
   rmSync as rmSync2,
-  lstatSync as lstatSync2,
-  symlinkSync as symlinkSync2,
+  lstatSync as lstatSync3,
   unlinkSync as unlinkSync2,
   statSync as statSync3,
   writeFileSync as writeFileSync3,
   existsSync as existsSync3
 } from "node:fs";
 import { randomUUID as randomUUID4 } from "node:crypto";
-import { basename as basename2, dirname as dirname4, join as join7 } from "node:path";
+import { basename as basename2, dirname as dirname5, join as join8 } from "node:path";
 var MAX_SESSIONS = 40;
 var MAX_STORE_BYTES2 = 8 * 1024 * 1024;
 var LOCK_RETRY_MS2 = 5e3;
@@ -40172,7 +40212,7 @@ var TITLE_MAX_CHARS2 = 200;
 var SUMMARY_MAX_CHARS = 4e3;
 var SUMMARY_PRECEDENCE = { extractive: 1, auto: 2, agent: 3 };
 var LOCK_CONTENTION_CODES2 = /* @__PURE__ */ new Set(["EEXIST", "ENOTEMPTY", "ENOTDIR", "EISDIR"]);
-var sleepArray2 = new Int32Array(new SharedArrayBuffer(4));
+var sleepArray3 = new Int32Array(new SharedArrayBuffer(4));
 function nowIso2() {
   return (/* @__PURE__ */ new Date()).toISOString();
 }
@@ -40186,8 +40226,8 @@ function emptyHandoffStore(projectId = "") {
   };
 }
 function resolveHandoffPaths(env = process.env) {
-  const storePath = env.AGMUX_HANDOFF_STORE || join7(process.cwd(), "handoffs.json");
-  const mdPath = env.AGMUX_SESSIONS_MD || join7(process.cwd(), ".agmux", "SESSIONS.md");
+  const storePath = env.AGMUX_HANDOFF_STORE || join8(process.cwd(), "handoffs.json");
+  const mdPath = env.AGMUX_SESSIONS_MD || join8(process.cwd(), ".agmux", "SESSIONS.md");
   const projectId = env.AGMUX_PROJECT_ID || env.AGMUX_THREAD_ID || "";
   return { storePath, mdPath, projectId };
 }
@@ -40210,12 +40250,12 @@ function loadHandoffStore(storePath, projectId = "") {
   }
 }
 function atomicWrite2(path4, content) {
-  const dir = dirname4(path4);
+  const dir = dirname5(path4);
   mkdirSync3(dir, { recursive: true });
   const tmp = `${path4}.${process.pid}.${Date.now()}.${randomUUID4()}.tmp`;
   try {
     writeFileSync3(tmp, content, "utf8");
-    renameSync3(tmp, path4);
+    renameWhenFree(tmp, path4);
   } finally {
     rmSync2(tmp, { force: true });
   }
@@ -40297,11 +40337,11 @@ function lockOptions2(options = {}) {
 }
 function safeOwnedTarget2(path4, rolePath = path4) {
   try {
-    if (!lstatSync2(path4).isSymbolicLink()) return null;
+    if (!lstatSync3(path4).isSymbolicLink()) return null;
     const target = readlinkSync2(path4);
     if (target !== basename2(target) || !target.startsWith(`${basename2(rolePath)}.owner-`)) return null;
-    const targetPath = join7(dirname4(path4), target);
-    if (!lstatSync2(targetPath).isDirectory()) return null;
+    const targetPath = join8(dirname5(path4), target);
+    if (!lstatSync3(targetPath).isDirectory()) return null;
     return targetPath;
   } catch {
     return null;
@@ -40309,7 +40349,7 @@ function safeOwnedTarget2(path4, rolePath = path4) {
 }
 function pathPresent2(path4) {
   try {
-    lstatSync2(path4);
+    lstatSync3(path4);
     return true;
   } catch {
     return false;
@@ -40317,10 +40357,10 @@ function pathPresent2(path4) {
 }
 function readLockOwner2(path4, rolePath = path4) {
   try {
-    const isSymlink = lstatSync2(path4).isSymbolicLink();
+    const isSymlink = lstatSync3(path4).isSymbolicLink();
     const targetPath = isSymlink ? safeOwnedTarget2(path4, rolePath) : null;
     if (isSymlink && !targetPath) return null;
-    const owner = JSON.parse(readFileSync6(join7(path4, "owner.json"), "utf8"));
+    const owner = JSON.parse(readFileSync6(join8(path4, "owner.json"), "utf8"));
     if (targetPath && (typeof owner?.token !== "string" || !basename2(targetPath).endsWith(`-${owner.token}`))) return null;
     return owner;
   } catch {
@@ -40329,16 +40369,16 @@ function readLockOwner2(path4, rolePath = path4) {
 }
 function publishOwnedPath2(path4, token, onRenamedForReleaseForTest) {
   const targetName = `${basename2(path4)}.owner-${process.pid}-${token}`;
-  const targetPath = join7(dirname4(path4), targetName);
+  const targetPath = join8(dirname5(path4), targetName);
   mkdirSync3(targetPath);
   try {
-    writeFileSync3(join7(targetPath, "owner.json"), JSON.stringify({ pid: process.pid, acquiredAt: nowIso2(), token }));
+    writeFileSync3(join8(targetPath, "owner.json"), JSON.stringify({ pid: process.pid, acquiredAt: nowIso2(), token }));
     if (readLockOwner2(targetPath)?.token !== token) {
       const error62 = new Error("lock owner target changed during initialization");
       error62.code = "EEXIST";
       throw error62;
     }
-    symlinkSync2(targetName, path4, "dir");
+    publishLock(targetName, path4);
     const lock = { lockPath: path4, token, onRenamedForReleaseForTest };
     if (!lockIsOwned2(lock)) {
       const error62 = new Error("lock ownership changed during publication");
@@ -40395,7 +40435,7 @@ function acquireStoreLock2(storePath, inputOptions = {}) {
         `timed out after ${options.retryMs}ms waiting for handoff store lock: ${lockPath}; if its owner crashed, remove the lock only after confirming no agent is active`
       );
     }
-    Atomics.wait(sleepArray2, 0, 0, 10);
+    Atomics.wait(sleepArray3, 0, 0, 10);
   }
 }
 function acquireReclaimGuard2(lockPath, options) {
@@ -40436,13 +40476,13 @@ function reclaimAbandonedGuard2(guardPath, options) {
   }
   const quarantinePath = `${guardPath}.quarantine-${process.pid}-${randomUUID4()}`;
   try {
-    renameSync3(guardPath, quarantinePath);
+    renameWhenFree(guardPath, quarantinePath);
   } catch {
     releaseStoreLock2(recovery);
     return false;
   }
   const quarantinedOwner = readLockOwner2(quarantinePath, guardPath);
-  const quarantinedRecovery = readLockOwner2(join7(quarantinePath, "recovery"));
+  const quarantinedRecovery = readLockOwner2(join8(quarantinePath, "recovery"));
   if (quarantinedOwner?.token !== owner.token || quarantinedRecovery?.token !== recovery.token) {
     restoreQuarantinedLock2(quarantinePath, guardPath);
     return false;
@@ -40452,7 +40492,7 @@ function reclaimAbandonedGuard2(guardPath, options) {
 }
 function acquireRecoveryClaim2(guardPath, parentToken, options) {
   if (readLockOwner2(guardPath)?.token !== parentToken) return null;
-  const recoveryPath = join7(guardPath, "recovery");
+  const recoveryPath = join8(guardPath, "recovery");
   const token = randomUUID4();
   try {
     const recovery = publishOwnedPath2(recoveryPath, token, options.onRecoveryClaimRenamedForReleaseForTest);
@@ -40469,17 +40509,17 @@ function acquireRecoveryClaim2(guardPath, parentToken, options) {
   return null;
 }
 function reclaimAbandonedRecoveryClaim2(guardPath, parentToken, options) {
-  const recoveryPath = join7(guardPath, "recovery");
+  const recoveryPath = join8(guardPath, "recovery");
   const owner = readLockOwner2(recoveryPath);
   if (readLockOwner2(guardPath)?.token !== parentToken || !ownerIsExpiredAndDead2(owner, options) || readLockOwner2(guardPath)?.token !== parentToken || readLockOwner2(recoveryPath)?.token !== owner.token) {
     return false;
   }
-  const quarantinePath = join7(
+  const quarantinePath = join8(
     guardPath,
     `recovery.quarantine-${process.pid}-${randomUUID4()}`
   );
   try {
-    renameSync3(recoveryPath, quarantinePath);
+    renameWhenFree(recoveryPath, quarantinePath);
   } catch {
     return false;
   }
@@ -40496,7 +40536,7 @@ function reclaimAbandonedLock2(lockPath, options) {
   if (!ownerIsExpiredAndDead2(owner, options)) return false;
   const quarantinePath = `${lockPath}.quarantine-${process.pid}-${randomUUID4()}`;
   try {
-    renameSync3(lockPath, quarantinePath);
+    renameWhenFree(lockPath, quarantinePath);
   } catch {
     return false;
   }
@@ -40519,17 +40559,17 @@ function cleanupAbandonedQuarantines2(lockPath, options) {
   const prefix = `${basename2(lockPath)}.quarantine-`;
   let candidates;
   try {
-    candidates = readdirSync3(dirname4(lockPath), { withFileTypes: true }).filter((entry) => (entry.isDirectory() || entry.isSymbolicLink()) && entry.name.startsWith(prefix));
+    candidates = readdirSync3(dirname5(lockPath), { withFileTypes: true }).filter((entry) => (entry.isDirectory() || entry.isSymbolicLink()) && entry.name.startsWith(prefix));
   } catch {
     return;
   }
   for (const entry of candidates) {
-    const path4 = join7(dirname4(lockPath), entry.name);
+    const path4 = join8(dirname5(lockPath), entry.name);
     const owner = readLockOwner2(path4, lockPath);
     if (!ownerIsExpiredAndDead2(owner, options)) continue;
     const cleanupPath = `${path4}.cleanup-${process.pid}-${randomUUID4()}`;
     try {
-      renameSync3(path4, cleanupPath);
+      renameWhenFree(path4, cleanupPath);
     } catch {
       continue;
     }
@@ -40548,18 +40588,18 @@ function restoreQuarantinedLock2(quarantinePath, lockPath) {
   try {
     const symlinkTarget = safeOwnedTarget2(quarantinePath, lockPath);
     if (symlinkTarget) {
-      symlinkSync2(basename2(symlinkTarget), lockPath, "dir");
+      publishLock(basename2(symlinkTarget), lockPath);
       if (readLockOwner2(lockPath)?.token === owner.token) unlinkSync2(quarantinePath);
       return;
     }
     const targetName = `${basename2(lockPath)}.owner-${process.pid}-${owner.token}`;
-    const targetPath = join7(dirname4(lockPath), targetName);
-    renameSync3(quarantinePath, targetPath);
+    const targetPath = join8(dirname5(lockPath), targetName);
+    renameWhenFree(quarantinePath, targetPath);
     try {
-      symlinkSync2(targetName, lockPath, "dir");
+      publishLock(targetName, lockPath);
     } catch (error62) {
       try {
-        renameSync3(targetPath, quarantinePath);
+        renameWhenFree(targetPath, quarantinePath);
       } catch {
       }
       throw error62;
@@ -40585,7 +40625,7 @@ function cleanupAbandonedOwnerTargets2(rolePath, options) {
   const prefix = `${basename2(rolePath)}.owner-`;
   let entries;
   try {
-    entries = readdirSync3(dirname4(rolePath), { withFileTypes: true });
+    entries = readdirSync3(dirname5(rolePath), { withFileTypes: true });
   } catch {
     return;
   }
@@ -40593,18 +40633,18 @@ function cleanupAbandonedOwnerTargets2(rolePath, options) {
   for (const entry of entries) {
     if (!entry.isSymbolicLink()) continue;
     try {
-      referenced.add(readlinkSync2(join7(dirname4(rolePath), entry.name)));
+      referenced.add(readlinkSync2(join8(dirname5(rolePath), entry.name)));
     } catch {
     }
   }
   for (const entry of entries) {
     if (!entry.isDirectory() || !entry.name.startsWith(prefix) || referenced.has(entry.name)) continue;
-    const path4 = join7(dirname4(rolePath), entry.name);
+    const path4 = join8(dirname5(rolePath), entry.name);
     const owner = readLockOwner2(path4);
     if (!ownerIsExpiredAndDead2(owner, options) || !entry.name.endsWith(`-${owner.token}`)) continue;
     const cleanup = `${path4}.cleanup-${process.pid}-${randomUUID4()}`;
     try {
-      renameSync3(path4, cleanup);
+      renameWhenFree(path4, cleanup);
     } catch {
       continue;
     }
@@ -40619,7 +40659,7 @@ function releaseStoreLock2(lock) {
   if (!lockIsOwned2(lock)) return false;
   const releasePath = `${lock.lockPath}.release-${process.pid}-${lock.token}`;
   try {
-    renameSync3(lock.lockPath, releasePath);
+    renameWhenFree(lock.lockPath, releasePath);
   } catch {
     return false;
   }
@@ -40849,7 +40889,7 @@ import {
   realpathSync
 } from "node:fs";
 import { homedir as homedir5 } from "node:os";
-import { isAbsolute, join as join8, relative } from "node:path";
+import { isAbsolute, join as join9, relative } from "node:path";
 var STOP = /* @__PURE__ */ new Set([
   "a",
   "an",
@@ -41136,10 +41176,10 @@ function allowedTranscriptRoots(env) {
   }
   if (configured.length === 0) {
     configured = [
-      join8(homedir5(), ".claude", "projects"),
-      join8(homedir5(), ".codex", "sessions"),
-      join8(homedir5(), ".grok", "sessions"),
-      join8(homedir5(), ".local", "share", "opencode")
+      join9(homedir5(), ".claude", "projects"),
+      join9(homedir5(), ".codex", "sessions"),
+      join9(homedir5(), ".grok", "sessions"),
+      join9(homedir5(), ".local", "share", "opencode")
     ];
   }
   return configured.flatMap((root) => {
@@ -42384,7 +42424,7 @@ function renameHints(text) {
 }
 function repoEnv(projectsDir, repoKey, sessionId) {
   const id = `agterm-${createHash("sha256").update(repoKey).digest("hex").slice(0, 16)}`;
-  const file2 = (name) => join9(projectsDir, id, name);
+  const file2 = (name) => join10(projectsDir, id, name);
   return {
     AGMUX_PROJECT_ID: id,
     AGMUX_MEMORY_STORE: file2("memory.json"),
@@ -42401,7 +42441,7 @@ function memoryConfigured(env = process.env) {
   return Boolean(env.AGMUX_MEMORY_STORE);
 }
 function registerMemoryTools(server, { sessionId, env = process.env, call = handleTool }) {
-  mkdirSync4(dirname5(env.AGMUX_MEMORY_STORE), { recursive: true });
+  mkdirSync4(dirname6(env.AGMUX_MEMORY_STORE), { recursive: true });
   try {
     ensureStore(env);
   } catch (err) {
