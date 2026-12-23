@@ -2,6 +2,8 @@
 
 pub mod app;
 pub mod commands;
+pub mod changes;
+pub mod facts;
 pub mod finder;
 pub mod icons;
 pub mod keys;

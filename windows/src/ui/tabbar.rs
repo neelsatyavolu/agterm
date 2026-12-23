@@ -18,7 +18,7 @@ const MAX_TAB: f32 = 280.0;
 const MIN_TAB: f32 = 150.0;
 /// + and its menu, after the last tab.
 const NEW_WIDTH: f32 = 58.0;
-const SETTINGS_WIDTH: f32 = 42.0;
+const SETTINGS_WIDTH: f32 = 74.0;
 const UPDATE_WIDTH: f32 = 118.0;
 const BUTTON: Vec2 = Vec2::new(28.0, 28.0);
 
@@ -49,6 +49,7 @@ pub struct Shown<'a> {
     pub profiles: &'a [Profile],
     pub agents: &'a [&'static AgentKind],
     pub update: &'a UpdateState,
+    pub changes_open: bool,
 }
 
 /// The dot and label color for a status; None draws the hollow idle dot.
@@ -128,7 +129,7 @@ pub fn show(ui: &mut Ui, strip: &mut Strip, shown: Shown, p: &Palette, renaming:
         }
     }
     new_buttons(ui, area.right(), full, p, &shown, actions);
-    right_buttons(ui, full, p, shown.update, actions);
+    right_buttons(ui, full, p, &shown, actions);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -191,7 +192,7 @@ fn draw_tab(ui: &mut Ui, shown: &Shown, i: usize, tab: &Tab, rect: Rect, p: &Pal
     response.context_menu(|ui| tab_menu(ui, shown, i, tab, actions));
 }
 
-/// Status, agent, folder and branch.
+/// Status, agent, lines it changed, folder, branch and cost.
 fn second_line(ui: &Ui, painter: &egui::Painter, tab: &Tab, at: Pos2, right: f32, p: &Palette) {
     let mut x = at.x;
     if let Some(agent) = tab.agent {
@@ -199,9 +200,16 @@ fn second_line(ui: &Ui, painter: &egui::Painter, tab: &Tab, at: Pos2, right: f32
         let color = status_color(p, tab.status).unwrap_or_else(|| p.fg3());
         x = painter.text(Pos2::new(x, at.y), Align2::LEFT_TOP, label, label_font(), color).right() + 7.0;
         x = painter.text(Pos2::new(x, at.y), Align2::LEFT_TOP, agent, meta_font(), p.fg2()).right() + 7.0;
+        for (sign, count, color) in [("+", tab.facts.added, p.ok), ("−", tab.facts.removed, p.danger)] {
+            if count > 0 && x < right - 40.0 {
+                x = painter.text(Pos2::new(x, at.y), Align2::LEFT_TOP, format!("{sign}{count}"), meta_font(), color.color()).right() + 5.0;
+            }
+        }
+        x += 2.0;
     }
+    let cost = tab.agent.and(tab.facts.usage.as_ref()).and_then(|u| u.cost_text());
     let place = tab.folder().or_else(|| tab.agent.is_none().then(|| tab.profile.name.clone()));
-    let meta: Vec<String> = [place, tab.branch.clone()].into_iter().flatten().collect();
+    let meta: Vec<String> = [place, tab.branch.clone(), cost].into_iter().flatten().collect();
     let meta = fit(ui, &meta.join("  "), &meta_font(), (right - x).max(0.0));
     painter.text(Pos2::new(x, at.y), Align2::LEFT_TOP, meta, meta_font(), p.fg3());
 }
@@ -295,18 +303,22 @@ fn new_buttons(ui: &mut Ui, left: f32, full: Rect, p: &Palette, shown: &Shown, a
     });
 }
 
-fn right_buttons(ui: &mut Ui, full: Rect, p: &Palette, update: &UpdateState, actions: &mut Vec<Action>) {
+fn right_buttons(ui: &mut Ui, full: Rect, p: &Palette, shown: &Shown, actions: &mut Vec<Action>) {
     let center = full.center().y;
     let gear = Rect::from_center_size(Pos2::new(full.right() - 24.0, center), BUTTON);
     if icons::button(ui, gear, Icon::Settings, p, false, "Settings (Ctrl+,)").clicked() {
         actions.push(Action::Run(Command::Settings));
     }
-    let text = match update {
+    let changes = gear.translate(Vec2::new(-31.0, 0.0));
+    if icons::button(ui, changes, Icon::Panel, p, shown.changes_open, "Changes (Ctrl+Shift+E)").clicked() {
+        actions.push(Action::Run(Command::Changes));
+    }
+    let text = match shown.update {
         UpdateState::Available(release) => format!("Update {}", release.version),
         UpdateState::Downloading(release, got) => format!("Updating {}%", got * 100 / release.size.max(1)),
         _ => return,
     };
-    let pill = Rect::from_center_size(Pos2::new(gear.left() - UPDATE_WIDTH / 2.0, center), Vec2::new(UPDATE_WIDTH - 10.0, 24.0));
+    let pill = Rect::from_center_size(Pos2::new(changes.left() - UPDATE_WIDTH / 2.0, center), Vec2::new(UPDATE_WIDTH - 10.0, 24.0));
     let response = ui.interact(pill, ui.id().with("update"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
     ui.painter().rect_filled(pill, 4.0, p.accent.over(p.chrome(), if response.hovered() { 0.32 } else { 0.22 }));
     ui.painter().text(pill.center(), Align2::CENTER_CENTER, text, FontId::proportional(12.5), p.fg.color());

@@ -1,5 +1,6 @@
 //! One tab: its terminal, its profile and what agterm knows about the agent in it.
 
+use super::facts::Facts;
 use super::poller::Detected;
 use crate::hub::TabInfo;
 use crate::persist::SavedTab;
@@ -32,6 +33,8 @@ pub struct Tab {
     pub cwd: Option<String>,
     pub branch: Option<String>,
     pub pids: Vec<u32>,
+    pub running: Option<crate::conversations::Running>,
+    pub facts: Facts,
     /// Typed once the shell has printed its prompt.
     pub pending_command: Option<String>,
     /// The title it had when saved, until the shell sets one.
@@ -82,6 +85,8 @@ impl Tab {
             cwd,
             branch: None,
             pids: Vec::new(),
+            running: None,
+            facts: Facts::default(),
             pending_command: None,
             restored_title: saved.and_then(|s| s.title.clone()),
         })
@@ -115,7 +120,9 @@ impl Tab {
                 self.signals = Signals { last_seen: self.signals.last_seen, ..Signals::default() };
             }
             self.agent = d.agent;
-            self.conversation = d.conversation.clone();
+            self.running = d.running.clone();
+            // Claude says which conversation it's in; for the others it's worked out (facts.rs).
+            self.conversation = d.conversation.clone().or_else(|| self.facts.conversation.clone().filter(|_| d.agent.is_some() && d.agent != Some("claude")));
             self.signals.agent_busy = d.busy;
             self.pids = d.pids.clone();
             if d.cwd.is_some() {
@@ -149,6 +156,7 @@ impl Tab {
             wsl_distro: self.profile.wsl_distro().map(String::from),
             branch: self.branch.clone(),
             pids: self.pids.clone(),
+            usage: self.facts.usage.clone(),
             last_output: self.term.last_output.map(|t| crate::iso::now() - t.elapsed().as_secs() as i64),
         }
     }

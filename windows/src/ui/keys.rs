@@ -24,6 +24,8 @@ pub enum Command {
     ShowBeside(usize),
     Finder,
     Find,
+    /// Shows or hides the changes panel.
+    Changes,
     Scroll(ScrollBy),
     SwitchTheme,
     CheckForUpdates,
@@ -81,6 +83,7 @@ pub fn shortcut(key: Key, m: Modifiers) -> Option<Command> {
         Key::W if !m.shift => Some(Command::CloseTab),
         Key::T => Some(Command::ReopenTab),
         Key::P if m.shift => Some(Command::Finder),
+        Key::E if m.shift => Some(Command::Changes),
         Key::F if m.shift => Some(Command::Find),
         Key::PageUp if m.shift => Some(Command::MoveTab(-1)),
         Key::PageDown if m.shift => Some(Command::MoveTab(1)),

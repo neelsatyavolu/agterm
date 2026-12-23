@@ -42,7 +42,11 @@ fn settings_page(app: &mut App, page: Page) {
 fn scenes() -> VecDeque<Scene> {
     VecDeque::from([
         ("tab-1-paper", (|app, _| { app.selected = 0; app.settings.theme = ThemeId::Paper; }) as fn(&mut App, &egui::Context)),
-        ("settings-general-paper", |app, _| settings_page(app, Page::General)),
+        ("changes-paper", |app, ctx| app.run(ctx, Command::Changes)),
+        ("changes-uncommitted-ink", |app, _| { app.settings.theme = ThemeId::Ink; app.changes.pick(crate::changes::Scope::Uncommitted); }),
+        ("changes-branch-ink", |app, _| app.changes.pick(crate::changes::Scope::Branch)),
+        ("changes-none-paper", |app, _| { app.settings.theme = ThemeId::Paper; app.selected = 1; }),
+        ("settings-general-paper", |app, _| { app.selected = 0; app.settings.show_changes = false; settings_page(app, Page::General); }),
         ("settings-appearance-paper", |app, _| settings_page(app, Page::Appearance)),
         ("settings-agents-ink", |app, _| { app.settings.theme = ThemeId::Ink; settings_page(app, Page::Agents); }),
         ("settings-computers-ink", |app, _| settings_page(app, Page::Computers)),
@@ -111,6 +115,7 @@ impl SelfTest {
         let tabs = app.tabs.len();
         match self.stage {
             0 => {
+                super::selftest_script::make_repo(&self.dir);
                 let wanted = std::env::var("AGTERM_SELFTEST_PROFILES").ok();
                 let ids: Vec<String> = match wanted {
                     Some(list) => list.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
@@ -172,7 +177,7 @@ impl SelfTest {
                 }
                 None => self.finish(app, ctx, "ok"),
             },
-            6 if app.services.tasks.state().busy => {}
+            6 if app.services.tasks.state().busy || (app.settings.show_changes && !app.changes.is_loaded()) => {}
             6 if self.wait(0.8) => {
                 self.request(ctx, format!("{}.png", self.scene));
                 self.stage = 5;
@@ -224,6 +229,7 @@ impl SelfTest {
 
     fn finish(&mut self, app: &mut App, ctx: &egui::Context, result: &str) {
         let tabs: Vec<Value> = app.tabs.iter().map(|t| json!({
+            "changed": [t.facts.added, t.facts.removed], "usage": t.facts.usage.as_ref().map(|u| json!({"tokens": u.tokens, "cost": u.cost_text(), "model": u.model})),
             "id": t.id, "profile": t.profile.id, "title": t.title(), "cwd": t.cwd, "agent": t.agent,
             "status": t.status.wire(), "conversation": t.conversation, "branch": t.branch, "shell_pid": t.term.pid,
             "processes": t.pids.len(), "screen": t.term.screen_lines().into_iter().filter(|l| !l.is_empty()).collect::<Vec<_>>(),

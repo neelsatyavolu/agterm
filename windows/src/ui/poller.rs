@@ -1,6 +1,7 @@
 //! Finds the agent in each tab off the UI thread: every second for native tabs (the process
 //! tree), every two seconds per WSL distro (`wsl::POLL_SCRIPT`), plus each tab's git branch.
 
+use crate::conversations::Running;
 use crate::{claude, gitinfo, node, procs, wsl};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -23,6 +24,8 @@ pub struct Detected {
     pub conversation: Option<String>,
     pub busy: Option<bool>,
     pub branch: Option<String>,
+    /// Its command line, folder and start, when it runs natively.
+    pub running: Option<Running>,
 }
 
 #[derive(Default)]
@@ -34,7 +37,7 @@ pub struct Poller {
 /// The folder as Windows reads it: WSL paths through \\wsl.localhost\<distro>.
 fn readable_path(cwd: &str, distro: Option<&str>) -> PathBuf {
     match distro {
-        Some(d) if cwd.starts_with('/') => PathBuf::from(format!(r"\\wsl.localhost\{d}{}", cwd.replace('/', "\\"))),
+        Some(d) if cwd.starts_with('/') => crate::paths::from_wsl(cwd, d),
         _ => PathBuf::from(cwd),
     }
 }
@@ -72,6 +75,7 @@ impl Poller {
                                 cwd: t.cwd,
                                 conversation: t.claude_session.as_ref().map(|s| s.0.clone()),
                                 busy: t.claude_session.and_then(|s| s.1),
+                                running: None,
                             });
                         }
                     }
@@ -97,6 +101,7 @@ fn native(all: &[procs::Proc], shell: u32) -> Detected {
     Detected {
         agent: tab.agent,
         branch: tab.cwd.as_deref().and_then(|c| gitinfo::branch(std::path::Path::new(c))),
+        running: tab.agent.is_some().then(|| Running { argv: tab.agent_argv, cwd: tab.cwd.clone().unwrap_or_default(), start: tab.agent_start }),
         cwd: tab.cwd,
         pids: tab.pids,
         conversation,

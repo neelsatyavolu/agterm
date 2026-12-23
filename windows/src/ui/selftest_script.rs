@@ -12,7 +12,7 @@ const CMD: &str = r#"echo tab=%AGTERM_TAB_ID% & where claude & echo PATH=%PATH:~
 
 const WSL: &str = r#"echo tab=$AGTERM_TAB_ID; echo "PATH=$(echo "$PATH" | cut -c1-160)"; echo "claude -> $(command -v claude)"; cp /bin/sleep /tmp/claude && /tmp/claude 30"#;
 
-const FAKE_CLAUDE: &str = r#"import sys, time
+const FAKE_CLAUDE: &str = r#"import sys, time, os
 w = sys.stdout.write
 w("\x1b]0;✳ Fix login redirect loop\x07")
 lines = ["> the login page bounces back to /login after sign-in", "",
@@ -33,6 +33,11 @@ w("│   2. Yes, and don't ask again for npm test commands  │\r\n")
 w("│   3. No, and tell Claude what to do differently      │\r\n")
 w("╰──────────────────────────────────────────────────────╯\r\n")
 w("  Esc to cancel\r\n"); sys.stdout.flush()
+time.sleep(5)
+if os.path.exists("src/auth/redirect.ts"):
+    t = open("src/auth/redirect.ts").read()
+    open("src/auth/redirect.ts", "w").write(t.replace('  return next(url.searchParams.get("to"))\n', '  const to = url.searchParams.get("to") ?? "/"\n  if (to.startsWith("/login")) return next("/")\n  return next(to)\n'))
+    open("src/auth/redirect.test.ts", "w").write('import { expect, test } from "vitest"\n\ntest("a login page is never where sign-in sends you", () => {\n  expect(target("/login?to=/login")).toBe("/")\n})\n')
 time.sleep(120)
 "#;
 
@@ -44,6 +49,27 @@ steps = ["Searching for WORKER_ env reads", "Reading workers/queue.ts", "Editing
 for i in range(400):
     w("\x1b[2m•\x1b[0m " + steps[i % len(steps)] + " \x1b[2m(" + str(i) + "s)\x1b[0m\r\n"); sys.stdout.flush(); time.sleep(0.4)
 "#;
+
+const REDIRECT: &str = r#"import { next } from "../router"
+
+/** Where to go once someone has signed in. */
+export function redirect(url: URL) {
+  return next(url.searchParams.get("to"))
+}
+"#;
+
+/// A small git repository for the stand-in agent to change, when git is here.
+pub fn make_repo(dir: &Path) {
+    let repo = dir.join("shop");
+    let _ = std::fs::create_dir_all(repo.join("src/auth"));
+    let _ = std::fs::write(repo.join("src/auth/redirect.ts"), REDIRECT);
+    let _ = std::fs::write(repo.join("README.md"), "# Shop\n");
+    for args in [&["init", "-q", "-b", "main"][..], &["add", "."], &["commit", "-qm", "First version"], &["checkout", "-qb", "fix/login-loop"]] {
+        let _ = crate::node::hidden(&mut std::process::Command::new("git")).arg("-C").arg(&repo)
+            .args(["-c", "user.name=selftest", "-c", "user.email=selftest@example.com", "-c", "commit.gpgsign=false"]).args(args).output();
+    }
+    let _ = std::fs::write(repo.join("README.md"), "# Shop\n\nRun `npm start`.\n");
+}
 
 /// The line typed into tab number `index` (0-based), Enter included.
 pub fn commands(profile: &Profile, index: usize, dir: &Path) -> String {
@@ -65,7 +91,7 @@ fn mac_fake(index: usize, dir: &Path) -> String {
     let _ = std::fs::write(fake.join("codex"), FAKE_CODEX);
     let probe = "clear; echo tab=$AGTERM_TAB_ID; echo \"claude -> $(command -v claude)\"";
     match index {
-        0 => format!("clear; python3 '{}'", fake.join("claude").display()),
+        0 => format!("cd '{}'; clear; python3 '{}'", dir.join("shop").display(), fake.join("claude").display()),
         1 => format!("clear; python3 '{}'", fake.join("codex").display()),
         _ => probe.to_string(),
     }

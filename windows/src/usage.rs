@@ -1,0 +1,251 @@
+//! What a tab's agent has used: the tokens and cost in its conversation file, read as it grows.
+
+use crate::prices;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+
+/// Read at most this much at a time, so a huge conversation never holds a thread's memory.
+const CHUNK: u64 = 8 * 1024 * 1024;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Usage {
+    /// The model of the latest turn.
+    pub model: Option<String>,
+    /// Input and output tokens, not counting the cache.
+    pub tokens: u64,
+    pub cost: f64,
+    /// Some turns couldn't be priced, so `cost` is too low.
+    pub partial: bool,
+    /// Codex's plan limits, as its last reply gave them.
+    pub limits: Option<Value>,
+}
+
+impl Usage {
+    /// "$1.24", or None until something was spent.
+    pub fn cost_text(&self) -> Option<String> {
+        (self.cost.is_finite() && self.cost >= 0.005).then(|| format!("${:.2}{}", self.cost, if self.partial { "+" } else { "" }))
+    }
+
+    fn add(&mut self, model: &str, input: u64, output: u64, read: u64, write: u64, hour: u64) {
+        self.tokens += input + output;
+        match prices::cost(model, input, output, read, write, hour) {
+            Some(cost) => self.cost += cost,
+            None => self.partial = true,
+        }
+    }
+
+    fn plus(mut self, other: &Usage) -> Usage {
+        self.tokens += other.tokens;
+        self.cost += other.cost;
+        self.partial |= other.partial;
+        self
+    }
+}
+
+fn count(value: &Value, key: &str) -> u64 {
+    value.get(key).and_then(Value::as_u64).unwrap_or(0)
+}
+
+/// One conversation file, read from where it was left.
+#[derive(Default)]
+struct Reader {
+    offset: u64,
+    half: Vec<u8>,
+    usage: Usage,
+    /// Claude: a reply is written several times as it streams; its last usage counts.
+    replies: HashMap<String, (String, [u64; 5])>,
+    /// Codex: the conversation's running total.
+    total: [u64; 4],
+}
+
+impl Reader {
+    fn read(&mut self, path: &Path, line: fn(&mut Reader, &Value)) -> Option<()> {
+        let mut file = std::fs::File::open(path).ok()?;
+        let length = file.metadata().ok()?.len();
+        if length < self.offset {
+            *self = Reader::default();
+        }
+        while self.offset < length {
+            file.seek(SeekFrom::Start(self.offset)).ok()?;
+            let mut data = Vec::new();
+            let got = file.by_ref().take(CHUNK).read_to_end(&mut data).ok()? as u64;
+            if got == 0 {
+                break;
+            }
+            self.offset += got;
+            let mut bytes = std::mem::take(&mut self.half);
+            bytes.extend(data);
+            let whole = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+            self.half = bytes.split_off(whole);
+            for text in bytes.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+                if let Ok(value) = serde_json::from_slice(text) {
+                    line(self, &value);
+                }
+            }
+        }
+        Some(())
+    }
+
+    fn claude(&mut self, line: &Value) {
+        let Some(message) = line.get("message").filter(|_| line["type"] == "assistant") else { return };
+        let (Some(usage), Some(model)) = (message.get("usage"), message.get("model").and_then(Value::as_str)) else { return };
+        if model.starts_with('<') {
+            return;
+        }
+        let write = count(usage, "cache_creation_input_tokens");
+        let hour = usage.pointer("/cache_creation/ephemeral_1h_input_tokens").and_then(Value::as_u64).unwrap_or(0).min(write);
+        let counts = [count(usage, "input_tokens"), count(usage, "output_tokens"), count(usage, "cache_read_input_tokens"), write - hour, hour];
+        let id = format!("{}{}", message["id"].as_str().unwrap_or_default(), line["requestId"].as_str().unwrap_or_default());
+        let id = if id.is_empty() { format!("line {}", self.replies.len()) } else { id };
+        self.usage.model = Some(model.into());
+        self.replies.insert(id, (model.into(), counts));
+    }
+
+    fn codex(&mut self, line: &Value) {
+        let payload = &line["payload"];
+        if line["type"] == "turn_context" {
+            self.usage.model = payload["model"].as_str().map(String::from).or(self.usage.model.take());
+        }
+        if payload["type"] != "token_count" {
+            return;
+        }
+        if payload["rate_limits"].is_object() {
+            self.usage.limits = Some(limits(&payload["rate_limits"], line["timestamp"].as_str()));
+        }
+        let counts = |v: &Value| [count(v, "input_tokens"), count(v, "output_tokens"), count(v, "cached_input_tokens").max(count(v, "cache_read_input_tokens")), count(v, "cache_write_input_tokens")];
+        let total = counts(&payload["info"]["total_token_usage"]);
+        if total == self.total || total[0] + total[1] == 0 {
+            return;
+        }
+        // The total starts over when Codex compacts or resumes: then the last turn is what's new.
+        let grew = total.iter().zip(self.total).all(|(now, before)| *now >= before);
+        let new = if grew { std::array::from_fn(|i| total[i] - self.total[i]) } else { counts(&payload["info"]["last_token_usage"]) };
+        self.total = total;
+        let [input, output, cached, write] = new;
+        let cached = cached.min(input);
+        let write = write.min(input - cached);
+        let model = self.usage.model.clone().unwrap_or_default();
+        self.usage.add(&model, input - cached - write, output, cached, write, 0);
+    }
+
+    fn sum(&self) -> Usage {
+        let mut usage = self.usage.clone();
+        for (model, [input, output, read, write, hour]) in self.replies.values() {
+            usage.add(model, *input, *output, *read, *write, *hour);
+        }
+        usage
+    }
+}
+
+fn limits(rate: &Value, at: Option<&str>) -> Value {
+    let window = |w: &Value| {
+        let minutes = w["window_minutes"].as_u64()?;
+        let name = if minutes % 1440 == 0 { format!("{} days", minutes / 1440) } else { format!("{} hours", minutes / 60) };
+        Some(json!({"name": name, "used_percent": w["used_percent"].as_f64()?.round(), "resets_at": w["resets_at"].as_i64().map(crate::iso::format)}))
+    };
+    let windows: Vec<Value> = [&rate["primary"], &rate["secondary"]].into_iter().filter_map(window).collect();
+    json!({"agent": "codex", "plan": rate["plan_type"].as_str().unwrap_or(""), "checked_at": at,
+           "windows": windows})
+}
+
+fn grok(session: &Path) -> Option<Usage> {
+    let file: Value = serde_json::from_slice(&std::fs::read(session.join("usage.json")).ok()?).ok()?;
+    let s = &file["session"];
+    Some(Usage {
+        model: s["primaryModelId"].as_str().map(String::from),
+        tokens: (count(s, "inputTokens")).saturating_sub(count(s, "cachedReadTokens")) + count(s, "outputTokens"),
+        // Grok counts in ten-billionths of a dollar.
+        cost: s["costUsdTicks"].as_f64().unwrap_or(0.0) / 1e10,
+        ..Usage::default()
+    })
+}
+
+/// Usage of the conversations in open tabs.
+#[derive(Default)]
+pub struct Meter {
+    readers: HashMap<PathBuf, Reader>,
+}
+
+impl Meter {
+    /// `path` is Claude's or Codex's conversation file, or Grok's session folder.
+    pub fn read(&mut self, agent: &str, path: &Path) -> Option<Usage> {
+        let (files, line): (Vec<PathBuf>, fn(&mut Reader, &Value)) = match agent {
+            "grok" => return grok(path),
+            "codex" => (vec![path.into()], Reader::codex),
+            "claude" => {
+                // Its subagents write their own files beside it.
+                let subagents = std::fs::read_dir(path.with_extension("").join("subagents"));
+                let theirs = subagents.into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "jsonl"));
+                (std::iter::once(path.into()).chain(theirs).collect(), Reader::claude)
+            }
+            _ => return None,
+        };
+        let mut all: Option<Usage> = None;
+        for file in files {
+            let reader = self.readers.entry(file.clone()).or_default();
+            reader.read(&file, line);
+            all = Some(match all {
+                Some(usage) => usage.plus(&reader.sum()),
+                None => reader.sum(),
+            });
+        }
+        all
+    }
+
+    /// Lets go of conversations no open tab is in.
+    pub fn keep(&mut self, open: &[PathBuf]) {
+        self.readers.retain(|file, _| open.iter().any(|path| file == path || file.starts_with(path.with_extension(""))));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn counts_a_claude_reply_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.jsonl");
+        let reply = |id: &str, out: u64| format!("{}\n", json!({"type": "assistant", "requestId": "r", "message": {"id": id, "model": "claude-opus-5", "usage": {"input_tokens": 1000, "output_tokens": out, "cache_read_input_tokens": 100_000, "cache_creation_input_tokens": 0}}}));
+        std::fs::write(&path, format!("{}{}{}", reply("a", 1), reply("a", 500), &reply("b", 10)[..40])).unwrap();
+        let mut meter = Meter::default();
+        let first = meter.read("claude", &path).unwrap();
+        assert_eq!((first.tokens, first.model.as_deref()), (1500, Some("claude-opus-5")));
+        assert!((first.cost - (0.005 + 0.0125 + 0.05)).abs() < 1e-9);
+        std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(&reply("b", 10).as_bytes()[40..]).unwrap();
+        assert_eq!(meter.read("claude", &path).unwrap().tokens, 2510);
+        std::fs::create_dir_all(dir.path().join("c/subagents")).unwrap();
+        std::fs::write(dir.path().join("c/subagents/agent-1.jsonl"), reply("z", 90)).unwrap();
+        assert_eq!(meter.read("claude", &path).unwrap().tokens, 3600);
+        meter.keep(&[]);
+        assert!(meter.readers.is_empty());
+    }
+
+    #[test]
+    fn follows_codexs_running_total() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("r.jsonl");
+        let row = |total: [u64; 3], last: [u64; 3]| {
+            let u = |v: [u64; 3]| json!({"input_tokens": v[0], "cached_input_tokens": v[1], "output_tokens": v[2]});
+            format!("{}\n", json!({"timestamp": "2026-12-22T10:00:00Z", "type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": u(total), "last_token_usage": u(last)},
+                "rate_limits": {"plan_type": "pro", "primary": {"used_percent": 36.4, "window_minutes": 10080, "resets_at": 1798322359}, "secondary": null}}}))
+        };
+        let context = format!("{}\n", json!({"type": "turn_context", "payload": {"model": "gpt-6-sol"}}));
+        std::fs::write(&path, [context, row([1000, 0, 100], [1000, 0, 100]), row([1000, 0, 100], [1000, 0, 100]), row([3000, 1000, 200], [2000, 1000, 100]), row([500, 0, 50], [500, 0, 50])].concat()).unwrap();
+        let usage = Meter::default().read("codex", &path).unwrap();
+        assert_eq!(usage.tokens, 1100 + 1000 + 100 + 550);
+        assert!((usage.cost - (2500.0 * 2.0 + 1000.0 * 0.2 + 250.0 * 10.0) / 1e6).abs() < 1e-9);
+        assert_eq!(usage.limits.unwrap()["windows"][0], json!({"name": "7 days", "used_percent": 36.0, "resets_at": "2026-12-26T21:59:19Z"}));
+    }
+
+    #[test]
+    fn reads_groks_own_figures() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("usage.json"), r#"{"session":{"inputTokens":182260,"outputTokens":318,"cachedReadTokens":123648,"costUsdTicks":3619120000,"primaryModelId":"grok-4.7-build-fast"}}"#).unwrap();
+        let usage = Meter::default().read("grok", dir.path()).unwrap();
+        assert_eq!((usage.cost_text().as_deref(), usage.tokens), (Some("$0.36"), 58_930));
+    }
+}

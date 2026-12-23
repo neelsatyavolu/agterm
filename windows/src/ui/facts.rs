@@ -1,0 +1,119 @@
+//! What takes longer to find out about a tab, on its own thread: which conversation it's in, what
+//! that has cost, and how many lines changed since its agent started.
+
+use crate::changes::{Baseline, Repo};
+use crate::conversations::{Finder, Running};
+use crate::usage::{Meter, Usage};
+use crate::{claude, prices};
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const EVERY: Duration = Duration::from_secs(2);
+/// Quiet tabs are looked at this often: you may have changed files yourself.
+const QUIET: Duration = Duration::from_secs(15);
+
+#[derive(Clone, Debug, Default)]
+pub struct Watch {
+    pub tab_id: String,
+    pub agent: Option<&'static str>,
+    pub cwd: Option<String>,
+    pub distro: Option<String>,
+    /// Claude's, from its own record.
+    pub conversation: Option<String>,
+    pub running: Option<Running>,
+    pub last_output: Option<Instant>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Facts {
+    pub conversation: Option<String>,
+    pub usage: Option<Usage>,
+    pub added: usize,
+    pub removed: usize,
+    /// Where the agent's changes are counted from.
+    pub start: Option<(Repo, Baseline)>,
+}
+
+#[derive(Default)]
+pub struct FactFinder {
+    pub watch: Mutex<Vec<Watch>>,
+    pub found: Mutex<HashMap<String, Facts>>,
+}
+
+/// What the thread remembers about a tab between looks.
+struct Seen {
+    agent: &'static str,
+    started: u64,
+    looked: Option<Instant>,
+}
+
+impl FactFinder {
+    pub fn start(repaint: Arc<dyn Fn() + Send + Sync>) -> Arc<FactFinder> {
+        prices::keep_current();
+        let finder = Arc::new(FactFinder::default());
+        let me = finder.clone();
+        std::thread::Builder::new().name("tab-facts".into()).spawn(move || {
+            let (mut seen, mut conversations, mut meter) = (HashMap::new(), Finder::default(), Meter::default());
+            loop {
+                let watch = me.watch.lock().unwrap().clone();
+                if me.look(&watch, &mut seen, &mut conversations, &mut meter) {
+                    repaint();
+                }
+                std::thread::sleep(EVERY);
+            }
+        }).expect("facts thread");
+        finder
+    }
+
+    /// True when something changed.
+    fn look(&self, watch: &[Watch], seen: &mut HashMap<String, Seen>, conversations: &mut Finder, meter: &mut Meter) -> bool {
+        let before = self.found.lock().unwrap().clone();
+        let mut found: HashMap<String, Facts> = HashMap::new();
+        let mut open: Vec<PathBuf> = Vec::new();
+        for w in watch {
+            let Some(agent) = w.agent else {
+                seen.remove(&w.tab_id);
+                continue;
+            };
+            let started = w.running.as_ref().map_or(0, |r| r.start);
+            let same = seen.get(&w.tab_id).is_some_and(|s| s.agent == agent && s.started == started);
+            let mut facts = before.get(&w.tab_id).cloned().filter(|_| same).unwrap_or_default();
+            if !same {
+                seen.insert(w.tab_id.clone(), Seen { agent, started, looked: None });
+                facts.start = w.cwd.as_deref().and_then(|cwd| Repo::find(cwd, w.distro.as_deref()).ok()).map(|repo| { let start = repo.baseline(); (repo, start) });
+            }
+            let looked = seen.get(&w.tab_id).and_then(|s| s.looked);
+            let due = looked.is_none_or(|at| at.elapsed() > QUIET || w.last_output.is_some_and(|o| o > at));
+            if due {
+                if let Some(state) = seen.get_mut(&w.tab_id) {
+                    state.looked = Some(Instant::now());
+                }
+                if let Some((repo, start)) = &facts.start {
+                    (facts.added, facts.removed) = repo.since(start);
+                }
+            }
+            // Conversations inside WSL aren't read: its files are slow to reach from here.
+            if w.distro.is_none() {
+                let taken: HashSet<String> = found.values().chain(before.iter().filter(|(id, _)| **id != w.tab_id).map(|(_, f)| f)).filter_map(|f| f.conversation.clone()).collect();
+                let file = match (&w.conversation, &w.running) {
+                    (Some(id), _) if agent == "claude" => claude::transcript(&claude::home(), id).map(|p| (id.clone(), p)),
+                    (_, Some(running)) => conversations.find(agent, &claude::home(), running, &taken).map(|c| (c.id, c.path)),
+                    _ => None,
+                };
+                if let Some((id, path)) = file {
+                    facts.usage = meter.read(agent, &path);
+                    facts.conversation = Some(id);
+                    open.push(path);
+                }
+            }
+            found.insert(w.tab_id.clone(), facts);
+        }
+        meter.keep(&open);
+        seen.retain(|id, _| watch.iter().any(|w| &w.tab_id == id));
+        let changed = before != found;
+        *self.found.lock().unwrap() = found;
+        changed
+    }
+}

@@ -26,6 +26,7 @@ impl Handlers {
             "tabs.read" => self.read_tab(p),
             "tabs.type" => self.type_in_tab(p),
             "tabs.close" => self.close_tab(p),
+            "usage.get" => Ok(self.usage()),
             "user.notify" => self.notify(p),
             _ => return None,
         })
@@ -34,13 +35,31 @@ impl Handlers {
     fn app_status(&self, p: &Params) -> Value {
         let mut status = json!({
             "app": "agterm", "system": if cfg!(windows) { "Windows" } else { "development" },
-            "computer": teams::account::computer_name(), "version": crate::VERSION, "features": ["tabs", "notify"],
+            "computer": teams::account::computer_name(), "version": crate::VERSION, "features": ["tabs", "notify", "usage"],
             "signed_in_to_teams": self.machines.as_ref().is_some_and(|m| m.signed_in()),
         });
         if let Some(tab) = caller(&self.hub, p) {
             status["tab"] = self.describe(&tab);
         }
         status
+    }
+
+    fn usage(&self) -> Value {
+        let tabs = self.hub.tabs();
+        let used: Vec<_> = tabs.iter().filter_map(|t| Some((t, t.agent.as_ref()?, t.usage.as_ref()?))).collect();
+        let rows: Vec<Value> = used.iter().map(|(tab, agent, usage)| {
+            let mut row = json!({"tab_id": tab.tab_id, "agent": agent, "title": tab.title, "tokens": usage.tokens, "cost_usd": (usage.cost * 100.0).round() / 100.0});
+            if let Some(model) = &usage.model {
+                row["model"] = json!(model);
+            }
+            if usage.partial {
+                row["cost_is_partial"] = json!(true);
+            }
+            row
+        }).collect();
+        // Every Codex tab reports the same account's limits: the newest reading counts.
+        let limits = used.iter().filter_map(|(_, _, u)| u.limits.as_ref()).max_by_key(|l| l["checked_at"].as_str().map(String::from));
+        json!({"tabs": rows, "limits": limits.into_iter().collect::<Vec<_>>()})
     }
 
     fn describe(&self, tab: &TabInfo) -> Value {

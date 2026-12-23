@@ -21,6 +21,9 @@ pub struct TabProcesses {
     /// The agent's short name and the pids of its processes (the wrapper and the real CLI).
     pub agent: Option<&'static str>,
     pub agent_pids: Vec<u32>,
+    /// The real CLI's command line and start (seconds since the epoch).
+    pub agent_argv: Vec<String>,
+    pub agent_start: u64,
     /// Every pid under the shell, the shell included: how a call's `callerPid` is matched.
     pub pids: Vec<u32>,
     /// The agent's folder, else the shell's.
@@ -69,6 +72,9 @@ pub fn tab_processes(procs: &[Proc], shell: u32) -> TabProcesses {
         let real = result.agent_pids.last().and_then(|pid| procs.iter().find(|p| p.pid == *pid));
         if let Some(cwd) = real.and_then(|p| p.cwd.clone()) {
             result.cwd = Some(cwd);
+        }
+        if let Some(real) = real {
+            (result.agent_argv, result.agent_start) = (real.argv.clone(), real.start);
         }
     }
     result

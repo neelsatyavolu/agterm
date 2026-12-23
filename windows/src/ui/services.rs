@@ -1,6 +1,7 @@
 //! Everything started once at launch besides the window: the agent wrappers and WSL scripts,
 //! the local socket for agents, the tab poller, the Teams account and My machines.
 
+use super::facts::FactFinder;
 use super::poller::Poller;
 use super::tasks::Tasks;
 use crate::board::BoardFile;
@@ -21,6 +22,7 @@ use std::sync::Arc;
 pub struct Services {
     pub hub: Arc<Hub>,
     pub poller: Arc<Poller>,
+    pub facts: Arc<FactFinder>,
     pub account: Arc<Account>,
     pub machines: Arc<Machines>,
     pub notifier: Notifier,
@@ -89,6 +91,7 @@ pub fn start(repaint: Arc<dyn Fn() + Send + Sync>, settings: &Settings, profiles
     let notifier = Notifier::new(repaint.clone());
     let updater = Updater::start(settings.check_updates, repaint.clone());
     let tasks = Tasks::start(settings.run_tasks, repaint.clone());
+    let facts = FactFinder::start(repaint.clone());
     let poller = Poller::start(repaint);
-    Services { hub, poller, account, machines, notifier, updater, tasks, setup, node, bundle: bundle.is_some(), problems }
+    Services { hub, poller, facts, account, machines, notifier, updater, tasks, setup, node, bundle: bundle.is_some(), problems }
 }

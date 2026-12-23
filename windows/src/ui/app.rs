@@ -7,7 +7,7 @@ use super::selftest::SelfTest;
 use super::selftest_persist::PersistCheck;
 use super::services::{self, Services};
 use super::tab::Tab;
-use super::{poller::Watch, settings, style, tabbar};
+use super::{changes, facts, poller::Watch, settings, style, tabbar};
 use crate::agents::{self, AgentKind};
 use crate::hub::UiRequest;
 use crate::panes::{self, Node};
@@ -40,6 +40,7 @@ pub struct App {
     pub(crate) agents: Vec<&'static AgentKind>,
     pub(crate) selftest: Option<SelfTest>,
     strip: tabbar::Strip,
+    pub(crate) changes: changes::Panel,
     /// Quitting ends the tabs this time, whatever the setting.
     pub(crate) end_tabs: bool,
     /// Show the window over others at the next frame.
@@ -81,6 +82,7 @@ impl App {
             agents,
             selftest,
             strip: tabbar::Strip::default(),
+            changes: changes::Panel::default(),
             end_tabs: false,
             come_forward: false,
             persist_check,
@@ -128,7 +130,9 @@ impl App {
         let found = self.services.poller.found.lock().unwrap().clone();
         let seen: Vec<bool> = self.tabs.iter().map(|t| self.window_focused && self.is_visible(&t.id)).collect();
         let mut news = Vec::new();
+        let facts = self.services.facts.found.lock().unwrap().clone();
         for (tab, seen) in self.tabs.iter_mut().zip(seen) {
+            tab.facts = facts.get(&tab.id).cloned().unwrap_or_default();
             let before = tab.status;
             tab.refresh(found.get(&tab.id), seen, now);
             if tab.status != before && !seen {
@@ -138,6 +142,10 @@ impl App {
         for (id, title, folder, status) in news {
             self.tell(&id, &title, folder, status);
         }
+        *self.services.facts.watch.lock().unwrap() = self.tabs.iter().map(|t| facts::Watch {
+            tab_id: t.id.clone(), agent: t.agent, cwd: t.cwd.clone(), distro: t.profile.wsl_distro().map(String::from),
+            conversation: t.conversation.clone(), running: t.running.clone(), last_output: t.term.last_output,
+        }).collect();
         *self.services.poller.watch.lock().unwrap() = self
             .tabs
             .iter()
@@ -387,6 +395,15 @@ impl App {
         }
     }
 
+    fn changes_panel(&mut self, ctx: &egui::Context) {
+        let Some(tab) = self.tabs.get(self.selected).filter(|_| self.settings.show_changes) else { return };
+        let p = palette(self.settings.theme);
+        let room = ctx.screen_rect().width();
+        let subject = changes::Subject { tab: &tab.id, cwd: tab.cwd.as_deref(), distro: tab.profile.wsl_distro(), facts: tab.agent.map(|_| &tab.facts) };
+        let panel = egui::SidePanel::right("changes").default_width((room * 0.42).min(560.0)).width_range(320.0..=(room * 0.7).max(320.0)).frame(egui::Frame::new().fill(p.bg.color()));
+        self.settings.show_changes = panel.show(ctx, |ui| self.changes.show(ui, &subject, p, &self.repaint)).inner;
+    }
+
     /// Problems agterm ran into, until you dismiss them.
     fn problems(&mut self, ctx: &egui::Context) {
         let p = palette(self.settings.theme);
@@ -446,7 +463,7 @@ impl eframe::App for App {
         let update = self.services.updater.state();
         egui::TopBottomPanel::top("tabs").exact_height(tabbar::HEIGHT).show_separator_line(false).frame(egui::Frame::NONE).show(ctx, |ui| {
             let beside: Vec<String> = self.visible_split().map(|s| s.panes().into_iter().map(String::from).collect()).unwrap_or_default();
-            let shown = tabbar::Shown { tabs: &self.tabs, selected: self.selected, beside: &beside, profiles: &self.profiles, agents: &self.agents, update: &update };
+            let shown = tabbar::Shown { tabs: &self.tabs, selected: self.selected, beside: &beside, profiles: &self.profiles, agents: &self.agents, update: &update, changes_open: self.settings.show_changes };
             tabbar::show(ui, &mut self.strip, shown, p, &mut self.renaming, &mut actions);
         });
         self.finish_rename(ctx);
@@ -454,6 +471,7 @@ impl eframe::App for App {
             self.strip_action(ctx, action);
         }
         self.problems(ctx);
+        self.changes_panel(ctx);
         let to_terminal = self.typing_in_terminal();
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(p.bg.color())).show(ctx, |ui| self.terminals(ctx, ui, to_terminal));
         if let Some(id) = self.tabs.get(self.selected).map(|t| render::view_id(&t.id)).filter(|_| self.typing_in_terminal()) {

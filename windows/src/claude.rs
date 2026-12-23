@@ -30,11 +30,12 @@ pub fn session_for(home: &Path, pids: &[u32]) -> Option<(String, Option<bool>)> 
 /// Whether Claude has written conversation `id` yet (`.claude/projects/<folder>/<id>.jsonl`). A session
 /// with no messages has a record but no transcript, and consult can't copy it ("No conversation found").
 pub fn transcript_exists(home: &Path, id: &str) -> bool {
-    let projects = home.join(".claude").join("projects");
+    transcript(home, id).is_some()
+}
+
+pub fn transcript(home: &Path, id: &str) -> Option<std::path::PathBuf> {
     let file = format!("{id}.jsonl");
-    std::fs::read_dir(projects)
-        .map(|dirs| dirs.flatten().any(|d| d.path().join(&file).is_file()))
-        .unwrap_or(false)
+    std::fs::read_dir(home.join(".claude").join("projects")).ok()?.flatten().map(|d| d.path().join(&file)).find(|p| p.is_file())
 }
 
 pub fn home() -> std::path::PathBuf {

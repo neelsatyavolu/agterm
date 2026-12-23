@@ -51,6 +51,7 @@ pub struct TabInfo {
     /// Every process in the tab (native tabs), for matching a consult call's callerPid.
     pub pids: Vec<u32>,
     pub last_output: Option<i64>,
+    pub usage: Option<crate::usage::Usage>,
 }
 
 #[derive(Default)]

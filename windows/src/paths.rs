@@ -116,6 +116,11 @@ pub fn to_wsl_path(path: &Path) -> Option<String> {
     Some(format!("/mnt/{}{}", drive.to_ascii_lowercase(), &text[2..]))
 }
 
+/// A folder inside a WSL distro as Windows opens it.
+pub fn from_wsl(path: &str, distro: &str) -> PathBuf {
+    PathBuf::from(format!(r"\\wsl.localhost\{distro}{}", path.replace('/', "\\")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
