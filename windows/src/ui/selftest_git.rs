@@ -9,7 +9,7 @@ const PLACE: &str = "/tmp/agterm-git-check";
 const SETUP: &str = r#"rm -rf /tmp/agterm-git-check && mkdir -p /tmp/agterm-git-check/bin && cd /tmp/agterm-git-check && git init -q --bare remote.git && git init -q -b main shop && cd shop &&
 git config user.name selftest && git config user.email selftest@example.com && git config commit.gpgsign false && git config core.hooksPath /dev/null &&
 git remote add origin ../remote.git && printf '.env\n' > .gitignore && printf 'KEY=1' > .env && echo one > one.txt &&
-printf '#!/bin/sh\necho "$# $7"; cat\n' > ../bin/claude && chmod +x ../bin/claude"#;
+printf '#!/bin/sh\necho "$# $5"; cat\n' > ../bin/claude && chmod +x ../bin/claude"#;
 
 fn sh(distro: &str, script: &str) -> Result<String, String> {
     let mut command = Command::new("wsl.exe");
@@ -56,17 +56,21 @@ fn asks(distro: &str) -> Result<(), String> {
     expect(reply == format!("11 {system}\nthe question"), &format!("{said}{}", String::from_utf8_lossy(&out.stderr)))
 }
 
+/// Newer Windows builds let a folder go while a program runs in it, older ones don't: either way
+/// what `wait_until_free` says must be true.
 fn held_folder() -> Result<(), String> {
     let folder = std::env::temp_dir().join(format!("agterm-held-{}", std::process::id()));
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     let mut command = Command::new("ping");
     let mut child = node::hidden(&mut command).args(["-n", "60", "127.0.0.1"]).current_dir(&folder).stdout(Stdio::null()).spawn().map_err(|e| e.to_string())?;
-    let held = worktree::wait_until_free(&folder);
+    let running = child.try_wait().is_ok_and(|status| status.is_none());
+    let said = worktree::wait_until_free(&folder);
+    let went = std::fs::remove_dir(&folder).is_ok() && !folder.exists();
     let _ = child.kill();
     let _ = child.wait();
-    let free = worktree::wait_until_free(&folder);
-    let gone = std::fs::remove_dir(&folder);
-    expect(held.is_err() && free.is_ok() && gone.is_ok(), &format!("{held:?} {free:?} {gone:?}"))
+    let after = went || (worktree::wait_until_free(&folder).is_ok() && std::fs::remove_dir(&folder).is_ok());
+    println!("selftest: a folder in use could be removed: {went}");
+    expect(running && said.is_ok() == went && after, &format!("running {running}, {said:?}, went {went}, after {after}"))
 }
 
 /// One "ok" or "FAIL" line a check.
@@ -79,6 +83,13 @@ pub fn check(distro: Option<&str>) -> Vec<String> {
     let Some(distro) = distro else { return lines };
     lines.push(line("setup", sh(distro, SETUP).map(|_| ())));
     lines.push(line("commit and push in WSL", commits(distro)));
+    let title = "Fix \"it\" for $5 & `more`";
+    let passed = sh(distro, &format!("git -C {PLACE}/shop config agterm.title ''")).and_then(|_| {
+        crate::changes::git(Some(distro), &format!("{PLACE}/shop"), &["config", "agterm.title", title]);
+        let kept = sh(distro, &format!("git -C {PLACE}/shop config agterm.title"))?;
+        expect(kept == title, &kept)
+    });
+    lines.push(line("a title reaches WSL whole", passed));
     lines.push(line("worktree in WSL", worktrees(distro)));
     lines.push(line("asking the distro's claude", asks(distro)));
     let _ = sh(distro, &format!("rm -rf {PLACE}"));

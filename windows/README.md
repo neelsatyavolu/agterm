@@ -52,7 +52,8 @@ No administrator rights are needed. Settings and tabs are kept in `%APPDATA%\agt
   their latest handoffs (`src/ui/memory_view.rs`).
 - **Commit.** The changes panel's Commit button, or "Commit changes" in the palette, stages everything and commits it
   with a message Claude Haiku (or Codex) drafts from the diff and you can edit; Commit & Push also pushes the
-  branch. A failed hook or push shows what git said. No pull requests yet.
+  branch, and on a branch of its own "Commit, Push & Open PR" writes and opens a pull request with the GitHub CLI
+  (`gh`, signed in). A failed hook or push shows what git said.
 - **Worktrees.** Ctrl+Shift+N makes a branch in `~/.agterm/worktrees/<repo>/<branch>`, copies ignored `.env` files and
   opens a tab there with the agent you pick. In WSL tabs `.agterm/worktree-setup.sh` runs first. "Remove this
   worktree" says what would be lost, closes its tabs and deletes the folder; a branch with unmerged commits stays.
@@ -150,7 +151,8 @@ touches your tabs. Options:
 
 ## Not here yet (compared with the Mac app)
 
-- Cloud tabs, the phone app link, switching between several logins and opening pull requests. The Usage window doesn't show each login's limits.
+- Cloud tabs, the phone app link and switching between several logins. The Usage window shows
+  Codex's plan limits but not Claude's.
 - In the Chat view: Antigravity and OpenCode conversations.
 - cursor-agent doesn't get agterm's MCP server.
 - No ligatures.

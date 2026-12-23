@@ -39,6 +39,13 @@ pub fn day_text(iso: &str) -> String {
     format!("{} {}", MONTHS[(part(5..7) - 1).min(11)], part(8..10))
 }
 
+/// "Dec 23, 2:14" on this PC's clock.
+pub fn moment_text(text: &str) -> String {
+    let Some(at) = parse(text) else { return text.chars().take(10).collect() };
+    let local = format(at + local_offset());
+    format!("{}, {}", day_text(&local), local[11..16].trim_start_matches('0').replacen(':', if local[11..13] == *"00" { "0:" } else { ":" }, 1))
+}
+
 /// Parses `YYYY-MM-DDTHH:MM:SS[.fff](Z|±HH:MM)`; nil for anything else.
 pub fn parse(text: &str) -> Option<i64> {
     let b = text.as_bytes();

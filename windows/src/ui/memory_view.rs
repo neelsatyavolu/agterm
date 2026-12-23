@@ -81,7 +81,7 @@ impl MemoryView {
         }
         for (i, entry) in self.entries.iter().enumerate() {
             let weight = if entry.binding { " · binding" } else if entry.important { " · important" } else { "" };
-            let label = format!("{}{weight} · {}", capitalized(&entry.kind), date(&entry.updated));
+            let label = format!("{}{weight} · {}", capitalized(&entry.kind), iso::moment_text(&entry.updated));
             item(ui, p, i > 0, &entry.title, &label, &entry.content);
         }
         ui.add_space(16.0);
@@ -90,7 +90,7 @@ impl MemoryView {
             small(ui, "No handoffs yet. An agent writes one when it finishes work that changed files.", p.fg3());
         }
         for (i, handoff) in self.handoffs.iter().take(HANDOFFS).enumerate() {
-            item(ui, p, i > 0, &handoff.title, &date(&handoff.updated), &handoff.summary);
+            item(ui, p, i > 0, &handoff.title, &iso::moment_text(&handoff.updated), &handoff.summary);
         }
     }
 }
@@ -115,13 +115,6 @@ fn item(ui: &mut Ui, p: &Palette, divided: bool, title: &str, label: &str, text:
 fn capitalized(word: &str) -> String {
     let mut letters = word.chars();
     letters.next().map(|c| c.to_uppercase().chain(letters).collect()).unwrap_or_default()
-}
-
-/// "Dec 23, 2:14" on this PC's clock.
-fn date(text: &str) -> String {
-    let Some(at) = iso::parse(text) else { return text.chars().take(10).collect() };
-    let local = iso::format(at + iso::local_offset());
-    format!("{}, {}", iso::day_text(&local), local[11..16].trim_start_matches('0').replacen(':', if local[11..13] == *"00" { "0:" } else { ":" }, 1))
 }
 
 #[cfg(test)]

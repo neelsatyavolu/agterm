@@ -79,6 +79,7 @@ impl UsageView {
         figures(ui, p, &summary.totals);
         ui.add_space(18.0);
         chart(ui, p, report, self.period);
+        limits(ui, p, report.limits.as_ref());
         ui.add_space(18.0);
         let Summary { models, projects, .. } = summary;
         ui.spacing_mut().item_spacing.x = 36.0;
@@ -86,6 +87,22 @@ impl UsageView {
             rows(&mut columns[0], p, "Models", &models);
             rows(&mut columns[1], p, "Projects", &projects);
         });
+    }
+}
+
+/// "7 days: 36% used, resets Dec 26, 14:59" for each window Codex's last reply named.
+fn limits(ui: &mut Ui, p: &Palette, limits: Option<&serde_json::Value>) {
+    let now = iso::now();
+    let windows = limits.and_then(|l| l["windows"].as_array()).into_iter().flatten().filter_map(|w| {
+        let resets = iso::parse(w["resets_at"].as_str()?)?;
+        let used = if resets > now { format!("{}% used, resets {}", w["used_percent"].as_f64()?, iso::moment_text(w["resets_at"].as_str()?)) } else { "reset since the last reply".into() };
+        Some(format!("{}: {used}", w["name"].as_str()?))
+    });
+    let text = windows.collect::<Vec<_>>().join("  ·  ");
+    if !text.is_empty() {
+        ui.add_space(18.0);
+        sheet::heading(ui, p, "Codex plan limits", 0);
+        small(ui, text, p.fg2());
     }
 }
 

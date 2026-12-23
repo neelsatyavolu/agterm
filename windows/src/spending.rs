@@ -3,6 +3,7 @@
 
 use crate::usage::{Log, Meter, Turn};
 use crate::{iso, prices};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -54,6 +55,8 @@ pub struct Report {
     /// Today's date, in days since 1970.
     pub today: i64,
     summaries: HashMap<usize, Summary>,
+    /// Codex's plan limits, as `usage::limits` gives them.
+    pub limits: Option<Value>,
 }
 
 /// The periods the window offers, in days.
@@ -165,7 +168,8 @@ pub fn scan(homes: &[PathBuf], meters: &mut Vec<Meter>) -> Report {
         }).collect();
         work.into_iter().flat_map(|w| w.join().unwrap_or_default()).collect()
     });
-    build(&logs, iso::now(), iso::local_offset())
+    let limits = meters.iter().filter_map(Meter::limits).max_by_key(|l| l["checked_at"].as_str().map(String::from));
+    Report { limits, ..build(&logs, iso::now(), iso::local_offset()) }
 }
 
 fn lane_of(path: &Path, lanes: usize) -> usize {

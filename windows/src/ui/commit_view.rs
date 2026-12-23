@@ -2,7 +2,7 @@
 //! change, then Commit or Commit & Push; Push alone when only commits are waiting.
 
 use super::sheet::{self, small};
-use crate::changes::commit::Status;
+use crate::changes::{commit::Status, pull};
 use crate::theme::Palette;
 use eframe::egui::{self, FontFamily, FontId, Key, Modifiers, RichText, Ui};
 use std::sync::mpsc::{channel, Receiver};
@@ -15,7 +15,8 @@ type Repaint = Arc<dyn Fn() + Send + Sync>;
 enum Event {
     Read(Result<Status, String>),
     Drafted(Result<String, String>),
-    Done,
+    /// Finished; the pull request's address when one was asked for.
+    Done(Option<String>),
     /// What went wrong, whether the commit was made before it, and how things are now.
     Failed(String, bool, Option<Status>),
 }
@@ -26,6 +27,15 @@ enum Busy {
     Reading,
     Drafting,
     Working(&'static str),
+}
+
+/// What follows the commit.
+#[derive(Clone, Copy, PartialEq)]
+enum Then {
+    Stop,
+    Push,
+    /// Push, then open the pull request.
+    PullRequest,
 }
 
 pub struct CommitView {
@@ -62,7 +72,7 @@ impl CommitView {
     }
 
     /// Takes in what finished; true once the steps are done and the window can close.
-    fn settle(&mut self) -> bool {
+    fn settle(&mut self, ctx: &egui::Context) -> bool {
         while let Ok(event) = self.events.try_recv() {
             // A draft that comes late says nothing about the commit you started meanwhile.
             if !matches!((&event, self.busy), (Event::Drafted(_), Busy::Working(_))) {
@@ -81,10 +91,15 @@ impl CommitView {
                 Event::Drafted(Ok(text)) if self.message.trim().is_empty() => self.message = text,
                 Event::Drafted(Err(problem)) if self.message.trim().is_empty() && self.busy == Busy::No => self.problem = Some(format!("No draft: {problem}")),
                 Event::Drafted(_) => {}
-                Event::Done => return true,
+                Event::Done(url) => {
+                    if let Some(url) = url {
+                        ctx.open_url(egui::OpenUrl::new_tab(url));
+                    }
+                    return true;
+                }
                 Event::Read(Err(problem)) => self.problem = Some(problem),
                 Event::Failed(problem, committed, now) => {
-                    self.problem = Some(if committed { format!("Committed, but not pushed: {problem}") } else { problem });
+                    self.problem = Some(problem);
                     // Edits made since belong in a commit of their own, not under this message.
                     if committed {
                         self.message.clear();
@@ -96,31 +111,36 @@ impl CommitView {
         false
     }
 
-    fn perform(&mut self, commit: bool, push: bool) {
+    fn perform(&mut self, commit: bool, then: Then) {
         let Some(status) = self.status.clone() else { return };
         let message = self.message.trim().to_string();
         self.problem = None;
-        self.busy = Busy::Working(if commit { "Committing…" } else { "Pushing…" });
+        self.busy = Busy::Working(if commit { "Committing…" } else if then == Then::Push { "Pushing…" } else { "Opening the pull request…" });
         self.start(move || {
             if let Err(problem) = if commit { status.commit(&message) } else { Ok(()) } {
                 return Event::Failed(problem, false, status.again().ok());
             }
-            match if push { status.push() } else { Ok(()) } {
-                Ok(()) => Event::Done,
-                Err(problem) => Event::Failed(problem, commit, status.again().ok()),
+            let done = if commit { "Committed, but" } else { "It" };
+            if let Err(problem) = if then == Then::Stop { Ok(()) } else { status.push() } {
+                return Event::Failed(format!("{done} couldn't be pushed: {problem}"), commit, status.again().ok());
+            }
+            let Some(base) = status.target.as_ref().filter(|_| then == Then::PullRequest) else { return Event::Done(None) };
+            match pull::open(&status.repo, &status.branch, base) {
+                Ok(url) => Event::Done(Some(url)),
+                Err(problem) => Event::Failed(format!("Pushed, but the pull request couldn't be opened: {problem}"), commit, status.again().ok()),
             }
         });
     }
 
     /// False once it's closed.
     pub fn show(&mut self, ctx: &egui::Context, p: &Palette) -> bool {
-        if self.settle() {
+        if self.settle(ctx) {
             return false;
         }
         let working = matches!(self.busy, Busy::Working(_));
         let commit = ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter));
         if commit && self.can_commit() {
-            self.perform(true, false);
+            self.perform(true, Then::Stop);
         }
         let title = match &self.status {
             Some(s) if s.changes.is_empty() => format!("Push {}", s.branch),
@@ -164,14 +184,25 @@ impl CommitView {
             if status.changes.is_empty() {
                 let waiting = status.remote.is_some() && status.ahead != Some(0) && self.busy == Busy::No;
                 if ui.add_enabled(waiting, egui::Button::new("Push")).on_hover_text(&to).clicked() {
-                    self.perform(false, true);
+                    self.perform(false, Then::Push);
+                }
+                if let Some(base) = status.target.as_ref().filter(|_| status.remote.is_some()) {
+                    let can = self.busy == Busy::No;
+                    if ui.add_enabled(can, egui::Button::new("Pull request")).on_hover_text(format!("Push, then open one into {base}")).clicked() {
+                        self.perform(false, Then::PullRequest);
+                    }
                 }
             } else {
                 if ui.add_enabled(can, egui::Button::new("Commit")).on_hover_text("Ctrl+Enter").clicked() {
-                    self.perform(true, false);
+                    self.perform(true, Then::Stop);
                 }
                 if status.remote.is_some() && ui.add_enabled(can, egui::Button::new("Commit & Push")).on_hover_text(&to).clicked() {
-                    self.perform(true, true);
+                    self.perform(true, Then::Push);
+                }
+                if let Some(base) = status.target.as_ref().filter(|_| status.remote.is_some()) {
+                    if ui.add_enabled(can, egui::Button::new("Commit, Push & Open PR")).on_hover_text(format!("A pull request into {base}, with the GitHub CLI")).clicked() {
+                        self.perform(true, Then::PullRequest);
+                    }
                 }
             }
             if let Busy::Working(what) = self.busy {

@@ -267,6 +267,11 @@ impl Meter {
         Some(Log { folder: reader.folder.clone(), turns })
     }
 
+    /// Codex's plan limits, from the newest reply that gave them.
+    pub fn limits(&self) -> Option<Value> {
+        self.readers.values().filter_map(|r| r.usage.limits.clone()).max_by_key(|l| l["checked_at"].as_str().map(String::from))
+    }
+
     /// Lets go of conversations no open tab is in.
     pub fn keep(&mut self, open: &[PathBuf]) {
         self.readers.retain(|file, _| open.iter().any(|path| file == path || file.starts_with(path.with_extension(""))));

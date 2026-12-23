@@ -3,6 +3,7 @@
 
 pub mod commit;
 pub mod diff;
+pub mod pull;
 pub mod worktree;
 
 use crate::node::hidden;
@@ -97,6 +98,21 @@ pub fn git(distro: Option<&str>, dir: &str, args: &[&str]) -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// Runs a step with `input`: its output, or the last lines of what it said when it failed.
+fn feed(command: &mut Command, input: &str) -> Result<String, String> {
+    let mut child = hidden(command).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(input.as_bytes());
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+    }
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let lines: Vec<&str> = said.lines().filter(|l| !l.trim().is_empty()).collect();
+    Err(lines[lines.len().saturating_sub(6)..].join("\n"))
+}
+
 impl Repo {
     /// The repository `dir` is in; what to say when there's none.
     pub fn find(dir: &str, distro: Option<&str>) -> Result<Repo, &'static str> {
@@ -127,17 +143,7 @@ impl Repo {
             None => Command::new(native_git().ok_or("Git isn't installed.")?),
         };
         command.env("GIT_TERMINAL_PROMPT", "0").args(["-C", &self.root]).args(args);
-        let mut child = hidden(&mut command).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(input.as_bytes());
-        }
-        let out = child.wait_with_output().map_err(|e| e.to_string())?;
-        if out.status.success() {
-            return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
-        }
-        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        let lines: Vec<&str> = said.lines().filter(|l| !l.trim().is_empty()).collect();
-        Err(lines[lines.len().saturating_sub(6)..].join("\n"))
+        feed(&mut command, input)
     }
 
     fn line(&self, args: &[&str]) -> Option<String> {

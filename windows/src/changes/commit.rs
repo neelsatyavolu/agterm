@@ -24,6 +24,8 @@ pub struct Status {
     /// Where a push goes: the remote the branch tracks, or origin, or the only one.
     pub remote: Option<String>,
     tracks: bool,
+    /// The branch a pull request goes into; None on the default branch itself.
+    pub target: Option<String>,
     distro: Option<String>,
 }
 
@@ -38,7 +40,8 @@ impl Status {
         let tracks = tracked.is_some();
         let remote = tracked.or(names.iter().find(|r| **r == "origin").or(names.first().filter(|_| names.len() == 1)).map(|r| r.to_string()));
         let ahead = remote.as_ref().and_then(|r| repo.line(&["rev-list", "--count", &format!("refs/remotes/{r}/{branch}..HEAD")])?.parse().ok());
-        Ok(Status { repo, branch, changes, ahead, remote, tracks, distro: distro.map(String::from) })
+        let target = super::pull::target(&repo, &branch);
+        Ok(Status { repo, branch, changes, ahead, remote, tracks, target, distro: distro.map(String::from) })
     }
 
     /// A message for what would be committed now.

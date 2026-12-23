@@ -31,5 +31,9 @@ pub fn report() -> Report {
         (source, Log { folder: Some(folder.into()), turns: turns.collect() })
     };
     let logs = [log(1, "C:\\code\\shop", "claude-opus-5"), log(2, "C:\\code\\api", "claude-sonnet-5"), log(3, "/home/me/shop", "gpt-6-sol"), log(4, "/home/me/a-project-with-quite-a-long-folder-name", "claude-haiku-4-5")];
-    spending::build(&logs, now, iso::local_offset())
+    let window = |name: &str, used: u32, hours: i64| serde_json::json!({"name": name, "used_percent": used, "resets_at": iso::format(now + hours * 3_600)});
+    let limits = serde_json::json!({"windows": [window("5 hours", 62, 2), window("7 days", 36, 80)]});
+    let mut report = spending::build(&logs, now, iso::local_offset());
+    report.limits = Some(limits);
+    report
 }
