@@ -1,0 +1,90 @@
+import AgTermCore
+import Foundation
+import SwiftTerm
+
+/// Types a message into a tab's agent without touching what you were writing there: your keys
+/// wait, your draft is put away, the message is sent, then the draft and your keys come back.
+@MainActor
+struct AgentDelivery {
+    enum Outcome: Equatable { case delivered, exited, asking, writing }
+
+    let tab: TerminalSession
+    let agent: String
+    /// The same agent is still in the foreground, so nothing can land at a shell prompt.
+    let stillThere: () -> Bool
+
+    func send(_ text: String) async -> Outcome {
+        guard stillThere() else { return .exited }
+        // Enter would pick the highlighted answer, usually "Yes".
+        guard !tab.isAsking else { return .asking }
+        tab.view.holdInput()
+        let outcome = await type(text)
+        // Keys meant for your draft must not answer a prompt or run in a shell instead.
+        tab.view.releaseInput(discard: !stillThere() || tab.isAsking)
+        return outcome
+    }
+
+    private func type(_ text: String) async -> Outcome {
+        // What you typed just before is still on its way to the screen.
+        await pause(0.15)
+        var draft: DraftKeys?
+        switch tab.inputBox() {
+        case .empty, .unknown: break
+        case .cutOff: return .writing
+        case .draft:
+            guard let keys = DraftKeys.of(agent), !tab.hasStash() else { return .writing }
+            guard stillThere() else { return .exited }
+            tab.view.sendPastHold(keys.putAway)
+            guard await becomesEmpty() else { return .writing }
+            draft = keys
+        }
+        guard stillThere() else { return .exited }
+        // As one paste where the agent takes them: a long message otherwise reaches it in pieces.
+        tab.view.sendPastHold("\u{15}" + DropText.wrap(text, bracketed: tab.view.getTerminal().bracketedPasteMode))
+        await pause(0.3)
+        guard stillThere() else {
+            tab.view.sendPastHold("\u{15}")
+            return .exited
+        }
+        guard !tab.isAsking else { return .asking }
+        tab.view.sendPastHold("\r")
+        if let draft {
+            await pause(0.3)
+            for key in draft.bringBack where stillThere() && !tab.isAsking {
+                tab.view.sendPastHold(key)
+                await pause(0.1)
+            }
+        }
+        return .delivered
+    }
+
+    private func becomesEmpty() async -> Bool {
+        for _ in 0..<10 {
+            await pause(0.1)
+            if tab.inputBox() == .empty { return true }
+        }
+        return false
+    }
+
+    private func pause(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
+}
+
+extension TerminalSession {
+    /// The live screen, wherever you've scrolled to.
+    private func inputRows() -> [InputBox.Row] {
+        let terminal = view.getTerminal()
+        let top = terminal.buffer.screenTop
+        return (top..<top + terminal.rows).map { row in
+            guard let line = terminal.getScrollInvariantLine(row: row) else { return .init(text: [], dim: []) }
+            let cells = (0..<min(terminal.cols, line.count)).map { line[$0] }
+            return .init(text: cells.map { terminal.getCharacter(for: $0) }, dim: cells.map { $0.attribute.style.contains(.dim) })
+        }
+    }
+
+    func inputBox() -> InputBox {
+        let cursor = view.getTerminal().getCursorLocation()
+        return InputBox.read(inputRows(), x: cursor.x, y: cursor.y)
+    }
+
+    func hasStash() -> Bool { InputBox.hasStash(inputRows()) }
+}

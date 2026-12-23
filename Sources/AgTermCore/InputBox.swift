@@ -1,0 +1,81 @@
+import Foundation
+
+/// What is in an agent's input box, read off its screen, so a message from another agent never
+/// goes out with something you were still writing.
+///
+/// Recorded shapes (Claude Code 2.1.357, Codex 0.179, Grok 1.0.119); the cursor is in the box and
+/// placeholder text is dim:
+///
+///     ──────────────        › Ask Codex to do anything        ╭──────────────╮
+///     ❯ draft one                                             │ ❯ draft one  │
+///       draft two                                             │   draft two  │
+///     ──────────────                                          ╰──────────────╯
+public enum InputBox: Equatable, Sendable {
+    case empty
+    case draft
+    /// Something is there, but its first line isn't on screen or the box is in another mode (`!`).
+    case cutOff
+    /// No input box at the cursor.
+    case unknown
+
+    /// One screen row, a character per column.
+    public struct Row {
+        public let text: [Character]
+        public let dim: [Bool]
+        public init(text: [Character], dim: [Bool]) {
+            self.text = text
+            self.dim = dim
+        }
+    }
+
+    private static let marks: Set<Character> = ["❯", "›"]
+    private static let borders: Set<Character> = ["│", "┃", "║", "|"]
+    private static let rules: Set<Character> = ["─", "━", "╭", "┌"]
+
+    private static func isBlank(_ c: Character) -> Bool { c.isWhitespace || c == "\0" || borders.contains(c) }
+
+    /// `x` and `y` are the cursor's column and row.
+    public static func read(_ rows: [Row], x: Int, y: Int) -> InputBox {
+        guard rows.indices.contains(y) else { return .unknown }
+        for index in stride(from: y, through: 0, by: -1) {
+            let row = rows[index]
+            guard let first = row.text.firstIndex(where: { !isBlank($0) }) else { continue }
+            if rules.contains(row.text[first]) { return index == y ? .unknown : .cutOff }
+            guard marks.contains(row.text[first]) else { continue }
+            guard index == y, x <= first + 2 else { return .draft }
+            let written = row.text.indices.contains { $0 > first && !isBlank(row.text[$0]) && !row.dim[$0] }
+            return written ? .draft : .empty
+        }
+        return .unknown
+    }
+
+    /// The agent already holds a draft you put away yourself; putting another away could replace it.
+    public static func hasStash(_ rows: [Row]) -> Bool {
+        rows.contains { row in
+            let text = String(row.text).trimmingCharacters(in: .whitespaces.union(["\0"]))
+            return text.hasSuffix("· draft stashed") || text == "draft stashed" || text.contains("─ Stashed ─")
+        }
+    }
+}
+
+/// The keys that put a whole draft away and bring it back once a message has been sent.
+public struct DraftKeys: Equatable, Sendable {
+    public let putAway: String
+    /// Sent after the message. Empty when the agent brings the draft back by itself.
+    public let bringBack: [String]
+
+    public init(putAway: String, bringBack: [String]) {
+        self.putAway = putAway
+        self.bringBack = bringBack
+    }
+
+    /// Claude Code and Grok stash with ⌃S. Codex keeps what ⌃C clears in its history, where it is
+    /// second to the message just sent. On an empty box ⌃C would interrupt Codex, so check first.
+    public static func of(_ agent: String) -> DraftKeys? {
+        switch agent {
+        case "claude", "grok": return DraftKeys(putAway: "\u{13}", bringBack: [])
+        case "codex": return DraftKeys(putAway: "\u{3}", bringBack: ["\u{1b}[A", "\u{1b}[A"])
+        default: return nil
+        }
+    }
+}

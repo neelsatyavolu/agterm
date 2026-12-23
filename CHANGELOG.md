@@ -30,6 +30,7 @@
 - Fixed: A message from another agent, or from the Chat view's message box, no longer answers a permission prompt the agent is showing. The sender is told to try again, and your draft stays in the box.
 - Fixed: agterm no longer uses a full CPU core while a forked Claude Code conversation is open in a tab. It was reading the original conversation's subagent transcripts again every few seconds.
 - Fixed: Long messages between agents no longer arrive split into pieces.
+- Fixed: A message from another agent no longer sends or erases what you're writing in a Claude Code, Codex or Grok tab. Your draft is put away, the message goes on its own, and the draft comes back with anything you typed meanwhile. If agterm can't put a draft away safely, the message isn't sent and the other agent is told to try again.
 
 ## 1.5.1 — 2026-12-20
 - Fixed: agterm for Windows showed a WSL tab running Claude Code as Codex when Claude had started Codex in the background. A tab now shows the agent in its terminal's foreground, so other computers see it as Claude and can ask it questions.

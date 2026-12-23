@@ -192,6 +192,9 @@ mod tests {
             read: Arc::new(|n| format!("last {n}")),
             bracketed: Arc::new(|| true),
             asking: Arc::new(|| false),
+            screen: Arc::new(Default::default),
+            hold: Arc::new(|| ()),
+            release: Arc::new(|_| ()),
         };
         let dir = tempfile::tempdir().unwrap();
         let tab = |id: &str| TabInfo { tab_id: id.into(), title: id.into(), cwd: dir.path().to_string_lossy().into_owned(), ..Default::default() };

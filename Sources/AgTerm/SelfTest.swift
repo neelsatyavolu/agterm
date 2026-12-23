@@ -57,6 +57,9 @@ enum SelfTest {
         if ProcessInfo.processInfo.environment["AGTERM_PERCH_CHECK"] == "1" { return perchCheck(controller, outDir: outDir) }
         if ProcessInfo.processInfo.environment["AGTERM_PANES_CHECK"] == "1" { return panesCheck(controller, outDir: outDir) }
         if ProcessInfo.processInfo.environment["AGTERM_CHAT_CHECK"] == "1" { return chatCheck(controller, outDir: outDir) }
+        if let agents = ProcessInfo.processInfo.environment["AGTERM_DELIVER_LIVE_CHECK"] {
+            return deliverLiveCheck(controller, agents: agents)
+        }
         if let agents = ProcessInfo.processInfo.environment["AGTERM_CHAT_LIVE_CHECK"] {
             return chatLiveCheck(controller, agents: agents, outDir: outDir)
         }

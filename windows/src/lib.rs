@@ -7,6 +7,7 @@ pub const VERSION: &str = env!("AGTERM_VERSION");
 pub mod agents;
 pub mod agterm_mcp;
 pub mod digest;
+pub mod draft;
 pub mod tabs_api;
 pub mod awake;
 pub mod board;

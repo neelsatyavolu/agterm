@@ -195,36 +195,29 @@ final class TeamSessions: ObservableObject {
 
     /// Types a message into the tab's agent: one at a time per tab, and only while the same agent
     /// is still in the foreground and `allowed` holds, so it can never land at a shell prompt.
+    /// What you were writing there stays (`AgentDelivery`).
     static let askingNote = "That agent is asking its user something, so the message wasn't delivered. Try again once they've answered."
+    static let writingNote = "That agent's user is in the middle of writing to it, so the message wasn't delivered. Try again in a few minutes."
+    /// The longest one message takes to type, with your draft put away and brought back.
+    private static let typingTakes: TimeInterval = 2.5
 
     func deliver(_ text: String, to tab: TerminalSession, allowed: @escaping () -> Bool,
                  finish: @escaping (Result<String, Error>) -> Void) {
         tab.pollProcess()
         guard !tab.isCloud, let agent = tab.agentName else { return finish(.failure(Self.failure("That tab's agent has exited."))) }
         let start = max(Date(), nextTypingAt[tab.tabID] ?? .distantPast)
-        nextTypingAt[tab.tabID] = start.addingTimeInterval(1)
+        nextTypingAt[tab.tabID] = start.addingTimeInterval(Self.typingTakes)
         let stillThere = { [weak self] () -> Bool in
             tab.pollProcess()
             return self != nil && tab.agentName == agent && allowed()
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, start.timeIntervalSinceNow)) {
-            MainActor.assumeIsolated {
-                guard stillThere() else { return finish(.failure(Self.failure("That tab's agent has exited."))) }
-                // Enter would pick the highlighted answer, usually "Yes".
-                guard !tab.isAsking else { return finish(.failure(Self.failure(Self.askingNote))) }
-                // As one paste where the agent takes them: a long message otherwise reaches it in pieces.
-                tab.view.send(txt: "\u{15}" + DropText.wrap(text, bracketed: tab.view.getTerminal().bracketedPasteMode))
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    MainActor.assumeIsolated {
-                        guard stillThere() else {
-                            tab.view.send(txt: "\u{15}")
-                            return finish(.failure(Self.failure("That tab's agent has exited.")))
-                        }
-                        guard !tab.isAsking else { return finish(.failure(Self.failure(Self.askingNote))) }
-                        tab.view.send(txt: "\r")
-                        finish(.success("Delivered."))
-                    }
-                }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(max(0, start.timeIntervalSinceNow)))
+            switch await AgentDelivery(tab: tab, agent: agent, stillThere: stillThere).send(text) {
+            case .delivered: finish(.success("Delivered."))
+            case .exited: finish(.failure(Self.failure("That tab's agent has exited.")))
+            case .asking: finish(.failure(Self.failure(Self.askingNote)))
+            case .writing: finish(.failure(Self.failure(Self.writingNote)))
             }
         }
     }

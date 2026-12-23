@@ -49,6 +49,9 @@ pub struct Terminal {
     /// When you (or a peer's message) last typed into it, and when it was last resized: output
     /// right after either is an echo or a redraw, not work.
     pub last_input: Arc<Mutex<Option<Instant>>>,
+    /// While set, your keys wait here instead of reaching the program: another agent's message is
+    /// being typed (`Hub::deliver`).
+    held: Arc<Mutex<Option<Vec<u8>>>>,
     pub last_resize: Option<Instant>,
     pub cols: usize,
     pub lines: usize,
@@ -66,7 +69,7 @@ impl Terminal {
         let term = Arc::new(FairMutex::new(Term::new(config, &TermSize::new(cols, lines), proxy.clone())));
         let shown = term.clone();
         std::thread::spawn(move || show_output(&shown, &proxy, &from_shell));
-        Ok(Terminal { term, pid: link.pid, resumed: link.existing, link, events: rx, title: None, exited: false, last_output: None, last_input: Arc::default(), last_resize: None, cols, lines, cell })
+        Ok(Terminal { term, pid: link.pid, resumed: link.existing, link, events: rx, title: None, exited: false, last_output: None, last_input: Arc::default(), held: Arc::default(), last_resize: None, cols, lines, cell })
     }
 
     /// Writes bytes to the program, as if typed.
@@ -87,12 +90,25 @@ impl Terminal {
 
     /// A handle other threads can read, type into and paste into this tab with.
     pub fn link(&self) -> crate::hub::Link {
-        let (reading, pasting, asking) = (self.term.clone(), self.term.clone(), self.term.clone());
+        let (reading, pasting, asking, seeing) = (self.term.clone(), self.term.clone(), self.term.clone(), self.term.clone());
+        let (held, releasing, writer) = (self.held.clone(), self.held.clone(), self.writer());
         crate::hub::Link {
             write: self.writer(),
             read: Arc::new(move |lines| recent_text(&reading.lock(), lines)),
             bracketed: Arc::new(move || pasting.lock().mode().contains(TermMode::BRACKETED_PASTE)),
             asking: Arc::new(move || crate::prompt::is_visible(&screen_lines(&asking.lock()))),
+            screen: Arc::new(move || live_screen(&seeing.lock())),
+            hold: Arc::new(move || {
+                held.lock().unwrap().get_or_insert_default();
+            }),
+            release: Arc::new(move |discard| {
+                // Under the lock, so nothing typed now overtakes what waited.
+                let mut held = releasing.lock().unwrap();
+                let bytes = held.take().unwrap_or_default();
+                if !discard && !bytes.is_empty() {
+                    writer(bytes);
+                }
+            }),
         }
     }
 
@@ -104,7 +120,11 @@ impl Terminal {
             term.selection = None;
         }
         *self.last_input.lock().unwrap() = Some(Instant::now());
-        self.write(bytes);
+        let mut held = self.held.lock().unwrap();
+        match held.as_mut() {
+            Some(waiting) => waiting.extend(bytes),
+            None => self.write(bytes),
+        }
     }
 
     /// Handles the emulator's events; returns what the app must act on.
@@ -220,6 +240,14 @@ fn screen_lines(term: &Term<Proxy>) -> Vec<String> {
             (0..grid.columns()).map(|c| row[Column(c)].c).collect::<String>().trim_end().to_string()
         })
         .collect()
+}
+
+/// The live screen, wherever you've scrolled to, for `draft`.
+fn live_screen(term: &Term<Proxy>) -> crate::draft::Screen {
+    let grid = term.grid();
+    let cell = |l: usize, c: usize| (grid[Line(l as i32)][Column(c)].c, grid[Line(l as i32)][Column(c)].flags.contains(Flags::DIM));
+    let rows = (0..grid.screen_lines()).map(|l| (0..grid.columns()).map(|c| cell(l, c)).collect()).collect();
+    crate::draft::Screen { rows, x: grid.cursor.point.column.0, y: grid.cursor.point.line.0.max(0) as usize }
 }
 
 /// Draws the shell's output into the terminal until it ends.

@@ -23,6 +23,8 @@ final class AgentTerminalView: TerminalView, TerminalViewDelegate {
 
     /// While set, the program's output waits here instead of reaching the screen.
     private var heldOutput: [UInt8]?
+    /// While set, your keys wait here instead of reaching the program (`AgentDelivery`).
+    private var heldInput: [UInt8]?
 
     override init(frame: CGRect, font: NSFont?, options: TerminalOptions) {
         super.init(frame: frame, font: font, options: options)
@@ -74,7 +76,26 @@ final class AgentTerminalView: TerminalView, TerminalViewDelegate {
 
     // MARK: TerminalViewDelegate
 
+    func holdInput() {
+        if heldInput == nil { heldInput = [] }
+    }
+
+    func releaseInput(discard: Bool) {
+        guard let held = heldInput else { return }
+        heldInput = nil
+        if !held.isEmpty, !discard { send(source: self, data: held[...]) }
+    }
+
+    /// Types for another agent while your keys are held. Not `onInput`: it isn't you typing.
+    func sendPastHold(_ text: String) {
+        link?.write(Array(text.utf8)[...])
+    }
+
     func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        if heldInput != nil {
+            heldInput?.append(contentsOf: data)
+            return
+        }
         onInput?(Array(data))
         link?.write(data)
     }

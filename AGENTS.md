@@ -52,6 +52,7 @@ agterm is a macOS terminal for coding agents (SwiftPM, AppKit), plus agterm Remo
 - `AGTERM_MACS_CHECK=1` (`SelfTestMacs.swift`) turns on Settings → Macs' worker as a launchd job on port 47998, pairs this Mac with itself and runs `agterm-remote` through it; it turns the worker off and restores your paired Macs when done.
 - `AGTERM_WELCOME_CHECK=1` (`SelfTestWelcome.swift`) snapshots the 1.2 welcome window in Ink and Paper.
 - `AGTERM_CHAT_CHECK=1` (`SelfTestChat*.swift`) runs the Chat view on fixtures for all five agents (Antigravity's is a SQLite file, `SelfTestChatAgy.swift`). `AGTERM_CHAT_LIVE_CHECK=claude,codex,grok,agy` (`SelfTestChatLive.swift`) runs the real agents, sends two messages through the composer and checks the replies; it uses their accounts, and `AGTERM_CHAT_LIVE_DIR_CODEX=<folder>` puts Codex in a folder it already trusts. It never answers trust or update prompts.
+- `AGTERM_DELIVER_LIVE_CHECK=claude,codex,grok` (`SelfTestDeliver.swift`) sends real agents a message over a half-written draft and checks the draft comes back (`AgentDelivery`, `InputBox`; Windows: `draft.rs`, `hub.rs`). Run it when an agent changes its input box; it uses their accounts.
 - Quitting leaves tab shells running in the sessions helper (`agterm --sessions-helper`), so self-tests end the helper's sessions when they exit.
 - PNG snapshots land in the `AGTERM_SELFTEST` directory; look at them after UI changes.
 - Add a check there for any UI change you can't cover with a unit test.

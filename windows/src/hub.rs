@@ -1,6 +1,7 @@
 //! What the UI shares with the socket server and the My machines client: a snapshot of every
 //! tab (refreshed by the UI twice a second) and a way to type into a tab from any thread.
 
+use crate::draft::{self, InputBox, Screen};
 use crate::procs::is_running;
 use crate::term::input::paste_bytes;
 use crate::wire::Status;
@@ -22,6 +23,12 @@ pub struct Link {
     pub bracketed: Arc<dyn Fn() -> bool + Send + Sync>,
     /// Whether its agent is asking you something: Enter would pick an answer.
     pub asking: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// The live screen, to see whether you're writing in the agent's input box.
+    pub screen: Arc<dyn Fn() -> Screen + Send + Sync>,
+    /// Makes your keys wait while a message is typed.
+    pub hold: Arc<dyn Fn() + Send + Sync>,
+    /// Passes the waiting keys on, or drops them (`true`).
+    pub release: Arc<dyn Fn(bool) + Send + Sync>,
 }
 
 /// Something only the window can do, asked for by an agent.
@@ -33,6 +40,15 @@ pub enum UiRequest {
     Notify { tab_id: String, title: String, message: String },
 }
 pub type Reply = SyncSender<Result<String, String>>;
+
+const ASKING: &str = "That agent is asking its user something, so the message wasn't delivered. Try again once they've answered.";
+const WRITING: &str = "That agent's user is in the middle of writing to it, so the message wasn't delivered. Try again in a few minutes.";
+/// The longest one message takes to type, with your draft put away and brought back.
+const TYPING_TAKES: Duration = Duration::from_millis(2500);
+
+fn pause(ms: u64) {
+    std::thread::sleep(Duration::from_millis(ms));
+}
 
 /// How long a call waits for the window, which may be busy starting a shell.
 const UI_TIMEOUT: Duration = Duration::from_secs(10);
@@ -159,7 +175,8 @@ impl Hub {
     }
 
     /// Types `text` into the tab's agent and presses Enter: one message at a time per tab, and
-    /// only while the same agent is still there, so it can never land at a shell prompt. Blocks.
+    /// only while the same agent is still there, so it can never land at a shell prompt. What you
+    /// were writing there is put away first and comes back after. Blocks.
     pub fn deliver(&self, tab_id: &str, text: &str) -> Result<(), String> {
         self.enter(tab_id, text, paste_bytes)
     }
@@ -179,7 +196,7 @@ impl Hub {
         let start = {
             let mut next = self.next_typing.lock().unwrap();
             let start = next.get(tab_id).copied().filter(|t| *t > Instant::now()).unwrap_or_else(Instant::now);
-            next.insert(tab_id.to_string(), start + Duration::from_secs(1));
+            next.insert(tab_id.to_string(), start + TYPING_TAKES);
             start
         };
         std::thread::sleep(start.saturating_duration_since(Instant::now()));
@@ -189,23 +206,64 @@ impl Hub {
         if !still_there() {
             return Err(gone());
         }
-        let asking = || Err("That agent is asking its user something, so the message wasn't delivered. Try again once they've answered.".to_string());
         if (link.asking)() {
-            return asking();
+            return Err(ASKING.into());
         }
-        // Ctrl-U first clears whatever was half typed in the agent's input.
-        (link.write)([b"\x15".to_vec(), typed(text, (link.bracketed)())].concat());
-        std::thread::sleep(Duration::from_millis(300));
-        if !still_there() {
-            (link.write)(b"\x15".to_vec());
-            return Err(gone());
-        }
-        if (link.asking)() {
-            return asking();
-        }
-        (link.write)(b"\r".to_vec());
-        Ok(())
+        (link.hold)();
+        let sent = type_past_draft(&link, &agent, &typed(text, (link.bracketed)()), &still_there);
+        // Keys meant for your draft must not answer a prompt or run in a shell instead.
+        (link.release)(!still_there() || (link.asking)());
+        sent.map_err(|why| why.unwrap_or_else(gone))
     }
+}
+
+/// `Err(None)`: the agent has exited.
+fn type_past_draft(link: &Link, agent: &str, message: &[u8], still_there: &dyn Fn() -> bool) -> Result<(), Option<String>> {
+    // What you typed just before is still on its way to the screen.
+    pause(150);
+    let mut bring_back: &[&[u8]] = &[];
+    let screen = (link.screen)();
+    match screen.input_box() {
+        InputBox::Empty | InputBox::Unknown => {}
+        InputBox::CutOff => return Err(Some(WRITING.into())),
+        InputBox::Draft => {
+            let (put_away, back) = draft::keys(agent).filter(|_| !screen.has_stash()).ok_or(Some(WRITING.to_string()))?;
+            if !still_there() {
+                return Err(None);
+            }
+            (link.write)(put_away.to_vec());
+            let emptied = (0..10).any(|_| {
+                pause(100);
+                (link.screen)().input_box() == InputBox::Empty
+            });
+            if !emptied {
+                return Err(Some(WRITING.into()));
+            }
+            bring_back = back;
+        }
+    }
+    if !still_there() {
+        return Err(None);
+    }
+    (link.write)([b"\x15", message].concat());
+    pause(300);
+    if !still_there() {
+        (link.write)(b"\x15".to_vec());
+        return Err(None);
+    }
+    if (link.asking)() {
+        return Err(Some(ASKING.into()));
+    }
+    (link.write)(b"\r".to_vec());
+    // Also gives an agent that restores the draft itself time to, before your keys follow.
+    pause(300);
+    for key in bring_back {
+        if still_there() && !(link.asking)() {
+            (link.write)(key.to_vec());
+            pause(100);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -233,7 +291,7 @@ mod tests {
         let typed = Arc::new(Mutex::new(Vec::<u8>::new()));
         let (sink, asks) = (typed.clone(), Arc::new(AtomicBool::new(false)));
         let prompt = asks.clone();
-        let link = Link { write: Arc::new(move |b| sink.lock().unwrap().extend(b)), read: Arc::new(|_| String::new()), bracketed: Arc::new(|| true), asking: Arc::new(move || prompt.load(Ordering::SeqCst)) };
+        let link = Link { write: Arc::new(move |b| sink.lock().unwrap().extend(b)), read: Arc::new(|_| String::new()), bracketed: Arc::new(|| true), asking: Arc::new(move || prompt.load(Ordering::SeqCst)), screen: Arc::new(Screen::default), hold: Arc::new(|| ()), release: Arc::new(|_| ()) };
         hub.update(vec![tab("a", Some("claude"), &[])], HashMap::from([("a".to_string(), link)]));
         hub.deliver("a", "hello").unwrap();
         assert_eq!(&*typed.lock().unwrap(), b"\x15\x1b[200~hello\x1b[201~\r");
@@ -256,5 +314,51 @@ mod tests {
         hub.deliver("a", "x").unwrap();
         hub.update(vec![tab("a", None, &[])], HashMap::new());
         assert_eq!(hub.deliver("a", "x").unwrap_err(), "That tab's agent has exited.");
+    }
+
+    type Log<T> = Arc<Mutex<Vec<T>>>;
+
+    /// A stand-in agent: ⌃S or ⌃C empties its box, and `stuck` ignores them.
+    fn drafting(agent: &str, stuck: bool) -> (Arc<Hub>, Log<u8>, Log<&'static str>) {
+        let hub = Hub::new();
+        let (typed, holds) = (Arc::new(Mutex::new(Vec::<u8>::new())), Arc::new(Mutex::new(Vec::new())));
+        let (sink, seen, held, released) = (typed.clone(), typed.clone(), holds.clone(), holds.clone());
+        let link = Link {
+            write: Arc::new(move |b| sink.lock().unwrap().extend(b)),
+            read: Arc::new(|_| String::new()),
+            bracketed: Arc::new(|| false),
+            asking: Arc::new(|| false),
+            screen: Arc::new(move || {
+                let away = !stuck && seen.lock().unwrap().iter().any(|b| matches!(b, 0x13 | 0x03));
+                draft::tests::screen(if away { &["❯"] } else { &["❯ half written"] }, 2, 0)
+            }),
+            hold: Arc::new(move || held.lock().unwrap().push("hold")),
+            release: Arc::new(move |discard| released.lock().unwrap().push(if discard { "drop" } else { "release" })),
+        };
+        hub.update(vec![tab("a", Some(agent), &[])], HashMap::from([("a".to_string(), link)]));
+        (hub, typed, holds)
+    }
+
+    #[test]
+    fn a_draft_is_put_away_and_brought_back() {
+        let (hub, typed, holds) = drafting("claude", false);
+        hub.deliver("a", "hello").unwrap();
+        assert_eq!(&*typed.lock().unwrap(), b"\x13\x15hello\r");
+        assert_eq!(*holds.lock().unwrap(), ["hold", "release"]);
+        let (hub, typed, _) = drafting("codex", false);
+        hub.deliver("a", "hello").unwrap();
+        assert_eq!(&*typed.lock().unwrap(), b"\x03\x15hello\r\x1b[A\x1b[A");
+    }
+
+    #[test]
+    fn nothing_is_sent_over_a_draft_that_stays() {
+        let (hub, typed, holds) = drafting("claude", true);
+        assert!(hub.deliver("a", "hello").unwrap_err().contains("middle of writing"));
+        assert_eq!(&*typed.lock().unwrap(), b"\x13");
+        assert_eq!(*holds.lock().unwrap(), ["hold", "release"]);
+        // No known way to put this agent's draft away.
+        let (hub, typed, _) = drafting("agy", false);
+        assert!(hub.deliver("a", "hello").unwrap_err().contains("middle of writing"));
+        assert!(typed.lock().unwrap().is_empty());
     }
 }
