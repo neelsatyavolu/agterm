@@ -2,6 +2,7 @@
 
 use super::sheet::{self, small};
 use crate::agents::AgentKind;
+use crate::agterm_mcp::prompt_args;
 use crate::changes::worktree::{self, Made, Removal};
 use crate::theme::Palette;
 use eframe::egui::{self, Align, Key, Layout, Modifiers, RichText, Ui};
@@ -17,11 +18,18 @@ pub struct Source {
     pub distro: Option<String>,
 }
 
+/// What runs in the new tab: an agent, with its first task when there is one, or just the shell.
+#[derive(Clone, Default)]
+pub struct Start {
+    pub agent: Option<&'static AgentKind>,
+    pub task: String,
+}
+
 enum Step {
-    New { branch: String, agent: Option<&'static AgentKind> },
+    New { branch: String, start: Start },
     Reading(Receiver<Result<Removal, String>>),
     Remove(Removal),
-    Making(Receiver<Result<Made, String>>, Option<&'static AgentKind>),
+    Making(Receiver<Result<Made, String>>, Start),
     Removing(Receiver<Result<(), String>>),
     /// Nothing to do here but say why.
     Stuck,
@@ -39,8 +47,8 @@ pub struct WorktreeView {
 pub enum Outcome {
     Open,
     Closed,
-    /// Open a tab in this folder and start this program there.
-    Made(Made, Option<&'static AgentKind>),
+    /// Open a tab in this folder and start this there.
+    Made(Made, Start),
     /// This folder is being removed: close the tabs in it, which would hold on to it.
     Removing(Removal),
 }
@@ -58,7 +66,7 @@ fn run<T: Send + 'static>(repaint: &Repaint, work: impl FnOnce() -> T + Send + '
 impl WorktreeView {
     pub fn new_tab(source: Source, agent: Option<&'static AgentKind>, repaint: Repaint) -> WorktreeView {
         let branch = worktree::suggested(crate::iso::now() as usize);
-        WorktreeView { source, step: Step::New { branch, agent }, problem: None, leaving: None, repaint }
+        WorktreeView { source, step: Step::New { branch, start: Start { agent, task: String::new() } }, problem: None, leaving: None, repaint }
     }
 
     pub fn remove(source: Source, repaint: Repaint) -> WorktreeView {
@@ -76,8 +84,8 @@ impl WorktreeView {
                 }
                 Err(problem) => problem,
             },
-            Step::Making(from, agent) => match from.try_recv().ok()? {
-                Ok(made) => return Some(Outcome::Made(made, *agent)),
+            Step::Making(from, start) => match from.try_recv().ok()? {
+                Ok(made) => return Some(Outcome::Made(made, start.clone())),
                 Err(problem) => problem,
             },
             Step::Removing(from) => match from.try_recv().ok()? {
@@ -112,9 +120,9 @@ impl WorktreeView {
 
     fn body(&mut self, ui: &mut Ui, p: &Palette, agents: &[&'static AgentKind], enter: bool) {
         let next = match &mut self.step {
-            Step::New { branch, agent } => new_form(ui, p, branch, agent, agents, enter).then(|| {
-                let (from, name, agent) = (self.source.clone(), worktree::branch_name(branch), *agent);
-                Step::Making(run(&self.repaint, move || worktree::create(&from.cwd, from.distro.as_deref(), &name)), agent)
+            Step::New { branch, start } => new_form(ui, p, branch, start, agents, enter).then(|| {
+                let (from, name, start) = (self.source.clone(), worktree::branch_name(branch), start.clone());
+                Step::Making(run(&self.repaint, move || worktree::create(&from.cwd, from.distro.as_deref(), &name)), start)
             }),
             Step::Remove(removal) => remove_form(ui, p, removal).then(|| {
                 let removal = removal.clone();
@@ -142,19 +150,22 @@ fn field(ui: &mut Ui, p: &Palette, label: &str, body: impl FnOnce(&mut Ui)) {
     });
 }
 
-fn new_form(ui: &mut Ui, p: &Palette, branch: &mut String, agent: &mut Option<&'static AgentKind>, agents: &[&'static AgentKind], enter: bool) -> bool {
+fn new_form(ui: &mut Ui, p: &Palette, branch: &mut String, start: &mut Start, agents: &[&'static AgentKind], enter: bool) -> bool {
     small(ui, "A new branch in a folder of its own, so an agent there and one here don't change the same files. It starts from this tab's commit, with its .env files copied.", p.fg2());
     ui.add_space(8.0);
     field(ui, p, "Branch", |ui| { ui.add(egui::TextEdit::singleline(branch).desired_width(320.0).background_color(p.chrome().color())); });
     field(ui, p, "Start", |ui| {
-        egui::ComboBox::from_id_salt("worktree-agent").width(180.0).selected_text(agent.map_or("Just a shell", |a| a.title)).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("worktree-agent").width(180.0).selected_text(start.agent.map_or("Just a shell", |a| a.title)).show_ui(ui, |ui| {
             for choice in agents.iter().map(|a| Some(*a)).chain([None]) {
-                if ui.selectable_label(agent.map(|a| a.id) == choice.map(|a| a.id), choice.map_or("Just a shell", |a| a.title)).clicked() {
-                    *agent = choice;
+                if ui.selectable_label(start.agent.map(|a| a.id) == choice.map(|a| a.id), choice.map_or("Just a shell", |a| a.title)).clicked() {
+                    start.agent = choice;
                 }
             }
         });
     });
+    if start.agent.is_some_and(|a| prompt_args(a.id, "").is_some()) {
+        field(ui, p, "Task", |ui| { ui.add(egui::TextEdit::singleline(&mut start.task).hint_text(RichText::new("What it should do first (optional)").color(p.fg3())).desired_width(f32::INFINITY).background_color(p.chrome().color())); });
+    }
     let name = worktree::branch_name(branch);
     small(ui, if name == *branch { String::new() } else if name.is_empty() { "Type a branch name.".into() } else { format!("The branch will be {name}.") }, p.fg3());
     confirm(ui, "Create", !name.is_empty()) || (enter && !name.is_empty())

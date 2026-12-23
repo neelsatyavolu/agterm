@@ -15,7 +15,7 @@
 - Added: On Windows, a changes panel (Ctrl+Shift+E) with diffs, and lines changed and estimated cost in each tab.
 - Added: On Windows, a Usage window (Claude Code and Codex over the last 30 days, by day, model and project) and a Project Memory window. Open them from the command palette.
 - Added: On Windows, commit from the changes panel with a drafted message you can edit, push the branch, and open a pull request (needs the GitHub CLI).
-- Added: On Windows, worktree tabs (Ctrl+Shift+N): a new branch in its own folder with the agent you pick. Remove them from the command palette.
+- Added: On Windows, worktree tabs (Ctrl+Shift+N): a new branch in its own folder with the agent you pick and, if you like, its first task. Remove them from the command palette.
 - Added: On Windows, Ctrl+Shift+K writes a shell command from your description.
 - Added: On Windows, Settings → Agents can start each agent without permission prompts. Off by default.
 - Added: On Windows, tabs can go down the left side: Settings → Appearance.

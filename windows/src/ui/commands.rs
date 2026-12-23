@@ -130,7 +130,7 @@ impl App {
         match view.show(ctx, palette(self.settings.theme), &self.agents) {
             worktree_view::Outcome::Open => self.worktree = Some(view),
             worktree_view::Outcome::Closed => {}
-            worktree_view::Outcome::Made(made, agent) => self.open_made_worktree(made, agent),
+            worktree_view::Outcome::Made(made, start) => self.open_made_worktree(made, start),
             worktree_view::Outcome::Removing(removal) => {
                 self.worktree = Some(view);
                 self.leave_worktree(&removal);
@@ -159,7 +159,7 @@ impl App {
         }
     }
 
-    fn open_made_worktree(&mut self, made: Made, agent: Option<&'static crate::agents::AgentKind>) {
+    fn open_made_worktree(&mut self, made: Made, start: worktree_view::Start) {
         let Some(profile) = self.tabs.get(self.selected).map(|t| t.profile.clone()) else { return };
         if !self.open_tab(profile.clone(), Some(&fresh(&profile, Some(made.folder)))) {
             return;
@@ -167,7 +167,16 @@ impl App {
         self.selected = self.tabs.len() - 1;
         // The script is for sh, which PowerShell and cmd tabs don't have.
         let setup = (made.setup && profile.wsl_distro().is_some()).then(|| format!("sh {}", worktree::SETUP_SCRIPT));
-        let steps: Vec<String> = setup.into_iter().chain(agent.map(|a| a.commands[0].to_string())).collect();
+        let task = Some(start.task.trim()).filter(|t| !t.is_empty());
+        let agent = start.agent.map(|a| {
+            // An agent picked after the task was typed may not take one.
+            let task = task.filter(|_| crate::agterm_mcp::prompt_args(a.id, "").is_some());
+            crate::tabs_api::agent_line(a.id, task, profile.wsl_distro().is_some()).unwrap_or_else(|problem| {
+                self.services.problems.push(problem);
+                a.commands[0].to_string()
+            })
+        });
+        let steps: Vec<String> = setup.into_iter().chain(agent).collect();
         if let Some(tab) = self.tabs.last_mut().filter(|_| !steps.is_empty()) {
             tab.pending_command = Some(steps.join(" && "));
         }
