@@ -16,13 +16,16 @@ pub struct Config {
 
 /// What a Mac pastes to use this computer; the same code format as a Mac worker's, plus
 /// `system` and `addresses`, which older Macs ignore. Fields in sorted order, as the Mac writes them.
-#[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Pairing {
+    /// Codes from Macs carry no `addresses` or `system`.
+    #[serde(default)]
     pub addresses: Vec<String>,
     pub host: String,
     pub name: String,
     pub port: u16,
     pub secret: String,
+    #[serde(default)]
     pub system: String,
 }
 
@@ -178,6 +181,15 @@ pub fn pairing(config: &Config) -> Pairing {
 
 pub fn code(pairing: &Pairing) -> String {
     CODE_PREFIX.to_string() + &crypto::base64url(&serde_json::to_vec(pairing).expect("pairing as JSON"))
+}
+
+/// The pairing in a code someone pasted; None unless it's whole and valid.
+pub fn parse_code(code: &str) -> Option<Pairing> {
+    let text = code.trim().strip_prefix(CODE_PREFIX)?.replace('-', "+").replace('_', "/");
+    let padded = format!("{text}{}", "=".repeat((4 - text.len() % 4) % 4));
+    let pairing: Pairing = serde_json::from_slice(&openssl::base64::decode_block(&padded).ok()?).ok()?;
+    let named = !pairing.name.is_empty() && pairing.name.chars().count() <= MAX_NAME && !pairing.name.chars().any(char::is_control);
+    (named && !pairing.host.is_empty() && pairing.port > 0 && crypto::valid_secret(&pairing.secret)).then_some(pairing)
 }
 
 #[cfg(test)]

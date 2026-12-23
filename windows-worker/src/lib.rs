@@ -3,6 +3,7 @@
 //! secret, then agterm's `SessionWire` frames, one command per connection.
 
 pub mod builtin;
+pub mod client;
 pub mod config;
 pub mod crypto;
 pub mod exec;
