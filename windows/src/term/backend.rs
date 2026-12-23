@@ -159,21 +159,6 @@ impl Terminal {
         self.term.lock().scroll_display(to);
     }
 
-    /// Tells a program that asked for the mouse about it; false when none did.
-    pub fn report_mouse(&self, button: u8, line: usize, col: usize, pressed: bool) -> bool {
-        let mode = self.mode();
-        if !mode.intersects(TermMode::MOUSE_MODE) {
-            return false;
-        }
-        if mode.contains(TermMode::SGR_MOUSE) {
-            self.write(format!("\x1b[<{button};{};{}{}", col + 1, line + 1, if pressed { 'M' } else { 'm' }).into_bytes());
-        } else if line < 223 && col < 223 {
-            let button = if pressed { button } else { 3 };
-            self.write(vec![0x1b, b'[', b'M', 32 + button, 33 + col as u8, 33 + line as u8]);
-        }
-        true
-    }
-
     /// The web address under a viewport cell.
     pub fn link_at(&self, line: usize, col: usize) -> Option<String> {
         let point = self.point(line, col);

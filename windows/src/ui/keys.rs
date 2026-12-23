@@ -142,7 +142,13 @@ pub fn handle(ctx: &egui::Context, term: Option<&Terminal>, to_terminal: bool, s
                     t.type_bytes(text.into_bytes());
                 }
             }
+            Event::Ime(egui::ImeEvent::Preedit(text)) => {
+                let text = if to_terminal { text } else { String::new() };
+                ctx.data_mut(|d| d.insert_temp(crate::term::render::composing_id(), text));
+            }
+            Event::Ime(egui::ImeEvent::Disabled) => ctx.data_mut(|d| d.insert_temp(crate::term::render::composing_id(), String::new())),
             Event::Ime(egui::ImeEvent::Commit(text)) if to_terminal => {
+                ctx.data_mut(|d| d.insert_temp(crate::term::render::composing_id(), String::new()));
                 if let Some(t) = term {
                     t.type_bytes(text.into_bytes());
                 }

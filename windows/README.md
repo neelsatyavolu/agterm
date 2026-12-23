@@ -31,6 +31,8 @@ No administrator rights are needed. Settings and tabs are kept in `%APPDATA%\agt
   (double-click a word, triple-click a line); Ctrl+C copies when there is a selection and
   interrupts otherwise, Ctrl+Shift+C always copies, Ctrl+V and Ctrl+Shift+V paste, right-click copies
   the selection or pastes. Ctrl+= / Ctrl+- / Ctrl+0 change the font size. JetBrains Mono is bundled.
+- **Mouse in programs.** vim, htop, lazygit and others that ask for the mouse get clicks, drags, movement and
+  the wheel (`src/term/mouse.rs`). Hold Shift to select text there.
 - **Split panes.** Alt+Shift+= splits right and Alt+Shift+- splits down; Alt+arrow moves between panes.
 - **Find.** Ctrl+Shift+F searches the tab's scrollback.
 - **Command palette.** Ctrl+Shift+P lists commands, open tabs, installed agents and profiles.
@@ -142,5 +144,4 @@ touches your tabs. Options:
 - In the Chat view: Antigravity and OpenCode conversations.
 - `agterm-remote`, `list_computers` and `run_on_computer` inside WSL tabs (PowerShell and cmd tabs have them).
 - cursor-agent doesn't get agterm's MCP server.
-- No mouse reporting to programs (mouse selection always selects), no ligatures, no IME composing
-  window position.
+- No ligatures.

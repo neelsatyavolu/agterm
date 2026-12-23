@@ -8,6 +8,7 @@ use alacritty_terminal::index::Side;
 use alacritty_terminal::selection::SelectionType;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::search::Match;
+use super::mouse::{self, Pointer};
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::vte::ansi::CursorShape;
 use egui::{Color32, FontFamily, FontId, Pos2, Rect, Sense, Stroke, Vec2};
@@ -175,8 +176,27 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, t: &mut Terminal, p: &Palette, view: 
             }
             (false, _) => { painter.rect_stroke(block.shrink(0.5), 0.0, Stroke::new(1.0, p.fg3()), egui::StrokeKind::Inside); }
         }
+        let composing = ui.data(|d| d.get_temp::<String>(composing_id())).unwrap_or_default();
+        if focused && !composing.is_empty() {
+            paint_composing(&painter, composing, at, cell, inner, font_size, p);
+        }
     }
     out
+}
+
+/// Where the text being composed with an input method (Chinese, Japanese, Korean) is kept.
+pub fn composing_id() -> egui::Id {
+    egui::Id::new("composing")
+}
+
+/// Text still being composed, underlined over the cursor; it's sent once it's chosen.
+fn paint_composing(painter: &egui::Painter, text: String, at: Pos2, cell: Vec2, inner: Rect, size: f32, p: &Palette) {
+    let galley = painter.layout_no_wrap(text, mono(size), p.fg.color());
+    let at = Pos2::new(at.x.min(inner.right() - galley.size().x).max(inner.left()), at.y);
+    let area = Rect::from_min_size(at, Vec2::new(galley.size().x, cell.y));
+    painter.rect_filled(area, 0.0, p.bg.color());
+    painter.galley(at, galley, p.fg.color());
+    painter.hline(area.x_range(), area.bottom() - 1.0, Stroke::new(1.0, p.fg.color()));
 }
 
 /// One row: background runs as rectangles, then text runs of one style each. A run ends at a wide
@@ -254,18 +274,19 @@ fn handle_mouse(ui: &egui::Ui, t: &mut Terminal, response: &egui::Response, inne
     } else if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
     }
-    // Programs that take the mouse get clicks; Shift selects text instead, as in other terminals.
-    if !held.shift && t.mode().intersects(TermMode::MOUSE_MODE) {
-        let (pressed, released) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_released()));
-        if let Some((line, col)) = response.hover_pos().map(cell_at) {
-            if pressed || released {
-                t.report_mouse(0, line, col, pressed);
-            }
-            let notches = (ui.input(|i| i.raw_scroll_delta.y) / cell.y).round() as i32;
-            for _ in 0..notches.abs() {
-                t.report_mouse(if notches > 0 { 64 } else { 65 }, line, col, true);
-            }
+    let mut pointer: Pointer = ui.data(|d| d.get_temp(response.id)).unwrap_or_default();
+    let before = pointer;
+    let taken = mouse_to_program(ui, t, response, cell_at, cell.y, &mut pointer);
+    if !taken && response.hovered() {
+        let lines = pointer.lines(ui.input(|i| i.raw_scroll_delta.y), cell.y);
+        if lines != 0 {
+            t.scroll(lines);
         }
+    }
+    if pointer != before {
+        ui.data_mut(|d| d.insert_temp(response.id, pointer));
+    }
+    if taken {
         return;
     }
     if let Some(pos) = response.interact_pointer_pos() {
@@ -291,13 +312,27 @@ fn handle_mouse(ui: &egui::Ui, t: &mut Terminal, response: &egui::Response, inne
             None => out.paste = true,
         }
     }
-    if response.hovered() {
-        let delta = ui.input(|i| i.raw_scroll_delta.y);
-        let lines = (delta / cell.y).round() as i32;
-        if lines != 0 {
-            t.scroll(lines);
+}
+
+/// Programs that take the mouse get clicks, drags and the wheel; Shift selects text instead, as in
+/// other terminals. False when the mouse is ours.
+fn mouse_to_program(ui: &egui::Ui, t: &Terminal, response: &egui::Response, cell_at: impl Fn(Pos2) -> (usize, usize), line_height: f32, pointer: &mut Pointer) -> bool {
+    let mode = t.mode();
+    if !mode.intersects(TermMode::MOUSE_MODE) {
+        pointer.let_go();
+        return false;
+    }
+    if ui.input(|i| i.modifiers.shift) && !mouse::is_held(pointer) {
+        return false;
+    }
+    let inside = response.contains_pointer();
+    if let Some(pos) = ui.input(|i| i.pointer.latest_pos()).filter(|_| inside || mouse::is_held(pointer)) {
+        let bytes = ui.input(|i| mouse::reports(i, mode, cell_at(pos), inside, line_height, pointer));
+        if !bytes.is_empty() {
+            t.write(bytes);
         }
     }
+    true
 }
 
 /// The tab's background, for areas around the grid.
