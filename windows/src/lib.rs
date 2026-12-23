@@ -1,7 +1,13 @@
 //! agterm for Windows: a terminal for coding agents. The pure logic lives in small modules with
 //! unit tests; `ui` is the egui app and `term` the terminal.
 
+/// agterm's version (the repo's VERSION file, set by build.rs).
+pub const VERSION: &str = env!("AGTERM_VERSION");
+
 pub mod agents;
+pub mod agterm_mcp;
+pub mod digest;
+pub mod tabs_api;
 pub mod board;
 pub mod iso;
 pub mod paths;

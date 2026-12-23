@@ -1,17 +1,45 @@
 //! What the UI shares with the socket server and the My machines client: a snapshot of every
 //! tab (refreshed by the UI twice a second) and a way to type into a tab from any thread.
 
+use crate::term::input::paste_bytes;
 use crate::wire::Status;
 use std::collections::HashMap;
+use std::collections::VecDeque;
+use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub type Writer = Arc<dyn Fn(Vec<u8>) + Send + Sync>;
 
+/// A tab's terminal, reachable from any thread.
+#[derive(Clone)]
+pub struct Link {
+    pub write: Writer,
+    /// The last lines of text, scrollback included.
+    pub read: Arc<dyn Fn(usize) -> String + Send + Sync>,
+    /// Whether the program in it takes bracketed pastes.
+    pub bracketed: Arc<dyn Fn() -> bool + Send + Sync>,
+}
+
+/// Something only the window can do, asked for by an agent.
+#[derive(Debug, PartialEq)]
+pub enum UiRequest {
+    /// A new tab with the profile of tab `like`; `command` is typed once its shell is up.
+    Open { like: String, cwd: String, command: Option<String>, title: Option<String>, focus: bool },
+    Close { tab_id: String },
+    Notify { tab_id: String, title: String, message: String },
+}
+pub type Reply = SyncSender<Result<String, String>>;
+
+/// How long a call waits for the window, which may be busy starting a shell.
+const UI_TIMEOUT: Duration = Duration::from_secs(10);
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TabInfo {
     pub tab_id: String,
     pub title: String,
+    /// The profile's name: "PowerShell", "Ubuntu".
+    pub shell: String,
     /// A Windows path for native tabs, a Linux path for WSL tabs.
     pub cwd: String,
     pub agent: Option<String>,
@@ -28,7 +56,12 @@ pub struct TabInfo {
 #[derive(Default)]
 pub struct Hub {
     tabs: Mutex<Vec<TabInfo>>,
-    writers: Mutex<HashMap<String, Writer>>,
+    links: Mutex<HashMap<String, Link>>,
+    requests: Mutex<VecDeque<(UiRequest, Reply)>>,
+    /// Wakes the window so it takes the requests.
+    waker: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// Tabs agents opened: the tab, and the tab of the agent that opened it.
+    opened: Mutex<HashMap<String, String>>,
     /// When each tab is free for the next message, so two never type over each other.
     next_typing: Mutex<HashMap<String, Instant>>,
 }
@@ -38,9 +71,9 @@ impl Hub {
         Arc::new(Hub::default())
     }
 
-    pub fn update(&self, tabs: Vec<TabInfo>, writers: HashMap<String, Writer>) {
+    pub fn update(&self, tabs: Vec<TabInfo>, links: HashMap<String, Link>) {
         *self.tabs.lock().unwrap() = tabs;
-        *self.writers.lock().unwrap() = writers;
+        *self.links.lock().unwrap() = links;
     }
 
     pub fn tabs(&self) -> Vec<TabInfo> {
@@ -51,7 +84,63 @@ impl Hub {
         self.tabs.lock().unwrap().iter().find(|t| t.tab_id == id).cloned()
     }
 
-    /// The tab a consult call came from: its AGMUX_THREAD_ID, else the agent process's pid.
+    pub fn set_waker(&self, wake: Arc<dyn Fn() + Send + Sync>) {
+        *self.waker.lock().unwrap() = Some(wake);
+    }
+
+    /// Hands `request` to the window and waits for its answer (a new tab's id). Not for the UI thread.
+    pub fn ask_ui(&self, request: UiRequest) -> Result<String, String> {
+        let (tx, rx) = sync_channel(1);
+        self.requests.lock().unwrap().push_back((request, tx));
+        if let Some(wake) = self.waker.lock().unwrap().clone() {
+            wake();
+        }
+        rx.recv_timeout(UI_TIMEOUT).map_err(|_| "agterm's window isn't answering.".to_string())?
+    }
+
+    pub fn next_request(&self) -> Option<(UiRequest, Reply)> {
+        self.requests.lock().unwrap().pop_front()
+    }
+
+    pub fn opener(&self, tab_id: &str) -> Option<String> {
+        self.opened.lock().unwrap().get(tab_id).cloned()
+    }
+
+    pub fn set_opener(&self, tab_id: &str, opener: &str) {
+        self.opened.lock().unwrap().insert(tab_id.into(), opener.into());
+    }
+
+    /// How many tabs opened by agents are still there.
+    pub fn opened_count(&self) -> usize {
+        let live: Vec<String> = self.tabs().into_iter().map(|t| t.tab_id).collect();
+        let mut opened = self.opened.lock().unwrap();
+        opened.retain(|id, _| live.contains(id));
+        opened.len()
+    }
+
+    fn link(&self, tab_id: &str) -> Option<Link> {
+        self.links.lock().unwrap().get(tab_id).cloned()
+    }
+
+    pub fn read(&self, tab_id: &str, lines: usize) -> Option<String> {
+        self.link(tab_id).map(|l| (l.read)(lines))
+    }
+
+    pub fn type_bytes(&self, tab_id: &str, bytes: Vec<u8>) -> Result<(), String> {
+        let link = self.link(tab_id).ok_or("That tab just closed.")?;
+        (link.write)(bytes);
+        Ok(())
+    }
+
+    /// Types `text` as one paste where the program takes them: a long text otherwise reaches an
+    /// agent in pieces.
+    pub fn paste(&self, tab_id: &str, text: &str) -> Result<(), String> {
+        let link = self.link(tab_id).ok_or("That tab just closed.")?;
+        (link.write)(paste_bytes(text, (link.bracketed)()));
+        Ok(())
+    }
+
+    /// The tab a call came from: its tab id, else the agent process's pid.
     pub fn caller(&self, thread_id: Option<&str>, pid: Option<u32>) -> Option<TabInfo> {
         let tabs = self.tabs.lock().unwrap();
         if let Some(id) = thread_id.filter(|t| !t.is_empty()) {
@@ -76,18 +165,18 @@ impl Hub {
         };
         std::thread::sleep(start.saturating_duration_since(Instant::now()));
         let still_there = || self.tab(tab_id).and_then(|t| t.agent).as_deref() == Some(agent.as_str());
-        let writer = self.writers.lock().unwrap().get(tab_id).cloned().ok_or_else(gone)?;
+        let link = self.link(tab_id).ok_or_else(gone)?;
         if !still_there() {
             return Err(gone());
         }
         // Ctrl-U first clears whatever was half typed in the agent's input.
-        writer([b"\x15".as_slice(), text.as_bytes()].concat());
+        (link.write)([b"\x15".to_vec(), paste_bytes(text, (link.bracketed)())].concat());
         std::thread::sleep(Duration::from_millis(300));
         if !still_there() {
-            writer(b"\x15".to_vec());
+            (link.write)(b"\x15".to_vec());
             return Err(gone());
         }
-        writer(b"\r".to_vec());
+        (link.write)(b"\r".to_vec());
         Ok(())
     }
 }
@@ -115,10 +204,10 @@ mod tests {
         let hub = Hub::new();
         let typed = Arc::new(Mutex::new(Vec::<u8>::new()));
         let sink = typed.clone();
-        let writer: Writer = Arc::new(move |b| sink.lock().unwrap().extend(b));
-        hub.update(vec![tab("a", Some("claude"), &[])], HashMap::from([("a".to_string(), writer)]));
+        let link = Link { write: Arc::new(move |b| sink.lock().unwrap().extend(b)), read: Arc::new(|_| String::new()), bracketed: Arc::new(|| true) };
+        hub.update(vec![tab("a", Some("claude"), &[])], HashMap::from([("a".to_string(), link)]));
         hub.deliver("a", "hello").unwrap();
-        assert_eq!(&*typed.lock().unwrap(), b"\x15hello\r");
+        assert_eq!(&*typed.lock().unwrap(), b"\x15\x1b[200~hello\x1b[201~\r");
         hub.update(vec![tab("a", None, &[])], HashMap::new());
         assert_eq!(hub.deliver("a", "x").unwrap_err(), "That tab's agent has exited.");
     }

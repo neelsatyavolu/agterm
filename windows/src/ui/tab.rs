@@ -7,11 +7,15 @@ use crate::profiles::{Profile, ProfileKind};
 use crate::shims::{self, TabSetup};
 use crate::status::{self, Signals};
 use crate::term::backend::{Spawn, Terminal};
+use crate::term::input;
 use crate::wire::Status;
 use crate::{prompt, wsl};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// How long a new shell is quiet before its first command is typed.
+const PROMPT_SETTLED: Duration = Duration::from_millis(400);
 
 pub struct Tab {
     pub id: String,
@@ -26,6 +30,8 @@ pub struct Tab {
     pub cwd: Option<String>,
     pub branch: Option<String>,
     pub pids: Vec<u32>,
+    /// Typed once the shell has printed its prompt.
+    pub pending_command: Option<String>,
     /// The title it had when saved, until the shell sets one.
     restored_title: Option<String>,
 }
@@ -67,6 +73,7 @@ impl Tab {
             cwd,
             branch: None,
             pids: Vec::new(),
+            pending_command: None,
             restored_title: saved.and_then(|s| s.title.clone()),
         })
     }
@@ -87,6 +94,13 @@ impl Tab {
 
     /// Takes the poller's findings and recomputes the status. Called twice a second.
     pub fn refresh(&mut self, found: Option<&Detected>, focused: bool, now: Instant) {
+        // Once the shell's first output has settled: PowerShell and cmd keep what's typed before
+        // their prompt, but would show it twice.
+        if self.term.last_output.is_some_and(|t| now.saturating_duration_since(t) > PROMPT_SETTLED) {
+            if let Some(command) = self.pending_command.take() {
+                self.term.type_bytes([input::paste_bytes(&command, false), b"\r".to_vec()].concat());
+            }
+        }
         if let Some(d) = found {
             if d.agent != self.agent {
                 self.signals = Signals { last_seen: self.signals.last_seen, ..Signals::default() };
@@ -116,6 +130,7 @@ impl Tab {
         TabInfo {
             tab_id: self.id.clone(),
             title: self.title(),
+            shell: self.profile.name.clone(),
             cwd: self.cwd.clone().unwrap_or_default(),
             agent: self.agent.map(String::from),
             status: Some(self.status),

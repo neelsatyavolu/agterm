@@ -7,6 +7,7 @@ use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::sync::FairMutex;
+use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{test::TermSize, Config, Term, TermMode};
 use alacritty_terminal::tty;
 use std::collections::HashMap;
@@ -95,6 +96,16 @@ impl Terminal {
         Arc::new(move |bytes: Vec<u8>| {
             let _ = sender.send(Msg::Input(bytes.into()));
         })
+    }
+
+    /// A handle other threads can read, type into and paste into this tab with.
+    pub fn link(&self) -> crate::hub::Link {
+        let (reading, asking) = (self.term.clone(), self.term.clone());
+        crate::hub::Link {
+            write: self.writer(),
+            read: Arc::new(move |lines| recent_text(&reading.lock(), lines)),
+            bracketed: Arc::new(move || asking.lock().mode().contains(TermMode::BRACKETED_PASTE)),
+        }
     }
 
     /// Typing scrolls back to the bottom and clears a selection, as other terminals do.
@@ -201,5 +212,46 @@ impl Terminal {
                 (0..grid.columns()).map(|c| row[Column(c)].c).collect::<String>().trim_end().to_string()
             })
             .collect()
+    }
+}
+
+/// The last `count` lines with text, scrollback included, blank lines after them left out.
+pub fn recent_text<T>(term: &Term<T>, count: usize) -> String {
+    let grid = term.grid();
+    let row = |line: i32| {
+        let row = &grid[Line(line)];
+        let cells = (0..grid.columns()).map(|c| &row[Column(c)]).filter(|c| !c.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER));
+        cells.map(|c| if c.c == '\0' { ' ' } else { c.c }).collect::<String>().trim_end().to_string()
+    };
+    let top = -(grid.history_size() as i32);
+    let mut lines = Vec::new();
+    for line in (top..grid.screen_lines() as i32).rev() {
+        let text = row(line);
+        if !(lines.is_empty() && text.is_empty()) {
+            lines.push(text);
+        }
+        if lines.len() == count {
+            break;
+        }
+    }
+    lines.reverse();
+    lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alacritty_terminal::event::VoidListener;
+    use alacritty_terminal::vte::ansi::Processor;
+
+    #[test]
+    fn recent_text_reads_scrollback_and_skips_the_empty_bottom() {
+        let mut term = Term::new(Config::default(), &TermSize::new(20, 5), VoidListener);
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, b"one\r\ntwo\r\n");
+        assert_eq!(recent_text(&term, 1), "two");
+        parser.advance(&mut term, (3..12).map(|i| format!("line {i}\r\n")).collect::<String>().as_bytes());
+        assert_eq!(recent_text(&term, 3), "line 9\nline 10\nline 11");
+        assert!(recent_text(&term, 100).starts_with("one\ntwo\nline 3"));
     }
 }

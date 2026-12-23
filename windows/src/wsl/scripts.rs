@@ -1,6 +1,6 @@
 //! The files in agterm's WSL folder: the start script, bash and zsh startup files that run
 //! yours and then put agterm's wrappers first on PATH, and one wrapper per agent. A wrapper gives
-//! the agent the consult server as Windows' own node.exe run through WSL interop (consult talks to
+//! the agent agterm's MCP server as Windows' own node.exe run through WSL interop (it talks to
 //! the app over a Windows named pipe, which Linux programs can't open), passing the tab's
 //! variables on through WSLENV (/w: Linux to Windows).
 
@@ -8,7 +8,8 @@ use crate::launch::{self, Context};
 use crate::mcp;
 use std::path::Path;
 
-const TAB_PLACEHOLDER: &str = "@AGTERM_TAB_ID@";
+/// Replaced in the wrapper's arguments by the variable of the same name.
+const PLACEHOLDERS: [(&str, &str); 2] = [("@AGTERM_TAB_ID@", "\"$AGTERM_TAB_ID\""), ("@AGTERM_REPO@", "\"$AGTERM_REPO\"")];
 const HEADER: &str = "# Added by agterm for Windows. Rewritten each time agterm starts.\n";
 
 pub const START: &str = r#"# Added by agterm for Windows. Starts your login shell with agterm's agent wrappers first on PATH.
@@ -54,28 +55,28 @@ pub fn zsh_files() -> Vec<(&'static str, String)> {
     ]
 }
 
-/// `arg` as one sh word, with the tab-id placeholder becoming "$AGTERM_TAB_ID".
+/// `arg` as one sh word, with the placeholders becoming "$AGTERM_TAB_ID" and "$AGTERM_REPO".
 pub fn sh_word(arg: &str) -> String {
-    arg.split(TAB_PLACEHOLDER)
-        .map(|part| format!("'{}'", part.replace('\'', "'\\''")))
-        .collect::<Vec<_>>()
-        .join("\"$AGTERM_TAB_ID\"")
+    let quoted = format!("'{}'", arg.replace('\'', "'\\''"));
+    PLACEHOLDERS.iter().fold(quoted, |word, (placeholder, variable)| word.replace(placeholder, &format!("'{variable}'")))
 }
 
-/// The Windows side of a WSL agent's consult server.
-pub struct WindowsConsult {
+/// The Windows side of a WSL agent's MCP server.
+pub struct WindowsServer {
     /// node.exe as WSL reaches it (/mnt/c/…/node.exe).
     pub node: String,
     /// The bundle's Windows path, which node.exe reads.
     pub bundle: String,
     pub socket: String,
+    /// Where project memory is kept (a Windows path); None with memory off.
+    pub projects: Option<String>,
 }
 
 /// The wrapper for `agent`: finds the real CLI on PATH past this folder, then runs it with
-/// agterm's servers unless AGTERM_MCP=0 or the arguments are a utility subcommand.
-pub fn agent_wrapper(agent: &str, consult: Option<&WindowsConsult>) -> String {
+/// agterm's server unless AGTERM_MCP=0 or the arguments are a utility subcommand.
+pub fn agent_wrapper(agent: &str, server: Option<&WindowsServer>) -> String {
     let mut out = format!(
-        "#!/bin/sh\n# Added by agterm for Windows: starts {agent} with agterm's consult server. AGTERM_MCP=0 {agent} … skips it.\n\
+        "#!/bin/sh\n# Added by agterm for Windows: starts {agent} with agterm's MCP server. AGTERM_MCP=0 {agent} … skips it.\n\
          here=$(cd \"$(dirname \"$0\")\" && pwd)\n\
          PATH=$(printf '%s' \"$PATH\" | tr ':' '\\n' | grep -vxF \"$here\" | paste -sd: -)\nexport PATH\n\
          real=$(command -v {agent}) || {{ echo \"agterm: {agent} isn't installed in this distro\" >&2; exit 127; }}\n\
@@ -83,15 +84,24 @@ pub fn agent_wrapper(agent: &str, consult: Option<&WindowsConsult>) -> String {
     );
     let utility: Vec<&str> = mcp::utility_commands(agent).iter().copied().chain(["-h", "--help", "-v", "-V", "--version"]).collect();
     out += &format!("case \"$1\" in {}) exec \"$real\" \"$@\" ;; esac\n", utility.join("|"));
-    let Some(consult) = consult else {
+    let Some(server) = server else {
         return out + "exec \"$real\" \"$@\"\n";
     };
+    let mut memory_env = std::collections::BTreeMap::new();
+    let mut wslenv = "AGTERM_TEAM_SOCK/w:AGTERM_TAB_ID/w".to_string();
+    if let Some(projects) = &server.projects {
+        out += "AGTERM_REPO=$(git rev-parse --show-toplevel 2>/dev/null) && AGTERM_REPO=\"$WSL_DISTRO_NAME:$AGTERM_REPO\"\n";
+        memory_env.insert("AGTERM_PROJECTS_DIR".to_string(), projects.clone());
+        memory_env.insert("AGTERM_REPO".to_string(), PLACEHOLDERS[1].0.to_string());
+        wslenv += ":AGTERM_PROJECTS_DIR/w:AGTERM_REPO/w";
+    }
+    memory_env.insert("WSLENV".to_string(), wslenv);
     let ctx = Context {
-        tab_id: TAB_PLACEHOLDER.into(),
-        socket: consult.socket.clone(),
-        node: Some(consult.node.clone()),
-        consult_bundle: Some(consult.bundle.clone()),
-        consult_env: [("WSLENV".to_string(), "AGTERM_TEAM_SOCK/w:AGMUX_THREAD_ID/w".to_string())].into(),
+        tab_id: PLACEHOLDERS[0].0.into(),
+        socket: server.socket.clone(),
+        node: Some(server.node.clone()),
+        bundle: Some(server.bundle.clone()),
+        memory_env,
         ..Default::default()
     };
     match launch::plan(agent, &[], &ctx, |_| None) {
@@ -107,7 +117,7 @@ pub fn agent_wrapper(agent: &str, consult: Option<&WindowsConsult>) -> String {
 }
 
 /// Writes every file into `dir` (LF line endings; wrappers executable where that means anything).
-pub fn write_all(dir: &Path, consult: Option<&WindowsConsult>) -> std::io::Result<()> {
+pub fn write_all(dir: &Path, server: Option<&WindowsServer>) -> std::io::Result<()> {
     std::fs::create_dir_all(dir.join("bin"))?;
     std::fs::create_dir_all(dir.join("zsh"))?;
     std::fs::write(dir.join("start.sh"), START)?;
@@ -118,7 +128,7 @@ pub fn write_all(dir: &Path, consult: Option<&WindowsConsult>) -> std::io::Resul
     for agent in mcp::SUPPORTED {
         for command in crate::agents::named(agent).map(|k| k.commands).unwrap_or(&[]) {
             let file = dir.join("bin").join(command);
-            std::fs::write(&file, agent_wrapper(agent, consult).replace(&format!("command -v {agent}"), &format!("command -v {command}")))?;
+            std::fs::write(&file, agent_wrapper(agent, server).replace(&format!("command -v {agent}"), &format!("command -v {command}")))?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -133,11 +143,12 @@ pub fn write_all(dir: &Path, consult: Option<&WindowsConsult>) -> std::io::Resul
 mod tests {
     use super::*;
 
-    fn consult() -> WindowsConsult {
-        WindowsConsult {
+    fn server() -> WindowsServer {
+        WindowsServer {
             node: "/mnt/c/Program Files/nodejs/node.exe".into(),
-            bundle: r"C:\Users\me\agterm\mcp\agmux-consult-mcp.bundle.mjs".into(),
+            bundle: r"C:\Users\me\agterm\mcp\agterm-mcp.bundle.mjs".into(),
             socket: r"\\.\pipe\agterm-team-me".into(),
+            projects: Some(r"C:\Users\me\AppData\Roaming\agterm\projects".into()),
         }
     }
 
@@ -149,11 +160,12 @@ mod tests {
 
     #[test]
     fn claude_wrapper_passes_windows_node_and_wslenv() {
-        let script = agent_wrapper("claude", Some(&consult()));
+        let script = agent_wrapper("claude", Some(&server()));
         assert!(script.contains("case \"$1\" in mcp|config|"));
         let exec = &script[script.find("exec \"$real\" '--mcp-config' ").unwrap()..];
-        assert!(exec.contains("\"AGMUX_THREAD_ID\":\"'\"$AGTERM_TAB_ID\"'\""));
-        assert!(exec.contains("AGTERM_TEAM_SOCK/w:AGMUX_THREAD_ID/w"));
+        assert!(exec.contains("\"AGTERM_TAB_ID\":\"'\"$AGTERM_TAB_ID\"'\""));
+        assert!(exec.contains("AGTERM_TEAM_SOCK/w:AGTERM_TAB_ID/w:AGTERM_PROJECTS_DIR/w:AGTERM_REPO/w"));
+        assert!(exec.contains("\"AGTERM_REPO\":\"'\"$AGTERM_REPO\"'\""));
         assert!(exec.contains(r#"C:\\Users\\me\\agterm"#));
         assert!(exec.ends_with("\"$@\"\n"));
     }
@@ -161,7 +173,7 @@ mod tests {
     #[test]
     fn without_node_the_wrapper_runs_the_agent_unchanged() {
         assert!(agent_wrapper("codex", None).ends_with("exec \"$real\" \"$@\"\n"));
-        let oc = agent_wrapper("opencode", Some(&consult()));
+        let oc = agent_wrapper("opencode", Some(&server()));
         assert!(oc.contains("[ -z \"$OPENCODE_CONFIG_CONTENT\" ] && OPENCODE_CONFIG_CONTENT="));
     }
 

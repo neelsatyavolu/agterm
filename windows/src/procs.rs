@@ -21,7 +21,7 @@ pub struct TabProcesses {
     /// The agent's short name and the pids of its processes (the wrapper and the real CLI).
     pub agent: Option<&'static str>,
     pub agent_pids: Vec<u32>,
-    /// Every pid under the shell, the shell included: how a consult call's `callerPid` is matched.
+    /// Every pid under the shell, the shell included: how a call's `callerPid` is matched.
     pub pids: Vec<u32>,
     /// The agent's folder, else the shell's.
     pub cwd: Option<String>,
@@ -128,7 +128,7 @@ mod tests {
             p(10, 1, &["pwsh.exe"], 5),
             p(11, 10, &["C:\\agterm\\bin\\claude.exe"], 6),
             p(12, 11, &["C:\\Users\\me\\.local\\bin\\claude.exe", "--mcp-config", "x"], 6),
-            p(13, 12, &["node.exe", "C:\\agterm\\mcp\\agmux-consult-mcp.bundle.mjs"], 7),
+            p(13, 12, &["node.exe", "C:\\agterm\\mcp\\agterm-mcp.bundle.mjs"], 7),
             p(14, 13, &["codex.exe", "exec"], 8),
             p(20, 1, &["codex.exe"], 5),
         ];

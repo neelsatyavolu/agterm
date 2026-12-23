@@ -129,6 +129,10 @@ impl Machines {
         })
     }
 
+    pub fn signed_in(&self) -> bool {
+        self.account.signed_in()
+    }
+
     fn live_token(&self) -> Result<String, String> {
         if !self.enabled.load(Ordering::Relaxed) {
             return Err("Connect my other machines is off in agterm Settings.".into());

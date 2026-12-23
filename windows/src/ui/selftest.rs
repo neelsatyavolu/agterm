@@ -19,6 +19,8 @@ pub struct SelfTest {
     shot: usize,
     pending_shots: usize,
     rpc: Arc<Mutex<Value>>,
+    /// The MCP check's output once it has finished.
+    mcp_check: Option<Arc<Mutex<Option<String>>>>,
     pub theme: Option<ThemeId>,
 }
 
@@ -27,7 +29,7 @@ impl SelfTest {
         let dir = PathBuf::from(std::env::var_os("AGTERM_SELFTEST").filter(|d| !d.is_empty())?);
         let _ = std::fs::create_dir_all(&dir);
         let now = Instant::now();
-        Some(SelfTest { dir, started: now, stage: 0, stage_at: now, shot: 0, pending_shots: 0, rpc: Arc::new(Mutex::new(json!({}))), theme: Some(ThemeId::Ink) })
+        Some(SelfTest { dir, started: now, stage: 0, stage_at: now, shot: 0, pending_shots: 0, rpc: Arc::new(Mutex::new(json!({}))), mcp_check: None, theme: Some(ThemeId::Ink) })
     }
 
     fn wait(&self, secs: f32) -> bool {
@@ -84,8 +86,10 @@ impl SelfTest {
                     let show = |r: Result<Value, String>| r.unwrap_or_else(|e| json!({"error": e}));
                     *rpc.lock().unwrap() = json!({"sessions.list": show(list), "board.post": show(post), "board.read": show(read), "team.status": show(status), "sessions.send": send.map(show)});
                 });
+                self.start_mcp_check(app);
                 self.next();
             }
+            3 if self.mcp_check.as_ref().is_some_and(|c| c.lock().unwrap().is_none()) => {}
             // One screenshot per tab, then the first tab in Paper, then Settings.
             3 if self.wait(1.0) && self.pending_shots == 0 => {
                 if self.shot < tabs {
@@ -123,6 +127,19 @@ impl SelfTest {
             9 if self.wait(1.0) && self.pending_shots == 0 => self.finish(app, ctx, "ok"),
             _ => {}
         }
+    }
+
+    /// With AGTERM_MCP_CHECK=<scripts/mcp-check.mjs>, drives the MCP server as an agent in the first tab would.
+    fn start_mcp_check(&mut self, app: &App) {
+        let Some(script) = std::env::var_os("AGTERM_MCP_CHECK").filter(|s| !s.is_empty()) else { return };
+        let (Some(node), Some(bundle), Some(tab)) = (app.services.node.clone(), crate::paths::mcp_bundle(), app.tabs.first().map(|t| t.id.clone())) else { return };
+        let (socket, result) = (app.services.setup.socket.clone(), Arc::new(Mutex::new(None)));
+        self.mcp_check = Some(result.clone());
+        std::thread::spawn(move || {
+            let out = crate::node::hidden(&mut std::process::Command::new(node)).arg(script).arg(bundle).arg(socket).arg(tab).output();
+            let text = out.map(|o| format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))).unwrap_or_else(|e| e.to_string());
+            *result.lock().unwrap() = Some(text);
+        });
     }
 
     fn request(&mut self, ctx: &egui::Context, name: String) {
@@ -168,7 +185,9 @@ impl SelfTest {
             "socket": app.services.setup.socket,
             "rpc": *self.rpc.lock().unwrap(),
             "node": app.services.node.as_ref().map(|n| n.display().to_string()),
-            "consult_bundle": app.services.bundle,
+            "version": crate::VERSION,
+            "mcp_bundle": app.services.bundle,
+            "mcp_check": self.mcp_check.as_ref().and_then(|c| c.lock().unwrap().clone()).map(|t| t.lines().map(String::from).collect::<Vec<_>>()),
             "wsl_node": *app.services.machines.wsl_node.lock().unwrap(),
             "bin": std::fs::read_dir(&app.services.setup.bin).map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>()).unwrap_or_default(),
             "problems": app.services.problems,

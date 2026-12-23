@@ -5,6 +5,7 @@ use super::selftest::SelfTest;
 use super::services::{self, Services};
 use super::tab::Tab;
 use super::{poller::Watch, settings, style, tabbar};
+use crate::hub::UiRequest;
 use crate::persist::{self, Settings, DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE};
 use crate::profiles::{self, Profile};
 use crate::term::render;
@@ -143,8 +144,43 @@ impl App {
             .iter()
             .map(|t| Watch { tab_id: t.id.clone(), shell_pid: t.term.pid, wsl_distro: t.profile.wsl_distro().map(String::from) })
             .collect();
-        let writers: HashMap<_, _> = self.tabs.iter().map(|t| (t.id.clone(), t.term.writer())).collect();
-        self.services.hub.update(self.tabs.iter().map(Tab::info).collect(), writers);
+        let links: HashMap<_, _> = self.tabs.iter().map(|t| (t.id.clone(), t.term.link())).collect();
+        self.services.hub.update(self.tabs.iter().map(Tab::info).collect(), links);
+    }
+
+    /// What agents asked the window for (open_tab, close_tab, notify_user).
+    fn serve_requests(&mut self) {
+        while let Some((request, reply)) = self.services.hub.next_request() {
+            let answer = match request {
+                UiRequest::Open { like, cwd, command, title, focus } => self.open_for_agent(&like, cwd, command, title, focus),
+                UiRequest::Close { tab_id } => match self.tabs.iter().position(|t| t.id == tab_id) {
+                    Some(i) => {
+                        self.close_tab(i);
+                        Ok(tab_id)
+                    }
+                    None => Err("That tab just closed.".into()),
+                },
+                UiRequest::Notify { .. } => Err("Notifications aren't in agterm for Windows yet.".into()),
+            };
+            self.refresh();
+            let _ = reply.send(answer);
+        }
+    }
+
+    /// A tab like the agent's own, at the end of the strip; you stay where you are unless it asked for focus.
+    fn open_for_agent(&mut self, like: &str, cwd: String, command: Option<String>, title: Option<String>, focus: bool) -> Result<String, String> {
+        let profile = self.tabs.iter().find(|t| t.id == like).map(|t| t.profile.clone()).ok_or("Your tab just closed.")?;
+        let saved = persist::SavedTab { id: uuid::Uuid::new_v4().to_string(), profile: profile.id.clone(), name: title, title: None, cwd: Some(cwd) };
+        if !self.open_tab(profile, Some(&saved)) {
+            return Err(self.services.problems.last().cloned().unwrap_or_default());
+        }
+        if let Some(tab) = self.tabs.last_mut() {
+            tab.pending_command = command;
+        }
+        if focus {
+            self.selected = self.tabs.len() - 1;
+        }
+        Ok(saved.id)
     }
 
     pub(crate) fn state(&self) -> persist::State {
@@ -234,6 +270,7 @@ impl eframe::App for App {
             self.last_refresh = Instant::now();
             self.refresh();
         }
+        self.serve_requests();
         let mut actions = Vec::new();
         egui::TopBottomPanel::top("tabs").exact_height(tabbar::HEIGHT).frame(egui::Frame::NONE).show(ctx, |ui| {
             tabbar::show(ui, &self.tabs, self.selected, p, &self.profiles, &mut self.renaming, &mut actions);

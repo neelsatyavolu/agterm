@@ -60,8 +60,12 @@ pub fn device_id() -> String {
 }
 
 /// The machine's name as other machines see it.
+pub fn computer_name() -> String {
+    std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "PC".into())
+}
+
 pub fn device_label() -> String {
-    let host = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "PC".into());
+    let host = computer_name();
     format!("agterm on {host}")
 }
 

@@ -16,8 +16,10 @@ pub fn install(exec: &Path, bin: &Path) -> std::io::Result<Vec<PathBuf>> {
     std::fs::create_dir_all(bin)?;
     let source = std::fs::metadata(exec)?;
     let mut written = Vec::new();
-    for agent in mcp::SUPPORTED {
-        let commands: &[&str] = crate::agents::named(agent).map(|k| k.commands).unwrap_or(&[]);
+    // agterm-exec under its own name starts the other agents with a first prompt.
+    let own: &[&str] = &["agterm-exec"];
+    let commands = mcp::SUPPORTED.iter().map(|agent| crate::agents::named(agent).map(|k| k.commands).unwrap_or(&[])).chain([own]);
+    for commands in commands {
         for command in commands {
             let target = bin.join(wrapper_name(command));
             let current = std::fs::metadata(&target).ok();

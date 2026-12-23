@@ -61,7 +61,7 @@ pub fn team_socket() -> String {
     }
 }
 
-/// The folder holding the MCP bundles: `mcp` next to agterm.exe, else (running from a checkout)
+/// The folder holding the MCP server: `mcp` next to agterm.exe, else (running from a checkout)
 /// the repo's `Resources/mcp`. `AGTERM_MCP_DIR` overrides.
 pub fn mcp_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("AGTERM_MCP_DIR") {
@@ -69,12 +69,12 @@ pub fn mcp_dir() -> Option<PathBuf> {
     }
     let exe = std::env::current_exe().ok()?;
     let mut dir = exe.parent()?.to_path_buf();
-    if dir.join("mcp").join(CONSULT_BUNDLE).exists() {
+    if dir.join("mcp").join(MCP_BUNDLE).exists() {
         return Some(dir.join("mcp"));
     }
     loop {
         let candidate = dir.join("Resources").join("mcp");
-        if candidate.join(CONSULT_BUNDLE).exists() {
+        if candidate.join(MCP_BUNDLE).exists() {
             return Some(candidate);
         }
         if !dir.pop() {
@@ -83,15 +83,16 @@ pub fn mcp_dir() -> Option<PathBuf> {
     }
 }
 
-pub const CONSULT_BUNDLE: &str = "agmux-consult-mcp.bundle.mjs";
-pub const MEMORY_BUNDLE: &str = "agmux-memory-mcp.bundle.mjs";
+/// agterm's MCP server, which also answers other computers' questions (`--answer-team-ask`).
+pub const MCP_BUNDLE: &str = "agterm-mcp.bundle.mjs";
 
-pub fn consult_bundle() -> Option<PathBuf> {
-    mcp_dir().map(|d| d.join(CONSULT_BUNDLE)).filter(|p| p.exists())
+pub fn mcp_bundle() -> Option<PathBuf> {
+    mcp_dir().map(|d| d.join(MCP_BUNDLE)).filter(|p| p.exists())
 }
 
-pub fn memory_bundle() -> Option<PathBuf> {
-    mcp_dir().map(|d| d.join(MEMORY_BUNDLE)).filter(|p| p.exists())
+/// Project memory, one folder per repo.
+pub fn projects_dir() -> PathBuf {
+    data_dir().join("projects")
 }
 
 /// A Windows path as WSL sees it: `C:\Users\me\x` → `/mnt/c/Users/me/x`. None for UNC paths.

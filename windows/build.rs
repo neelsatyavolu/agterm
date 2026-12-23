@@ -1,10 +1,20 @@
-//! Embeds the app icon in agterm.exe when building for Windows.
+//! Passes the repo's VERSION on as AGTERM_VERSION, and embeds the app icon and version in
+//! agterm.exe when building for Windows.
 
 fn main() {
     println!("cargo:rerun-if-changed=assets/agterm.ico");
+    println!("cargo:rerun-if-changed=../VERSION");
+    println!("cargo:rerun-if-env-changed=AGTERM_VERSION");
+    // AGTERM_VERSION overrides the file, for trying the updater with a build that calls itself older.
+    let version = std::env::var("AGTERM_VERSION").ok().filter(|v| !v.is_empty())
+        .or_else(|| std::fs::read_to_string("../VERSION").ok())
+        .map(|v| v.trim().to_string())
+        .expect("../VERSION");
+    println!("cargo:rustc-env=AGTERM_VERSION={version}");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/agterm.ico");
+        res.set("FileVersion", &version).set("ProductVersion", &version).set("ProductName", "agterm");
         if let Ok(windres) = std::env::var("WINDRES") {
             res.set_windres_path(&windres);
         }

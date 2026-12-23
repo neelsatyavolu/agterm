@@ -36,7 +36,7 @@ pub fn local_row(tab: &TabInfo) -> Option<Value> {
     Some(row)
 }
 
-fn caller(hub: &Hub, p: &Map<String, Value>) -> Option<TabInfo> {
+pub(crate) fn caller(hub: &Hub, p: &Map<String, Value>) -> Option<TabInfo> {
     let thread = p.get("callerThreadId").and_then(Value::as_str);
     let pid = p.get("callerPid").and_then(Value::as_u64).map(|p| p as u32);
     hub.caller(thread, pid)
@@ -44,6 +44,9 @@ fn caller(hub: &Hub, p: &Map<String, Value>) -> Option<TabInfo> {
 
 impl Handlers {
     pub fn serve(&self, method: &str, p: &Map<String, Value>) -> Result<Value, String> {
+        if let Some(answer) = self.serve_tabs(method, p) {
+            return answer;
+        }
         let s = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("");
         match method {
             "team.status" => Ok(json!({"teamSessions": false})),
@@ -91,7 +94,7 @@ impl Handlers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hub::Writer;
+    use crate::hub::Link;
     use std::collections::HashMap;
     use std::sync::Mutex;
 
@@ -112,9 +115,9 @@ mod tests {
         let hub = Hub::new();
         let typed = Arc::new(Mutex::new(Vec::new()));
         let sink = typed.clone();
-        let writer: Writer = Arc::new(move |b| sink.lock().unwrap().extend(b));
+        let link = Link { write: Arc::new(move |b| sink.lock().unwrap().extend(b)), read: Arc::new(|_| String::new()), bracketed: Arc::new(|| false) };
         hub.update(vec![tab("a", Some("claude"), None), tab("bb", Some("codex"), Some("Ubuntu")), tab("ccc", None, None)],
-                   HashMap::from([("bb".to_string(), writer)]));
+                   HashMap::from([("bb".to_string(), link)]));
         let dir = tempfile::tempdir().unwrap();
         (Handlers { hub, board: BoardFile::new(dir.path().join("b.json")), machines: None }, typed, dir)
     }

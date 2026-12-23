@@ -1,4 +1,4 @@
-//! Answers another machine's question about a tab by running consult's `--answer-team-ask` mode:
+//! Answers another machine's question about a tab by running the MCP server's `--answer-team-ask` mode:
 //! one read-only copy of the conversation. Native tabs use Windows' node; WSL tabs run it inside
 //! their distro (the conversation and the agent live there), with the bundle reached via /mnt/c.
 
@@ -8,7 +8,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// The answer from consult's output: the last line that is a JSON object with `answer`
+/// The answer from the server's output: the last line that is a JSON object with `answer`
 /// (a WSL login shell may print other lines first).
 pub fn parse_answer(stdout: &str) -> Option<String> {
     stdout.lines().rev().find_map(|line| {
@@ -28,7 +28,7 @@ fn run(mut command: Command, input: &Value) -> Result<String, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("consult couldn't start: {e}"))?;
+        .map_err(|e| format!("the MCP server couldn't start: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(input.to_string().as_bytes());
     }
@@ -42,7 +42,7 @@ fn run(mut command: Command, input: &Value) -> Result<String, String> {
 
 /// Runs the copy for a native tab.
 pub fn native(node: &Path, input: &Value) -> Result<String, String> {
-    let bundle = paths::consult_bundle().ok_or("agterm's consult bundle is missing from its folder.")?;
+    let bundle = paths::mcp_bundle().ok_or("agterm's MCP server is missing from its folder.")?;
     let mut command = Command::new(node);
     command.arg(bundle).arg("--answer-team-ask");
     run(command, input)
@@ -57,7 +57,7 @@ pub fn wsl_command(distro: &str, script: &str, args: &[&str]) -> Command {
 
 /// Runs the copy inside the tab's distro.
 pub fn wsl(distro: &str, input: &Value) -> Result<String, String> {
-    let bundle = paths::consult_bundle().ok_or("agterm's consult bundle is missing from its folder.")?;
+    let bundle = paths::mcp_bundle().ok_or("agterm's MCP server is missing from its folder.")?;
     let path = paths::to_wsl_path(&bundle).ok_or("agterm's folder can't be reached from WSL.")?;
     run(wsl_command(distro, r#"exec node "$1" --answer-team-ask"#, &[&path]), input)
 }
