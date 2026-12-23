@@ -10,7 +10,8 @@
 - Added: On Windows, split panes, find in scrollback, a command palette (Ctrl+Shift+P), reopening closed tabs, notifications, and a new Settings window.
 - Added: On Windows, a changes panel (Ctrl+Shift+E) with diffs, and lines changed and estimated cost in each tab.
 - Added: On Windows, team sessions, project memory inside WSL tabs, and questions from your other computers to Codex and Grok tabs.
-- Added: agterm for Windows can run tasks for your Macs itself: Settings → "Let my Macs run tasks on this PC". It replaces agterm-worker.exe and keeps its pairing.
+- Added: agterm for Windows can run tasks for your other computers itself: Settings → "Let my other computers run tasks on this PC". It replaces agterm-worker.exe and keeps its pairing.
+- Added: Agents on a Windows PC can send builds and tests to your Mac or another PC with `agterm-remote`. Paste the other computer's pairing code in Settings → Computers. The copy is the git repo without ignored files, so Git for Windows is needed for repos.
 - Fixed: A message from another agent, or from the Chat view's message box, no longer answers a permission prompt the agent is showing. The sender is told to try again, and your draft stays in the box.
 - Fixed: agterm no longer uses a full CPU core while a forked Claude Code conversation is open in a tab. It was reading the original conversation's subagent transcripts again every few seconds.
 - Fixed: Long messages between agents no longer arrive split into pieces.

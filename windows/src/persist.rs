@@ -47,7 +47,7 @@ pub struct Settings {
     /// Look for updates once a day.
     #[serde(default = "yes")]
     pub check_updates: bool,
-    /// "Let my Macs run tasks on this PC" (worker.rs).
+    /// "Let my other computers run tasks on this PC" (worker.rs).
     #[serde(default)]
     pub run_tasks: bool,
     #[serde(default)]

@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-const OFF: &str = "Turn on team sessions in agterm Settings → Teams & computers first.";
+const OFF: &str = "Turn on team sessions in agterm Settings → Teams first.";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Team {
@@ -206,7 +206,7 @@ impl TeamSessions {
     pub fn serve(&self, method: &str, p: &Map<String, Value>) -> Result<Value, String> {
         let text = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("");
         if !self.machines.signed_in() {
-            return Err("Sign in to agterm Teams in agterm Settings → Teams & computers first.".into());
+            return Err("Sign in to agterm Teams in agterm Settings → Teams first.".into());
         }
         let team = self.live().ok_or(OFF)?;
         let requests = format!("/api/teams/{team}/live-sessions/{}/requests", encode(text("session_id")));

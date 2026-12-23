@@ -49,7 +49,7 @@ struct MacsPane: View {
             } header: {
                 Text("Windows PCs")
             } footer: {
-                Footnote("On the PC, unzip and open agterm (Windows may warn that it's from an unknown publisher: More info → Run anyway). In its Settings, turn on \"Let my Macs run tasks on this PC\", copy the pairing code and paste it below. It keeps working with agterm closed. A PC that already runs agterm-worker stays paired. If Windows Firewall asks, allow it on private networks. Commands sent to a PC run in PowerShell.")
+                Footnote("On the PC, unzip and open agterm (Windows may warn that it's from an unknown publisher: More info → Run anyway). In its Settings, turn on \"Let my other computers run tasks on this PC\", copy the pairing code and paste it below. It keeps working with agterm closed. A PC that already runs agterm-worker stays paired. If Windows Firewall asks, allow it on private networks. Commands sent to a PC run in PowerShell.")
             }
 
             Section {

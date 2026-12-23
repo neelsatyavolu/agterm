@@ -1,4 +1,4 @@
-//! Settings → Teams & computers: the computers this PC sends tasks to (`agterm-remote`).
+//! Settings → Computers: the computers this PC sends tasks to (`agterm-remote`).
 
 use crate::remote::computers;
 use crate::theme::Palette;
@@ -50,7 +50,7 @@ impl Computers {
             self.apply(computers::remove(&self.file, &name));
         }
         ui.horizontal(|ui| {
-            let field = egui::TextEdit::singleline(&mut self.code).password(true).desired_width(300.0);
+            let field = egui::TextEdit::singleline(&mut self.code).password(true).desired_width(300.0).background_color(p.chrome().color());
             let edit = ui.add(field.hint_text(RichText::new("Pairing code from the other computer").color(p.fg3())));
             let entered = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             let clicked = ui.add_enabled(!self.code.trim().is_empty(), egui::Button::new("Add")).clicked();

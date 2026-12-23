@@ -26,7 +26,7 @@ Windows run the same file, `Resources/mcp/agterm-mcp.bundle.mjs`.
 | Second opinions | `list_agents`, `ask_agent`, `ask_agents`, `review_changes` |
 | Memory | `memory_search`, `memory_list`, `memory_get`, `memory_add`, `memory_update`, `memory_supersede`, `memory_set_state` |
 | Handoffs | `handoff_write`, `handoff_list`, `handoff_get`, `handoff_excerpt` |
-| Other computers | `list_computers`, `run_on_computer` (only when a computer is paired; Mac app only) |
+| Other computers | `list_computers`, `run_on_computer` (only when a computer is paired; not in WSL tabs) |
 
 A group is left out when it can't work: memory outside a git repo, computers when none is paired, tab
 tools when the app doesn't have them.

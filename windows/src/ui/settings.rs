@@ -25,10 +25,11 @@ pub enum Page {
     General,
     Appearance,
     Agents,
+    Teams,
     Computers,
 }
 
-pub const PAGES: [Page; 4] = [Page::General, Page::Appearance, Page::Agents, Page::Computers];
+pub const PAGES: [Page; 5] = [Page::General, Page::Appearance, Page::Agents, Page::Teams, Page::Computers];
 
 impl Page {
     pub fn title(self) -> &'static str {
@@ -36,7 +37,8 @@ impl Page {
             Page::General => "General",
             Page::Appearance => "Appearance",
             Page::Agents => "Agents",
-            Page::Computers => "Teams & computers",
+            Page::Teams => "Teams",
+            Page::Computers => "Computers",
         }
     }
 }
@@ -104,6 +106,7 @@ pub fn show(ctx: &egui::Context, page: &mut Page, settings: &mut Settings, p: &P
                 Page::General => general(ui, settings, p, &facts, actions),
                 Page::Appearance => appearance(ui, settings, p),
                 Page::Agents => agents(ui, settings, p, &facts),
+                Page::Teams => teams_page(ui, settings, p, &facts, actions),
                 Page::Computers => computers(ui, settings, p, &facts, actions),
             }
         });
@@ -280,7 +283,7 @@ fn agents(ui: &mut Ui, _settings: &mut Settings, p: &Palette, facts: &Facts) {
     }
 }
 
-fn computers(ui: &mut Ui, settings: &mut Settings, p: &Palette, facts: &Facts, actions: &mut Vec<Action>) {
+fn teams_page(ui: &mut Ui, settings: &mut Settings, p: &Palette, facts: &Facts, actions: &mut Vec<Action>) {
     heading(ui, "agterm Teams");
     teams(ui, p, &facts.teams, facts.teams_error.as_deref(), actions);
     ui.add_enabled_ui(matches!(facts.teams, State::SignedIn { .. }), |ui| {
@@ -290,23 +293,25 @@ fn computers(ui: &mut Ui, settings: &mut Settings, p: &Palette, facts: &Facts, a
     if matches!(facts.teams, State::SignedIn { .. }) {
         team_sessions(ui, p, &facts.team, actions);
     }
-    ui.add_space(6.0);
-    heading(ui, "Tasks from your Macs");
+}
+
+fn computers(ui: &mut Ui, settings: &mut Settings, p: &Palette, facts: &Facts, actions: &mut Vec<Action>) {
+    heading(ui, "Tasks from other computers");
     let tasks = facts.tasks.state();
     let mut on = settings.run_tasks;
-    if ui.add_enabled(!tasks.busy, egui::Checkbox::new(&mut on, "Let my Macs run tasks on this PC")).changed() {
+    if ui.add_enabled(!tasks.busy, egui::Checkbox::new(&mut on, "Let my other computers run tasks on this PC")).changed() {
         actions.push(Action::RunTasks(on));
     }
-    note(ui, p, "Agents on your Mac can send builds and tests here. It starts when you sign in and keeps running with agterm closed. Anyone with the pairing code can run commands as you.");
+    note(ui, p, "Agents on your Macs and other PCs can send builds and tests here. It starts when you sign in and keeps running with agterm closed. Anyone with the pairing code can run commands as you.");
     if tasks.separate && !settings.run_tasks {
-        note(ui, p, "agterm-worker is doing this now. Turning this on takes over from it and removes it; your Macs stay paired.");
+        note(ui, p, "agterm-worker is doing this now. Turning this on takes over from it and removes it; your computers stay paired.");
     }
     if let Some(code) = tasks.code.as_ref().filter(|_| settings.run_tasks) {
         ui.horizontal(|ui| {
-            if ui.button("Copy pairing code").on_hover_text("Paste it in Settings → Macs & PCs on your Mac").clicked() {
+            if ui.button("Copy pairing code").on_hover_text("Paste it in Settings → Macs & PCs on a Mac, or Settings → Computers on a PC").clicked() {
                 actions.push(Action::Copy(code.clone()));
             }
-            if ui.button("New code").on_hover_text("Macs with the old code have to be paired again").clicked() {
+            if ui.button("New code").on_hover_text("Computers with the old code have to be paired again").clicked() {
                 actions.push(Action::NewPairingCode);
             }
             let state = if tasks.busy { "Starting…" } else if tasks.running { "Running" } else { "Not running" };
@@ -320,7 +325,7 @@ fn computers(ui: &mut Ui, settings: &mut Settings, p: &Palette, facts: &Facts, a
     ui.add_space(6.0);
     heading(ui, "Send tasks to other computers");
     let error = facts.computers.borrow_mut().show(ui, p);
-    note(ui, p, "Agents here can run builds and tests on these with agterm-remote, in a copy of the project. The code is in the other computer's agterm Settings, where it lets your Macs run tasks on it. New tabs' agents are told about it.");
+    note(ui, p, "Agents here can run builds and tests on these with agterm-remote, in a copy of the project. The code is in the other computer's agterm Settings, where it lets others run tasks on it. New tabs' agents are told about it.");
     if let Some(error) = error {
         problem(ui, p, &error);
     }

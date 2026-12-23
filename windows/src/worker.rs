@@ -1,4 +1,4 @@
-//! "Let my Macs run tasks on this PC": agterm-worker's listener, run by agterm itself as a second,
+//! "Let my other computers run tasks on this PC": agterm-worker's listener, run by agterm itself as a second,
 //! windowless process (`agterm.exe --worker`) that starts when you sign in, so it answers with the
 //! window closed. It keeps agterm-worker.exe's settings file, so a code paired with that program
 //! still works, and takes its place: turning this on stops the old program and removes it.

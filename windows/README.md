@@ -51,7 +51,10 @@ No administrator rights are needed. Settings and tabs are kept in `%APPDATA%\agt
 - **Updates.** agterm looks for a new version after launch and once a day, and installs it when you click.
   The feed (`agterm-windows.json` on the latest release) is signed with the key the Mac app's updates use, and the
   download must match its size and SHA-256.
-- **Tasks from your Macs.** Settings → "Let my Macs run tasks on this PC" does what the separate
+- **Tasks on other computers.** Paste a Mac's or PC's pairing code in Settings → Computers, and agents get
+  `list_computers` and `run_on_computer`; in a shell it's `agterm-remote run -- "<command>"` (`src/remote/`). It
+  sends only what differs, without git-ignored files, so a repo needs Git for Windows here.
+- **Tasks from other computers.** Settings → "Let my other computers run tasks on this PC" does what the separate
   `agterm-worker.exe` did (`windows-worker/README.md`), as `agterm.exe --worker`, started when you sign in. It
   keeps the old program's pairing code and removes that program.
 - **`agterm <folder>`** opens a tab there. There is one window per user; a second launch goes to it.
@@ -137,7 +140,7 @@ touches your tabs. Options:
   drafting, Ctrl+K command writing, the usage window and the
   Project Memory window.
 - In the Chat view: Antigravity and OpenCode conversations.
-- `list_computers` and `run_on_computer`: a PC can run tasks for a Mac, but agents on it can't send them.
+- `agterm-remote`, `list_computers` and `run_on_computer` inside WSL tabs (PowerShell and cmd tabs have them).
 - cursor-agent doesn't get agterm's MCP server.
 - No mouse reporting to programs (mouse selection always selects), no ligatures, no IME composing
   window position.
