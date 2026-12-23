@@ -22,6 +22,11 @@ final class TeamSessions: ObservableObject {
 
     /// The window's tabs; set by MainWindowController.
     var tabs: () -> [TerminalSession] = { [] }
+    /// Opens (folder, command, bring forward) and closes tabs for agents; set by MainWindowController.
+    var openTabInWindow: ((String, String?, Bool) -> TerminalSession?)?
+    var closeTabInWindow: ((TerminalSession) -> Void)?
+    /// Tabs agents opened with open_tab: the tab, and the tab of the agent that opened it.
+    var openedTabs: [String: String] = [:]
 
     private var server: LineRPCServer?
     private var timers: [Timer] = []
@@ -203,7 +208,8 @@ final class TeamSessions: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + max(0, start.timeIntervalSinceNow)) {
             MainActor.assumeIsolated {
                 guard stillThere() else { return finish(.failure(Self.failure("That tab's agent has exited."))) }
-                tab.view.send(txt: "\u{15}" + text)
+                // As one paste where the agent takes them: a long message otherwise reaches it in pieces.
+                tab.view.send(txt: "\u{15}" + DropText.wrap(text, bracketed: tab.view.getTerminal().bracketedPasteMode))
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                     MainActor.assumeIsolated {
                         guard stillThere() else {
@@ -231,7 +237,7 @@ final class TeamSessions: ObservableObject {
     private nonisolated static func answer(_ input: Data, environment login: [String: String]) -> Result<String, Error> {
         let path = QuickCommandRunner.shared.searchPath
         let node = path.split(separator: ":").map { $0 + "/node" }.first { FileManager.default.isExecutableFile(atPath: $0) }
-        guard let bundle = AgentIntegration.shippedConsultBundle(), let node else {
+        guard let bundle = AgentIntegration.mcpBundle(), let node else {
             return .failure(failure("consult can't run on their Mac (it needs Node.js 22 or later)."))
         }
         let process = Process()
@@ -279,7 +285,7 @@ final class TeamSessions: ObservableObject {
     // MARK: consult's team tools in this Mac's tabs
 
     private func serve(_ method: String, _ params: [String: Any], _ reply: @escaping LineRPCServer.Reply) {
-        if serveLocal(method, params, reply) { return }
+        if serveLocal(method, params, reply) || serveTabs(method, params, reply) { return }
         guard let token = TeamsAccount.shared.token else {
             return reply(.failure(Self.failure("Sign in to agterm Teams in agterm Settings → Teams & Phone first.")))
         }

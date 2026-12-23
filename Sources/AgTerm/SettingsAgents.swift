@@ -16,16 +16,16 @@ struct AgentsPane: View {
 
     /// Checked once when Settings opens.
     private static let mcpStatus: String = {
-        let base = "Claude Code, Codex, OpenCode, Kilo Code, Cursor Agent and Amp started in agterm get these MCP servers, "
-            + "the same ones agmux gives its agents. agterm runs its own copies, so agmux doesn't have to be installed. "
-            + "Folders agmux knows keep using agmux's memory, so nothing is lost if you uninstall it; "
-            + "every other git repo gets its own. "
-            + "Servers you already configured aren't added twice. Start an agent with AGTERM_MCP=0 to skip them once."
-        guard AgentIntegration.mcpBundles() != nil else {
-            return "agterm's copies of the servers are missing (a development build?). " + base
+        let base = "Claude Code, Codex, OpenCode, Kilo Code, Cursor Agent and Amp started in agterm get one MCP server, "
+            + "`agterm`: it lets them see and message each other, ask other agents for a second opinion, share a memory for each "
+            + "git repo, open and read tabs, and run commands on your paired computers. It doesn't replace or change MCP servers "
+            + "you set up yourself. An agent can type only into tabs it opened. "
+            + "Start an agent with AGTERM_MCP=0 to leave it out once."
+        guard AgentIntegration.mcpBundle() != nil else {
+            return "agterm's MCP server is missing (a development build?). " + base
         }
         guard AgentIntegration.findOnPath("node", excluding: nil) != nil else {
-            return "Node.js wasn't found on agterm's PATH; agents' own shells may still find it. " + base
+            return "It needs Node.js 22 or later, which wasn't found on agterm's PATH; agents' own shells may still find it. " + base
         }
         return base
     }()
@@ -76,12 +76,12 @@ struct AgentsPane: View {
             KeepAwakeSection()
 
             Section {
-                Toggle("agmux project memory", isOn: $memory)
+                Toggle("Project memory", isOn: $memory)
                     .onChange(of: memory) { _, _ in AgentIntegration.installShellIntegration() }
-                Toggle("consult", isOn: $consult)
+                Toggle("Other agents and second opinions", isOn: $consult)
                     .onChange(of: consult) { _, _ in AgentIntegration.installShellIntegration() }
             } header: {
-                Text("MCP servers")
+                Text("agterm's MCP server")
             } footer: {
                 Footnote(Self.mcpStatus)
             }

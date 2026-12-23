@@ -19,7 +19,7 @@ extension TeamSessions {
         case "team.status":
             reply(.success(["teamSessions": liveTeam != nil]))
         case "sessions.list":
-            let local = localSessions(callerPid: (params["callerPid"] as? NSNumber)?.int32Value)
+            let local = localSessions(caller: callerTab(params))
             Task { reply(.success(["sessions": local + (await MyMachines.shared.remoteRows())])) }
         case "sessions.send":
             let to = params["to"] as? String ?? ""
@@ -27,7 +27,7 @@ extension TeamSessions {
                 sendRemote(to: to, text: params["text"] as? String ?? "", reply: reply)
             } else {
                 sendLocal(to: to, text: params["text"] as? String ?? "",
-                          callerPid: (params["callerPid"] as? NSNumber)?.int32Value, reply: reply)
+                          sender: callerTab(params), reply: reply)
             }
         case "machine.ask":
             let session = params["session_id"] as? String ?? "", question = params["question"] as? String ?? ""
@@ -43,14 +43,15 @@ extension TeamSessions {
 
     // MARK: Agents on this Mac
 
-    private func callerTab(_ pid: pid_t?) -> TerminalSession? {
-        guard let pid else { return nil }
+    /// The tab a call came from: the tab id its server was started with, else its agent's process.
+    func callerTab(_ params: [String: Any]) -> TerminalSession? {
+        if let id = params["callerThreadId"] as? String, let tab = tabs().first(where: { $0.tabID == id }) { return tab }
+        guard let pid = (params["callerPid"] as? NSNumber)?.int32Value else { return nil }
         return tabs().first { $0.foregroundJob == pid }
     }
 
     /// Every agent tab but the caller's, in the shape consult's list_sessions shows.
-    private func localSessions(callerPid: pid_t?) -> [[String: Any]] {
-        let caller = callerTab(callerPid)
+    private func localSessions(caller: TerminalSession?) -> [[String: Any]] {
         let iso = ISO8601DateFormatter()
         return tabs().compactMap { tab in
             tab.pollProcess()
@@ -82,7 +83,7 @@ extension TeamSessions {
         replying(reply) { try await MyMachines.shared.send(to: sessionID, text: trimmed) }
     }
 
-    private func sendLocal(to tabID: String, text: String, callerPid: pid_t?, reply: @escaping LineRPCServer.Reply) {
+    private func sendLocal(to tabID: String, text: String, sender: TerminalSession?, reply: @escaping LineRPCServer.Reply) {
         guard let tab = tabs().first(where: { $0.tabID == tabID && !$0.isCloud }), let agent = tab.agentName else {
             return reply(.failure(LineRPCServer.Failure("No agent tab \(tabID) on this Mac; call list_sessions again.")))
         }
@@ -90,7 +91,6 @@ extension TeamSessions {
         guard !trimmed.isEmpty, trimmed.count <= 4_000 else {
             return reply(.failure(LineRPCServer.Failure("Send between 1 and 4000 characters.")))
         }
-        let sender = callerTab(callerPid)
         let typed = TeamSessionsWire.localMessage(fromAgent: sender?.agentName, tab: sender?.topic, body: trimmed)
         let status = TeamSessionsWire.reportedStatus(tab.status)
         deliver(typed, to: tab, allowed: { true }) { result in

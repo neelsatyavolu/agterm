@@ -4,9 +4,9 @@ import AppKit
 
 extension SelfTest {
     /// Agents coordinating on this Mac: `AGTERM_COORD_CHECK=1 AGTERM_SELFTEST=<dir>`. Starts a fake
-    /// Codex (a Node loop that writes each line it reads to `<dir>/inbox`) in a tab, prints the
+    /// Codex (a Node loop that takes pastes as agents do and writes each message it gets to `<dir>/inbox`) in a tab, prints the
     /// app's socket and `coord: ready`, then waits up to 3 minutes for `<dir>/client-done`, which an
-    /// outside client writes after driving consult against the socket (send_message to that tab
+    /// outside client (`scripts/mcp-check.mjs`) writes after driving agterm's MCP server against the socket (send_message to that tab
     /// with the text in `<dir>/client-done`). Checks the message reached the fake agent, marked.
     static func coordCheck(_ controller: MainWindowController, outDir: String) {
         // An outside client waits for "coord: ready", so each line has to reach the log at once.
@@ -21,7 +21,16 @@ extension SelfTest {
         // Node, so agterm sees `node …/codex` as a Codex agent (framework Python re-executes as "Python").
         try? """
             const fs = require("fs");
-            require("readline").createInterface({ input: process.stdin }).on("line", (l) => fs.appendFileSync(process.env.INBOX, l + "\\n"));
+            process.stdout.write("\\x1b[?2004h");
+            process.stdin.setRawMode(true);
+            let line = "";
+            process.stdin.setEncoding("utf8").on("data", (d) => {
+              if (d === "\\x03") process.exit();
+              line += d;
+              if (!line.endsWith("\\r")) return;
+              fs.appendFileSync(process.env.INBOX, line.replace(/\\x1b\\[20[01]~|[\\x15\\r]/g, "") + "\\n");
+              line = "";
+            });
             """.write(to: agent, atomically: true, encoding: .utf8)
         controller.newTab()
         let tab = controller.sessions.last!
@@ -30,6 +39,7 @@ extension SelfTest {
             print("coord: fake codex running:", started)
             guard started else { print(tab.screenText()); exit(1) }
             print("coord: socket:", TeamSessions.socketPath)
+            print("coord: tabs:", controller.sessions.first!.tabID, tab.tabID)
             print("coord: ready")
             waitFor({ FileManager.default.fileExists(atPath: done.path) }, timeout: 180) { clientDone in
                 guard clientDone, let sent = try? String(contentsOf: done, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) else {

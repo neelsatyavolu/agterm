@@ -75,6 +75,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         }
         RemoteClient.shared.tabs = { [weak self] in self?.sessions ?? [] }
         TeamSessions.shared.tabs = { [weak self] in self?.sessions ?? [] }
+        TeamSessions.shared.openTabInWindow = { [weak self] cwd, command, forward in self?.openAgentTab(cwd: cwd, command: command, forward: forward) }
+        TeamSessions.shared.closeTabInWindow = { [weak self] in self?.removePane($0) }
         RemoteClient.shared.onEnabledChange = { [weak self] in self?.syncPhoneToCloud() }
         RemoteClient.shared.openTab = { [weak self] folder, command in
             self?.addTab(cwd: folder, restoring: nil, command: command).tabID
@@ -470,6 +472,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         let dir = FileManager.default.fileExists(atPath: cwd) ? cwd : NSHomeDirectory()
         let session = TerminalSession(cwd: dir, restoring: saved, command: command)
         install(session)
+        return session
+    }
+
+    /// A tab an agent opened (open_tab). You stay on the tab you're in unless it asked to bring this one forward.
+    func openAgentTab(cwd: String, command: String?, forward: Bool) -> TerminalSession? {
+        guard !sessions.isEmpty else { return nil }
+        let current = focusedSession?.tabID
+        let session = addTab(cwd: cwd, restoring: nil, command: command)
+        if !forward, let current { focus(current) }
         return session
     }
 
