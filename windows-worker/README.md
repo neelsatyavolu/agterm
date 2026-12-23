@@ -5,6 +5,10 @@ Windows. It is the PC side of agterm's Settings → Macs & PCs. It speaks the sa
 worker, so on the Mac `agterm-remote run --mac <PC> -- "<command>"` works the same way.
 Commands run in PowerShell (pwsh 7 when installed, else Windows PowerShell).
 
+agterm for Windows does this itself: Settings → "Let my Macs run tasks on this PC" (`windows/README.md`).
+It uses this crate, keeps this program's pairing code and removes this program. The separate exe is for a
+PC without agterm, and stays on each release because older Mac versions link to it.
+
 ## Install
 
 1. Download `agterm-worker.exe` from the [agterm release](https://github.com/neelsatyavolu/agterm/releases/latest).

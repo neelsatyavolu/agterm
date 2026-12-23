@@ -43,13 +43,13 @@ struct MacsPane: View {
             }
 
             Section {
-                LabeledContent("Download agterm-worker.exe") {
-                    Button("Download") { NSWorkspace.shared.open(Self.windowsWorkerURL) }
+                LabeledContent("agterm for Windows") {
+                    Button("Download") { NSWorkspace.shared.open(Self.windowsAppURL) }
                 }
             } header: {
                 Text("Windows PCs")
             } footer: {
-                Footnote("On the PC, open agterm-worker.exe (Windows may warn that it's from an unknown publisher: More info → Run anyway). It starts with Windows from then on and copies its pairing code to the clipboard; paste it below. If Windows Firewall asks, allow it on private networks. Commands sent to a PC run in PowerShell.")
+                Footnote("On the PC, unzip and open agterm (Windows may warn that it's from an unknown publisher: More info → Run anyway). In its Settings, turn on \"Let my Macs run tasks on this PC\", copy the pairing code and paste it below. It keeps working with agterm closed. A PC that already runs agterm-worker stays paired. If Windows Firewall asks, allow it on private networks. Commands sent to a PC run in PowerShell.")
             }
 
             Section {
@@ -65,7 +65,7 @@ struct MacsPane: View {
             } header: {
                 Text("Computers this Mac can use")
             } footer: {
-                Footnote("Agents in agterm tabs are told about these computers, including agents already running when you add one, and run heavy commands there with agterm-remote run -- <command>, which copies the repo over (git-ignored files stay here), runs the command there and shows its output in the tab. You can use it too. The first one is the default. Get a code from the other Mac's Settings → Macs & PCs, or from agterm-worker on a PC.")
+                Footnote("Agents in agterm tabs are told about these computers, including agents already running when you add one, and run heavy commands there with agterm-remote run -- <command>, which copies the repo over (git-ignored files stay here), runs the command there and shows its output in the tab. You can use it too. The first one is the default. Get a code from the other Mac's Settings → Macs & PCs, or from agterm's Settings on a PC.")
             }
         }
         .onAppear { paired = MacPairings.all }
@@ -106,7 +106,7 @@ struct MacsPane: View {
 
     private func add() {
         guard let pairing = MacPairing(code: code) else {
-            addError = "That isn't a pairing code. Copy it from the other Mac's Settings → Macs & PCs, or from agterm-worker on a PC."
+            addError = "That isn't a pairing code. Copy it from the other Mac's Settings → Macs & PCs, or from agterm's Settings on a PC."
             return
         }
         let isNew = MacPairings.find(pairing.name)?.name != pairing.name
@@ -118,7 +118,7 @@ struct MacsPane: View {
         check(pairing)
     }
 
-    static let windowsWorkerURL = URL(string: "https://github.com/neelsatyavolu/agterm/releases/latest/download/agterm-worker.exe")!
+    static let windowsAppURL = URL(string: "https://github.com/neelsatyavolu/agterm/releases/latest/download/agterm-windows.zip")!
 
     private func copyCode() {
         NSPasteboard.general.clearContents()

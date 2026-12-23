@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.6.0 — 2026-12-23
+- Changed: Agents in agterm tabs get one MCP server, `agterm`, in place of `consult` and `agmux-memory`. It has a name of its own, so it no longer clashes with a consult or memory server you set up. Saved memory stays where it is. The tool names changed, so agents ask again for permissions you had saved for the old ones.
+- Added: Agents can open a tab with a shell, a dev server or another agent, read any tab's output, and wait for another agent to finish. They can only type into and close tabs they opened. They can also send you a notification, check usage, and run commands on your paired computers as a tool.
+- Added: agterm for Windows updates itself. It checks once a day and installs when you click. 1.5.1 can't do this, so download agterm-windows.zip one more time.
+- Added: On Windows, tabs keep running when agterm quits or updates, and the next launch reconnects to them.
+- Added: On Windows, a Chat view (Ctrl+`) for Claude Code, Codex and Grok tabs, with steps, diffs, permission prompts and a message box.
+- Added: On Windows, split panes, find in scrollback, a command palette (Ctrl+Shift+P), reopening closed tabs, notifications, and a new Settings window.
+- Added: On Windows, a changes panel (Ctrl+Shift+E) with diffs, and lines changed and estimated cost in each tab.
+- Added: On Windows, team sessions, project memory inside WSL tabs, and questions from your other computers to Codex and Grok tabs.
+- Added: agterm for Windows can run tasks for your Macs itself: Settings → "Let my Macs run tasks on this PC". It replaces agterm-worker.exe and keeps its pairing.
+- Fixed: A message from another agent, or from the Chat view's message box, no longer answers a permission prompt the agent is showing. The sender is told to try again, and your draft stays in the box.
+- Fixed: Long messages between agents no longer arrive split into pieces.
+
 ## 1.5.1 — 2026-12-20
 - Fixed: agterm for Windows showed a WSL tab running Claude Code as Codex when Claude had started Codex in the background. A tab now shows the agent in its terminal's foreground, so other computers see it as Claude and can ask it questions.
 

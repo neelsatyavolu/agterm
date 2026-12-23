@@ -1,9 +1,9 @@
 # agterm for Windows
 
 A terminal for coding agents on Windows: tabs for PowerShell, Command Prompt and each WSL distro,
-with the agent running in each tab, its status, and agterm's consult tools so the agents can see
-and message each other. It is a separate app from the Mac app (Rust, egui), sharing its themes,
-its consult server and the My machines protocol (`docs/my-machines.md`).
+with the agent running in each tab, its status, and agterm's MCP server so the agents share memory and
+can see and message each other. It is a separate app from the Mac app (Rust, egui), sharing its themes,
+its MCP server (`docs/agterm-mcp.md`) and the My machines protocol (`docs/my-machines.md`).
 
 ## Install
 
@@ -11,8 +11,11 @@ its consult server and the My machines protocol (`docs/my-machines.md`).
 2. Unzip the `agterm` folder anywhere, for example `%LOCALAPPDATA%\Programs\agterm`, and run
    `agterm.exe`. Keep `agterm-exec.exe` and the `mcp` folder next to it. It isn't signed, so
    SmartScreen may stop it the first time: **More info → Run anyway**.
-3. For consult (agents reaching each other), install Node.js 22 or later on Windows. Without it
-   agents still run, just without the consult tools; Settings shows which case you are in.
+3. For agterm's tools for agents, install Node.js 22 or later on Windows. Without it agents still
+   run, just without the tools; Settings shows which case you are in.
+4. For the changes panel and lines changed, install Git for Windows.
+
+1.5.1 and earlier can't update themselves: download the zip once more to get a version that can.
 
 No administrator rights are needed. Settings and tabs are kept in `%APPDATA%\agterm`.
 
@@ -28,27 +31,50 @@ No administrator rights are needed. Settings and tabs are kept in `%APPDATA%\agt
   (double-click a word, triple-click a line); Ctrl+C copies when there is a selection and
   interrupts otherwise, Ctrl+Shift+C always copies, Ctrl+V and Ctrl+Shift+V paste, right-click copies
   the selection or pastes. Ctrl+= / Ctrl+- / Ctrl+0 change the font size. JetBrains Mono is bundled.
+- **Split panes.** Alt+Shift+= splits right and Alt+Shift+- splits down; Alt+arrow moves between panes.
+- **Find.** Ctrl+Shift+F searches the tab's scrollback.
+- **Command palette.** Ctrl+Shift+P lists commands, open tabs, installed agents and profiles.
+- **Reopen closed tab.** Ctrl+Shift+T.
+- **Tabs keep running.** Each tab's shell belongs to a helper (`agterm.exe --sessions`), so quitting
+  or updating agterm leaves agents working and the next launch reconnects to them. "Quit and end all tabs" in the
+  palette ends them. The helper exits on its own when no tab is left.
+- **Notifications.** When an agent in a tab you aren't looking at finishes or needs you. Clicking one opens its tab.
+- **Changes panel.** Ctrl+Shift+E lists the files changed in the tab's git repo with their diffs. Tabs show
+  lines changed and estimated cost.
+- **Chat view.** Ctrl+` shows a Claude Code, Codex or Grok tab as a conversation: messages, steps with their
+  output and diffs, a card to answer permission prompts, and a box to write in. Nothing is sent while the agent is
+  asking something.
+- **Updates.** agterm looks for a new version after launch and once a day, and installs it when you click.
+  The feed (`agterm-windows.json` on the latest release) is signed with the key the Mac app's updates use, and the
+  download must match its size and SHA-256.
+- **Tasks from your Macs.** Settings → "Let my Macs run tasks on this PC" does what the separate
+  `agterm-worker.exe` did (`windows-worker/README.md`), as `agterm.exe --worker`, started when you sign in. It
+  keeps the old program's pairing code and removes that program.
+- **`agterm <folder>`** opens a tab there. There is one window per user; a second launch goes to it.
 - **Themes.** Ink (dark) and Paper (light), the Mac app's colors; switch in Settings (gear, Ctrl+,).
 - **Agent detection.** claude, codex, grok, opencode, gemini, cursor-agent, amp and the rest of the
   Mac app's list. Native tabs: the tab shell's process tree, every second. WSL tabs: see below.
   Status: working while the agent printed in the last 3 seconds (Claude's own busy flag when it
   has one), needs you when a permission prompt is on screen (the Mac app's prompt rules), done
   when it finished while you were in another tab, idle otherwise.
-- **consult and memory.** In every tab, agterm's folder of agent wrappers comes first on PATH.
+- **The agterm MCP server.** In every tab, agterm's folder of agent wrappers comes first on PATH.
   `claude`, `codex`, `opencode`, `kilo` and `amp` run through `agterm-exec.exe`, which starts the
-  real program with agterm's consult server (and project memory when the folder is a git repo) and the
+  real program with agterm's MCP server (with project memory when the folder is a git repo) and the
   tab's id (`AGMUX_THREAD_ID`) and socket (`AGTERM_TEAM_SOCK`), the same arguments the Mac app adds.
   Servers you configured yourself win. `AGTERM_MCP=0` turns it off for one run.
-- **The local socket.** `\\.\pipe\agterm-team-<user>` answers consult's calls as the Mac app does:
+- **The local socket.** `\\.\pipe\agterm-team-<user>` answers the MCP server's calls as the Mac app does:
   `sessions.list`, `sessions.send` (types the message into the tab, marked as from a peer agent),
   `board.read/post/update` (a board file in the data folder), `team.status`, and with My machines,
-  the other computers' agent tabs and `machine.ask`.
+  the other computers' agent tabs and `machine.ask`. The tab, notification and usage calls are in
+  `docs/agterm-mcp.md`.
 - **agterm Teams and My machines.** Settings → Sign in links the app to your agterm Teams account in
   the browser (the token is kept in Windows Credential Manager). With "Connect my other machines" on,
   it reports this PC's agent tabs every 30 seconds, checks for messages and questions every
   4 seconds, types messages into tabs, and answers questions about a Claude, Codex or Grok
-  conversation with the consult bundle's `--answer-team-ask` (inside the distro for WSL tabs).
+  conversation with the MCP bundle's `--answer-team-ask` (inside the distro for WSL tabs).
   `AGTERM_TEAMS_URL` points it at another server.
+- **Team sessions.** Teammates in agterm Teams who turn it on share a board per repo and see each other's
+  agent tabs. Settings has a switch for each team, and one for letting teammates' agents message yours.
 - **Restore.** Tabs (profile, name, folder) and settings come back on the next launch.
 
 ### WSL tabs
@@ -62,9 +88,11 @@ your usual startup files and then puts agterm's wrapper folder first on PATH (ba
   each distro with open tabs, agterm runs one `sh` inside it that finds processes whose environment
   has the tab's `AGTERM_TAB_ID` (`/proc/*/environ`) and prints their command lines and folders.
   Tabs are matched by that id, so it works for any shell and for agents started from scripts.
-- **consult.** A Linux program can't open a Windows named pipe, so the wrappers inside WSL start
+- **The MCP server.** A Linux program can't open a Windows named pipe, so the wrappers inside WSL start
   the Windows `node.exe` through WSL interop with the bundle's Windows path; `WSLENV` carries the
-  socket and tab id across. That needs Node.js on Windows.
+  socket and tab id across. That needs Node.js on Windows. Project memory works there too.
+- **Usage and conversations** are read through `\\wsl.localhost\<distro>`, from the home folder the
+  agent runs with.
 - **Answering questions** from other machines needs Node.js 22+ inside the distro; agterm checks
   each distro once when its first tab opens and reports `canAsk: false` for the others.
 
@@ -87,22 +115,27 @@ cargo test && cargo clippy --all-targets
 ```
 
 `AGTERM_SELFTEST=<dir>` opens tabs, types a few checks into them (wrapper on PATH, the named pipe
-from PowerShell, a stand-in agent), calls the socket, saves screenshots of every tab in Ink and the
-first in Paper, writes `report.json` and quits. `AGTERM_SELFTEST_PROFILES=powershell,cmd,wsl:Ubuntu-24.04`
-picks the tabs and `AGTERM_SELFTEST_SIZE=1280x800` the window size. It keeps its state in
-`<dir>\state` unless `AGTERM_STATE_DIR` is set, so it never touches your tabs.
+from PowerShell, a stand-in agent), calls the socket, saves screenshots of each screen, writes
+`report.json` and quits. It keeps its state in `<dir>\state` unless `AGTERM_STATE_DIR` is set, so it never
+touches your tabs. Options:
+
+| Variable | Does |
+|----------|------|
+| `AGTERM_SELFTEST_PROFILES=powershell,cmd,wsl:Ubuntu-24.04` | Which tabs to open; a WSL distro only when named |
+| `AGTERM_SELFTEST_SIZE=1280x800` | Window size |
+| `AGTERM_MCP_CHECK=<scripts/mcp-check.mjs>` | Also calls the MCP server's tools against this window |
+| `AGTERM_PERSIST_CHECK` | Quits and reopens to check that tabs keep running (`ui/selftest_persist.rs`); set `AGTERM_STATE_DIR` too |
+| `AGTERM_CHAT_LIVE=<command>`, `AGTERM_CHAT_LIVE_DIR=<folder>` | Starts a real agent and sends it one message from the chat. It uses your account, and never sends while the agent is asking something |
 
 ## Not here yet (compared with the Mac app)
 
-- Team sessions with teammates (`team.list/ask/send` answer that they aren't available), the Chat
-  view, the changes panel, split panes, search in scrollback, notifications, the phone app link,
-  cloud tabs, Macs & PCs task running, auto-update.
-- Tabs end when the app quits: there is no sessions helper keeping shells alive. Restored tabs
-  start new shells in the folder they were last seen in.
-- Only Claude conversations are found on Windows (`~/.claude/sessions`), so other machines can ask
-  Claude tabs but not Codex or Grok ones yet, and `fork` in `sessions.list` is only offered for
-  native Claude tabs.
-- Inside WSL agents get consult only, not project memory; cursor-agent gets no consult wiring.
+- Cloud tabs, the phone app link, switching between several logins, worktrees, commit and pull request
+  drafting, handing a conversation to another agent, Ctrl+K command writing, the usage window and the
+  Project Memory window.
+- In the Chat view: the `/` command and `@` file menus, pasting images, model and effort menus, context and
+  plan-limit figures, and Antigravity and OpenCode conversations.
+- `list_computers` and `run_on_computer`: a PC can run tasks for a Mac, but agents on it can't send them.
+- cursor-agent doesn't get agterm's MCP server.
 - No mouse reporting to programs (mouse selection always selects), no ligatures, no IME composing
   window position.
 - The named pipe uses Windows' default security (your user and administrators; other users can read

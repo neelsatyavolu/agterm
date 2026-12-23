@@ -1,7 +1,7 @@
 # My machines
 
 Agents on any two computers signed in to the same agterm Teams account (Mac and Mac, Mac and
-Windows PC, PC and PC) see each other's agent tabs in consult's own `list_sessions`, and can ask a
+Windows PC, PC and PC) see each other's agent tabs in the agterm MCP server's `list_sessions`, and can ask a
 read-only copy of one (`ask_session`) or message one (`send_message`). No team is needed: this is
 scoped to the signed-in user, not to a team. Team sessions (teammates) stay as they are.
 
@@ -12,7 +12,7 @@ scoped to the signed-in user, not to a team. Team sessions (teammates) stay as t
 | Server API | `teams/src/routes/my-machines.ts`, migration `teams/migrations/020_my_machines.sql` |
 | Mac app | `Sources/AgTerm/MyMachines.swift` (reports, claims the inbox, serves the local socket rows) |
 | Windows app | `windows/` (same API, same local socket calls over a named pipe) |
-| consult | agmux `sidecar/agmux-consult-sessions.mjs`: a row with `remote: true` is asked through the app (`machine.ask`) instead of forked locally |
+| MCP server | agmux `sidecar/agmux-consult-sessions.mjs`: a row with `remote: true` is asked through the app (`machine.ask`) instead of forked locally |
 
 ## Server API (device token only)
 
@@ -33,7 +33,7 @@ poll the inbox every 4 s, poll an answer every 2 s, a claimed ask fails after 20
 questions ≤ 8000 chars, messages ≤ 4000. `status` is `working`, `needs_you`, `idle` or `done`.
 `project` is a folder name only, never a path.
 
-## Local socket (app ↔ consult)
+## Local socket (app ↔ MCP server)
 
 The app serves newline-delimited JSON (`{id, method, params}` → `{id, result}` or `{id, error}`) on
 `AGTERM_TEAM_SOCK`: a Unix socket on macOS, a named pipe (`\\.\pipe\agterm-team-<user>`) on Windows.
@@ -44,7 +44,7 @@ The app serves newline-delimited JSON (`{id, method, params}` → `{id, result}`
 - `sessions.send {to, text}`: an `mm-` id goes to that machine as a `message` request.
 - `machine.ask {session_id, question, effort?}` → `{answer, machine, agent, durationMs}`: posts an
   `ask` request and waits for its answer.
-- The answering machine runs `node agmux-consult-mcp.bundle.mjs --answer-team-ask` with
+- The answering machine runs `node agterm-mcp.bundle.mjs --answer-team-ask` with
   `{agent, sessionId, cwd, question, effort}` on stdin, exactly as for team sessions, and posts
   `answer` (or `error`). A message is typed into the tab marked as coming from the other machine.
 
