@@ -51,6 +51,7 @@ impl App {
                 self.command_bar = tab.map(|t| CommandBar::for_tab(&t.id));
             }
             Command::Changes => self.settings.show_changes = !self.settings.show_changes,
+            Command::TabsOnLeft => self.settings.tabs_on_left = !self.settings.tabs_on_left,
             Command::Chat => self.toggle_chat(),
             Command::HandOff(to) => self.hand_off(to),
             Command::Scroll(by) => self.scroll(by),
@@ -452,6 +453,7 @@ impl App {
             item("Split down", "Alt+Shift+-", Command::Split(Axis::Rows)),
             item("Find in this tab", "Ctrl+Shift+F", Command::Find),
             item(if self.settings.show_changes { "Hide changes" } else { "Show changes" }, "Ctrl+Shift+E", Command::Changes),
+            item(if self.settings.tabs_on_left { "Tabs along the top" } else { "Tabs on the left" }, "", Command::TabsOnLeft),
             item("Commit changes", "this repo", Command::Commit),
             item("New worktree tab", "Ctrl+Shift+N", Command::NewWorktree),
             item("Project memory", "this repo", Command::Memory),

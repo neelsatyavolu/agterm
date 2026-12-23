@@ -33,6 +33,7 @@ No administrator rights are needed. Settings and tabs are kept in `%APPDATA%\agt
   the selection or pastes. Ctrl+= / Ctrl+- / Ctrl+0 change the font size. JetBrains Mono is bundled.
 - **Mouse in programs.** vim, htop, lazygit and others that ask for the mouse get clicks, drags, movement and
   the wheel (`src/term/mouse.rs`). Hold Shift to select text there.
+- **Tabs on the left** (Settings → Appearance, or the command palette): a column of tabs with room for longer titles (`src/ui/sidebar.rs`).
 - **Split panes.** Alt+Shift+= splits right and Alt+Shift+- splits down; Alt+arrow moves between panes.
 - **Find.** Ctrl+Shift+F searches the tab's scrollback.
 - **Command palette.** Ctrl+Shift+P lists commands, open tabs, installed agents and profiles.
@@ -155,7 +156,7 @@ touches your tabs. Options:
 
 ## Not here yet (compared with the Mac app)
 
-- Cloud tabs, the phone app link, switching between several logins, tabs on the left and folder suggestions while you type `cd`. The Usage window shows
+- Cloud tabs, the phone app link, switching between several logins and folder suggestions while you type `cd`. The Usage window shows
   Codex's plan limits but not Claude's.
 - In the Chat view: Antigravity and OpenCode conversations.
 - cursor-agent in WSL tabs doesn't get agterm's MCP server.

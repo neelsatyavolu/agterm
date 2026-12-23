@@ -14,6 +14,7 @@ pub mod finder;
 pub mod memory_view;
 mod selftest_sheets;
 pub mod sheet;
+mod sidebar;
 pub mod usage_view;
 pub mod worktree_view;
 pub mod icons;

@@ -7,7 +7,7 @@ use super::selftest::SelfTest;
 use super::selftest_persist::PersistCheck;
 use super::services::{self, Services};
 use super::tab::Tab;
-use super::{changes, facts, poller::Watch, settings, style, tabbar};
+use super::{changes, facts, poller::Watch, settings, sidebar, style, tabbar};
 use crate::agents::{self, AgentKind};
 use crate::hub::UiRequest;
 use crate::panes::{self, Node};
@@ -558,11 +558,15 @@ impl eframe::App for App {
         self.serve_requests();
         let mut actions = Vec::new();
         let update = self.services.updater.state();
-        egui::TopBottomPanel::top("tabs").exact_height(tabbar::HEIGHT).show_separator_line(false).frame(egui::Frame::NONE).show(ctx, |ui| {
+        {
             let beside: Vec<String> = self.visible_split().map(|s| s.panes().into_iter().map(String::from).collect()).unwrap_or_default();
-            let shown = tabbar::Shown { tabs: &self.tabs, selected: self.selected, beside: &beside, profiles: &self.profiles, agents: &self.agents, update: &update, changes_open: self.settings.show_changes, chat: self.tabs.get(self.selected).filter(|t| t.can_chat()).map(|t| t.chat.is_some()) };
-            tabbar::show(ui, &mut self.strip, shown, p, &mut self.renaming, &mut actions);
-        });
+            let shown = tabbar::Shown { tabs: &self.tabs, selected: self.selected, beside: &beside, profiles: &self.profiles, agents: &self.agents, update: &update, changes_open: self.settings.show_changes, chat: self.tabs.get(self.selected).filter(|t| t.can_chat()).map(|t| t.chat.is_some()), on_left: self.settings.tabs_on_left };
+            if shown.on_left {
+                sidebar::show(ctx, &mut self.strip, shown, p, &mut self.renaming, &mut actions);
+            } else {
+                egui::TopBottomPanel::top("tabs").exact_height(tabbar::HEIGHT).show_separator_line(false).frame(egui::Frame::NONE).show(ctx, |ui| tabbar::show(ui, &mut self.strip, shown, p, &mut self.renaming, &mut actions));
+            }
+        }
         self.finish_rename(ctx);
         for action in actions {
             self.strip_action(ctx, action);

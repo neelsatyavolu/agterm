@@ -247,6 +247,12 @@ fn appearance(ui: &mut Ui, settings: &mut Settings, p: &Palette) {
         }
     });
     ui.add_space(6.0);
+    row(ui, "Tabs", |ui| {
+        ui.radio_value(&mut settings.tabs_on_left, false, "Along the top");
+        ui.add_space(8.0);
+        ui.radio_value(&mut settings.tabs_on_left, true, "On the left");
+    });
+    ui.add_space(6.0);
     row(ui, "Text size", |ui| {
         ui.spacing_mut().slider_width = 180.0;
         ui.add(egui::Slider::new(&mut settings.font_size, MIN_FONT_SIZE..=MAX_FONT_SIZE).step_by(1.0).suffix(" pt"));

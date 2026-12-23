@@ -30,6 +30,7 @@ pub enum Command {
     WriteCommand,
     /// Shows or hides the changes panel.
     Changes,
+    TabsOnLeft,
     Scroll(ScrollBy),
     SwitchTheme,
     CheckForUpdates,

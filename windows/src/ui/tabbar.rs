@@ -37,8 +37,8 @@ pub enum Action {
 /// Where the strip is scrolled to, and the tab that was selected then (a new one is scrolled to).
 #[derive(Default)]
 pub struct Strip {
-    scroll: f32,
-    showing: Option<String>,
+    pub(super) scroll: f32,
+    pub(super) showing: Option<String>,
 }
 
 pub struct Shown<'a> {
@@ -52,6 +52,8 @@ pub struct Shown<'a> {
     pub changes_open: bool,
     /// Whether the selected tab's agent is shown as a chat; None when it can't be.
     pub chat: Option<bool>,
+    /// The tabs are a column on the left (`sidebar`).
+    pub on_left: bool,
 }
 
 /// The dot and label color for a status; None draws the hollow idle dot.
@@ -72,7 +74,7 @@ fn meta_font() -> FontId {
     FontId::new(11.0, FontFamily::Name("mono".into()))
 }
 
-fn title_font() -> FontId {
+pub(super) fn title_font() -> FontId {
     FontId::new(13.5, FontFamily::Name("ui-strong".into()))
 }
 
@@ -93,7 +95,7 @@ pub fn fit(ui: &Ui, text: &str, font: &FontId, width: f32) -> String {
 }
 
 /// The scroll that shows tab `selected` whole, moving as little as it can.
-fn scroll_to(scroll: f32, selected: usize, width: f32, room: f32) -> f32 {
+pub(super) fn scroll_to(scroll: f32, selected: usize, width: f32, room: f32) -> f32 {
     let left = selected as f32 * width;
     scroll.min(left).max(left + width - room)
 }
@@ -135,7 +137,7 @@ pub fn show(ui: &mut Ui, strip: &mut Strip, shown: Shown, p: &Palette, renaming:
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_tab(ui: &mut Ui, shown: &Shown, i: usize, tab: &Tab, rect: Rect, p: &Palette, renaming: &mut Option<(usize, String)>, actions: &mut Vec<Action>) {
+pub(super) fn draw_tab(ui: &mut Ui, shown: &Shown, i: usize, tab: &Tab, rect: Rect, p: &Palette, renaming: &mut Option<(usize, String)>, actions: &mut Vec<Action>) {
     let selected = i == shown.selected;
     let on_screen = selected || shown.beside.contains(&tab.id);
     let response = ui.interact(rect, ui.id().with(("tab", &tab.id)), Sense::click_and_drag());
@@ -146,9 +148,12 @@ fn draw_tab(ui: &mut Ui, shown: &Shown, i: usize, tab: &Tab, rect: Rect, p: &Pal
         painter.rect_filled(rect, 0.0, p.hover());
     }
     if selected {
-        painter.rect_filled(Rect::from_min_size(rect.min, Vec2::new(rect.width(), 2.0)), 0.0, p.accent.color());
+        let edge = if shown.on_left { Vec2::new(2.0, rect.height()) } else { Vec2::new(rect.width(), 2.0) };
+        painter.rect_filled(Rect::from_min_size(rect.min, edge), 0.0, p.accent.color());
     }
-    painter.vline(rect.right() - 0.5, (rect.top() + 12.0)..=(rect.bottom() - 12.0), Stroke::new(1.0, p.border()));
+    if !shown.on_left {
+        painter.vline(rect.right() - 0.5, (rect.top() + 12.0)..=(rect.bottom() - 12.0), Stroke::new(1.0, p.border()));
+    }
     let left = rect.left() + 14.0;
     let dot = Pos2::new(left + 4.0, rect.top() + 17.5);
     match status_color(p, tab.status).filter(|_| tab.agent.is_some()) {
@@ -184,9 +189,10 @@ fn draw_tab(ui: &mut Ui, shown: &Shown, i: usize, tab: &Tab, rect: Rect, p: &Pal
         ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
         // Trades places once the pointer is over the next tab.
         if let Some(at) = response.interact_pointer_pos() {
-            if at.x < rect.left() && i > 0 {
+            let (at, start, end) = if shown.on_left { (at.y, rect.top(), rect.bottom()) } else { (at.x, rect.left(), rect.right()) };
+            if at < start && i > 0 {
                 actions.push(Action::Move(i, i - 1));
-            } else if at.x > rect.right() && i + 1 < shown.tabs.len() {
+            } else if at > end && i + 1 < shown.tabs.len() {
                 actions.push(Action::Move(i, i + 1));
             }
         }
@@ -274,7 +280,7 @@ pub(super) fn menu_item(ui: &mut Ui, label: &str, hint: &str) -> bool {
     response.clicked()
 }
 
-fn new_buttons(ui: &mut Ui, left: f32, full: Rect, p: &Palette, shown: &Shown, actions: &mut Vec<Action>) {
+pub(super) fn new_buttons(ui: &mut Ui, left: f32, full: Rect, p: &Palette, shown: &Shown, actions: &mut Vec<Action>) {
     let center = full.center().y;
     let plus = Rect::from_center_size(Pos2::new(left + 20.0, center), BUTTON);
     if icons::button(ui, plus, Icon::Plus, p, false, "New tab (Ctrl+T)").clicked() {
@@ -305,7 +311,8 @@ fn new_buttons(ui: &mut Ui, left: f32, full: Rect, p: &Palette, shown: &Shown, a
     });
 }
 
-fn right_buttons(ui: &mut Ui, full: Rect, p: &Palette, shown: &Shown, actions: &mut Vec<Action>) {
+/// Returns where they start.
+pub(super) fn right_buttons(ui: &mut Ui, full: Rect, p: &Palette, shown: &Shown, actions: &mut Vec<Action>) -> f32 {
     let center = full.center().y;
     let gear = Rect::from_center_size(Pos2::new(full.right() - 24.0, center), BUTTON);
     if icons::button(ui, gear, Icon::Settings, p, false, "Settings (Ctrl+,)").clicked() {
@@ -327,7 +334,7 @@ fn right_buttons(ui: &mut Ui, full: Rect, p: &Palette, shown: &Shown, actions: &
     let text = match shown.update {
         UpdateState::Available(release) => format!("Update {}", release.version),
         UpdateState::Downloading(release, got) => format!("Updating {}%", got * 100 / release.size.max(1)),
-        _ => return,
+        _ => return left,
     };
     let pill = Rect::from_center_size(Pos2::new(left - UPDATE_WIDTH / 2.0, center), Vec2::new(UPDATE_WIDTH - 10.0, 24.0));
     let response = ui.interact(pill, ui.id().with("update"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
@@ -336,6 +343,7 @@ fn right_buttons(ui: &mut Ui, full: Rect, p: &Palette, shown: &Shown, actions: &
     if response.clicked() {
         actions.push(Action::ShowUpdate);
     }
+    pill.left()
 }
 
 #[cfg(test)]

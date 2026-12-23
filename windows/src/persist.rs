@@ -50,6 +50,9 @@ pub struct Settings {
     /// The changes panel is open.
     #[serde(default)]
     pub show_changes: bool,
+    /// Tabs down the left side instead of along the top.
+    #[serde(default)]
+    pub tabs_on_left: bool,
     /// Look for updates once a day.
     #[serde(default = "yes")]
     pub check_updates: bool,
@@ -77,6 +80,7 @@ impl Default for Settings {
             skip_permissions: Vec::new(),
             team: None,
             show_changes: false,
+            tabs_on_left: false,
             check_updates: true,
             run_tasks: false,
             teams_name: None,
