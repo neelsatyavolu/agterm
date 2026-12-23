@@ -19,9 +19,11 @@ pub struct Status {
     pub branch: String,
     /// `git status --short` lines.
     pub changes: Vec<String>,
-    /// Commits the remote doesn't have; None when the branch isn't there yet.
+    /// Commits this branch on `remote` doesn't have; None when it isn't there yet.
     pub ahead: Option<usize>,
+    /// Where a push goes: the remote the branch tracks, or origin, or the only one.
     pub remote: Option<String>,
+    tracks: bool,
     distro: Option<String>,
 }
 
@@ -30,10 +32,13 @@ impl Status {
         let repo = Repo::find(dir, distro)?;
         let branch = repo.line(&["symbolic-ref", "--short", "-q", "HEAD"]).ok_or("No branch is checked out, so there's nothing to commit to.")?;
         let changes = repo.git(&["status", "--porcelain", "-uall"]).ok_or("git couldn't read this repository.")?.lines().map(String::from).collect();
-        let ahead = repo.line(&["rev-list", "--count", "@{upstream}..HEAD"]).and_then(|n| n.parse().ok());
         let remotes = repo.git(&["remote"]).unwrap_or_default();
-        let remote = remotes.lines().find(|r| *r == "origin").or(remotes.lines().next()).map(String::from);
-        Ok(Status { repo, branch, changes, ahead, remote, distro: distro.map(String::from) })
+        let names: Vec<&str> = remotes.lines().collect();
+        let tracked = repo.line(&["config", "--get", &format!("branch.{branch}.remote")]).filter(|r| names.contains(&r.as_str()));
+        let tracks = tracked.is_some();
+        let remote = tracked.or(names.iter().find(|r| **r == "origin").or(names.first().filter(|_| names.len() == 1)).map(|r| r.to_string()));
+        let ahead = remote.as_ref().and_then(|r| repo.line(&["rev-list", "--count", &format!("refs/remotes/{r}/{branch}..HEAD")])?.parse().ok());
+        Ok(Status { repo, branch, changes, ahead, remote, tracks, distro: distro.map(String::from) })
     }
 
     /// A message for what would be committed now.
@@ -61,6 +66,10 @@ impl Status {
     /// push failed is tried again from here.
     pub fn commit(&self, message: &str) -> Result<(), String> {
         self.still_here()?;
+        // Staging a file marks its conflict resolved, markers and all.
+        if self.repo.run(&["ls-files", "-u"], "")?.lines().next().is_some() {
+            return Err("Some files still have merge conflicts. Resolve and stage them first.".into());
+        }
         self.repo.run(&["add", "-A"], "")?;
         if self.repo.git(&["diff", "--cached", "--quiet"]).is_some() {
             return Ok(());
@@ -68,11 +77,18 @@ impl Status {
         self.repo.run(&["commit", "-F", "-"], message).map(|_| ())
     }
 
-    /// Always this branch by name, whatever push.default says.
+    /// The repository after a step failed.
+    pub fn again(&self) -> Result<Status, String> {
+        Status::read(&self.repo.root, self.distro.as_deref())
+    }
+
+    /// Always this branch by name, whatever push.default says. What it tracks stays as it was.
     pub fn push(&self) -> Result<(), String> {
         self.still_here()?;
         let remote = self.remote.as_deref().ok_or("This repository has no remote to push to.")?;
-        self.repo.run(&["push", "-u", remote, &format!("{0}:{0}", self.branch)], "").map(|_| ())
+        let refs = format!("refs/heads/{0}:refs/heads/{0}", self.branch);
+        let track: &[&str] = if self.tracks { &[] } else { &["-u"] };
+        self.repo.run(&[&["push"], track, &[remote, refs.as_str()]].concat(), "").map(|_| ())
     }
 }
 
@@ -124,6 +140,30 @@ mod tests {
         assert_eq!(after.repo.line(&["log", "--format=%B"]).unwrap(), "feat: add a\n\nIt \"quotes\" things.");
         git(&repo, &["checkout", "-qb", "other"]);
         assert!(status.commit("x").unwrap_err().contains("moved to other"));
+        // A branch that tracks another remote goes there, not to origin; two unknown remotes: nowhere.
+        git(&repo, &["remote", "add", "private", &remote.to_string_lossy()]);
+        git(&repo, &["config", "branch.other.remote", "private"]);
+        assert_eq!(status.again().unwrap().remote.as_deref(), Some("private"));
+        git(&repo, &["config", "--unset", "branch.other.remote"]);
+        git(&repo, &["remote", "rename", "origin", "public"]);
+        assert_eq!(status.again().unwrap().remote, None);
+    }
+
+    #[test]
+    fn conflicts_are_never_committed() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        let write = |text: &str| std::fs::write(repo.join("a.txt"), text).unwrap();
+        git(repo, &["init", "-q", "-b", "main"]);
+        for (branch, text) in [("main", "one"), ("b", "two"), ("main", "three")] {
+            if branch == "b" { git(repo, &["checkout", "-qb", "b"]) } else if text == "three" { git(repo, &["checkout", "-q", "main"]) }
+            write(text);
+            git(repo, &["add", "."]);
+            git(repo, &["commit", "-qm", text]);
+        }
+        let _ = Command::new("git").arg("-C").arg(repo).args(["merge", "b"]).output();
+        let status = Status::read(&repo.to_string_lossy(), None).unwrap();
+        assert!(status.commit("x").unwrap_err().contains("conflicts"));
     }
 
     /// Asks the model for real, on your account: `cargo test real_draft -- --ignored --nocapture`.

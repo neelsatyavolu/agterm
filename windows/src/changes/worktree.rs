@@ -30,7 +30,9 @@ pub struct Removal {
     pub unmerged: Option<usize>,
     /// The repository's own checkout.
     pub main: String,
-    distro: Option<String>,
+    pub distro: Option<String>,
+    /// What the uncommitted files were, to notice any change since.
+    seen: String,
 }
 
 /// A branch name git accepts, from whatever was typed: "Fix login!" → "fix-login".
@@ -107,8 +109,14 @@ pub fn create(dir: &str, distro: Option<&str>, branch: &str) -> Result<Made, Str
         }
     }
     let ignored = repo.git(&["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]).unwrap_or_default();
+    let tree = Repo { root: folder.clone(), distro: repo.distro.clone() };
     for file in env_files(&ignored) {
         let to = reach(&folder, distro).join(file);
+        // The branch may have its own, or not ignore it, and then it would be committed. git says
+        // no for a path behind a link too.
+        if to.symlink_metadata().is_ok() || tree.git(&["check-ignore", "-q", "--", file]).is_none() {
+            continue;
+        }
         let _ = to.parent().map(std::fs::create_dir_all);
         std::fs::copy(repo.path(file), to).map_err(|e| format!("The worktree is ready in {folder}, but {file} couldn't be copied: {e}"))?;
     }
@@ -125,16 +133,24 @@ pub fn removal(dir: &str, distro: Option<&str>) -> Result<Removal, String> {
     let branch = repo.line(&["symbolic-ref", "--short", "-q", "HEAD"]).unwrap_or_default();
     let base = repo.line(&["config", "--get", &format!("branch.{branch}.agterm-base")]);
     let unmerged = base.and_then(|base| repo.line(&["rev-list", "--count", &format!("{base}..HEAD")])?.parse().ok());
-    Ok(Removal { uncommitted: dirty(&repo)?, folder: repo.root, branch, unmerged, main, distro: distro.map(String::from) })
+    let (uncommitted, seen) = dirty(&repo)?;
+    Ok(Removal { uncommitted, seen, folder: repo.root, branch, unmerged, main, distro: distro.map(String::from) })
 }
 
-fn dirty(repo: &Repo) -> Result<usize, String> {
-    Ok(repo.run(&["status", "--porcelain", "-uall"], "")?.lines().count())
+/// How many files aren't committed, and text that differs once any of them, or HEAD, changes.
+fn dirty(repo: &Repo) -> Result<(usize, String), String> {
+    let status = repo.run(&["status", "--porcelain", "-uall"], "")?;
+    let diff = repo.run(&["diff", &repo.head(), "--binary", "--no-ext-diff"], "")?;
+    let new = repo.untracked().into_iter().map(|file| {
+        let meta = repo.path(&file).symlink_metadata();
+        format!("{file} {:?}\n", meta.map(|m| (m.len(), m.modified().ok())).ok())
+    });
+    Ok((status.lines().count(), format!("{}\n{status}{diff}{}", repo.head(), new.collect::<String>())))
 }
 
 /// Windows deletes no folder a program is running in, and git would leave it half removed. A folder
 /// that can be renamed is free; the shells of the tabs just closed take a moment to go.
-fn wait_until_free(folder: &Path) -> Result<(), String> {
+pub(crate) fn wait_until_free(folder: &Path) -> Result<(), String> {
     let aside = folder.with_extension("removing");
     for _ in 0..25 {
         if std::fs::rename(folder, &aside).is_ok() {
@@ -151,12 +167,13 @@ impl Removal {
     pub fn perform(&self) -> Result<(), String> {
         let distro = self.distro.as_deref();
         let tree = Repo { root: self.folder.clone(), distro: self.distro.clone() };
-        let now = dirty(&tree)?;
-        if now > self.uncommitted {
-            return Err("Files here changed since this opened, so nothing was removed. Open it again to see what would be lost.".into());
-        }
         if cfg!(windows) && distro.is_none() {
             wait_until_free(Path::new(&self.folder))?;
+        }
+        // Last, once the tabs' agents can't write any more.
+        let (now, seen) = dirty(&tree)?;
+        if seen != self.seen {
+            return Err("Files here changed since this opened, so nothing was removed. Its tabs come back with Ctrl+Shift+T. Open this again to see what would be lost.".into());
         }
         let main = Repo { root: self.main.clone(), distro: self.distro.clone() };
         let force: &[&str] = if now > 0 { &["--force"] } else { &[] };
@@ -191,6 +208,22 @@ mod tests {
     }
 
     #[test]
+    fn a_branch_that_would_commit_env_files_gets_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap().join(format!("shop-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let repo = Repo { root: root.to_string_lossy().into_owned(), distro: None };
+        for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@t"], &["config", "commit.gpgsign", "false"], &["config", "core.hooksPath", "/dev/null"], &["commit", "-qm", "one", "--allow-empty"], &["branch", "old"]] {
+            repo.run(args, "").unwrap();
+        }
+        std::fs::write(root.join(".gitignore"), ".env\n").unwrap();
+        std::fs::write(root.join(".env"), "KEY=1").unwrap();
+        let made = create(&repo.root, None, "old").unwrap();
+        assert!(!Path::new(&made.folder).join(".env").exists());
+        removal(&made.folder, None).unwrap().perform().unwrap();
+    }
+
+    #[test]
     fn a_free_folder_keeps_its_name() {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("fix-1.2");
@@ -221,6 +254,9 @@ mod tests {
         assert_eq!((removal.branch.as_str(), removal.uncommitted, removal.unmerged), ("feat/x", 0, Some(0)));
         std::fs::write(Path::new(&made.folder).join("new.txt"), "x").unwrap();
         assert!(removal.perform().unwrap_err().contains("nothing was removed"));
+        let removal = super::removal(&made.folder, None).unwrap();
+        std::fs::write(Path::new(&made.folder).join("new.txt"), "more").unwrap();
+        assert!(removal.perform().unwrap_err().contains("nothing was removed"), "the same file, changed again");
         super::removal(&made.folder, None).unwrap().perform().unwrap();
         assert!(!Path::new(&made.folder).parent().unwrap().exists());
         assert!(repo.git(&["rev-parse", "--verify", "-q", "refs/heads/feat/x"]).is_some(), "kept: it had uncommitted changes");

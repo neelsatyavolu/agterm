@@ -141,7 +141,10 @@ impl App {
     fn leave_worktree(&mut self, removal: &worktree::Removal) {
         let inside = |tab: &Tab| {
             let cwd = tab.cwd.as_deref().unwrap_or_default().replace('\\', "/");
-            cwd.strip_prefix(&removal.folder).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+            let distro = removal.distro.as_deref();
+            // Windows doesn't tell upper from lower case; a distro does.
+            let (cwd, folder) = if distro.is_none() { (cwd.to_lowercase(), removal.folder.to_lowercase()) } else { (cwd, removal.folder.clone()) };
+            tab.profile.wsl_distro() == distro && cwd.strip_prefix(&folder).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
         };
         if self.tabs.iter().all(inside) {
             let Some(profile) = self.tabs.get(self.selected).map(|t| t.profile.clone()) else { return };

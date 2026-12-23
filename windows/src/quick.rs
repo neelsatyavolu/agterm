@@ -14,7 +14,7 @@ const TIMEOUT: Duration = Duration::from_secs(45);
 const OUTPUT_LINES: usize = 150;
 const OUTPUT_CHARACTERS: usize = 8_000;
 /// Comes before the reply in WSL, where a login shell may print lines of its own.
-const MARK: &str = "@@agterm@@";
+pub(crate) const MARK: &str = "@@agterm@@";
 pub const MISSING: &str = "Install Claude Code or Codex to have commands written.";
 
 /// One line without double quotes: it may pass through a batch file.
@@ -102,7 +102,7 @@ fn command(distro: Option<&str>, system: &str) -> Option<Command> {
 }
 
 /// The arguments are in the script, not after it: some are empty, which wsl.exe may not pass on.
-fn wsl_script(system: &str) -> String {
+pub(crate) fn wsl_script(system: &str) -> String {
     let line = |cli: &str| arguments(cli, system).into_iter().map(sh_word).collect::<Vec<_>>().join(" ");
     format!(
         "mkdir -p /tmp/agterm-quick && cd /tmp/agterm-quick; echo {MARK}; if command -v claude >/dev/null; then exec claude {}; \
@@ -152,6 +152,8 @@ fn wait(child: &mut Child, cancelled: &AtomicBool) -> Option<std::process::ExitS
             return Some(status);
         }
         if cancelled.load(Ordering::Relaxed) || started.elapsed() > TIMEOUT {
+            // An npm install's claude is a .cmd that starts node: both go.
+            crate::procs::kill_tree(child.id());
             let _ = child.kill();
             let _ = child.wait();
             return None;
@@ -172,7 +174,8 @@ pub fn reply(distro: Option<&str>, system: &str, message: &str, cancelled: &Arc<
     let mut child = node::hidden(&mut command).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("Couldn't start the model: {e}"))?;
     let (out, err) = (child.stdout.take().map(read_all), child.stderr.take().map(read_all));
     if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(format!("{system}\n\n{message}").as_bytes());
+        let text = format!("{system}\n\n{message}");
+        std::thread::spawn(move || stdin.write_all(text.as_bytes()));
     }
     let status = wait(&mut child, cancelled).ok_or_else(|| format!("The model took longer than {} seconds.", TIMEOUT.as_secs()))?;
     let text = |t: Option<std::thread::JoinHandle<String>>| t.and_then(|t| t.join().ok()).unwrap_or_default();

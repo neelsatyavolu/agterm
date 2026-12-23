@@ -103,6 +103,10 @@ impl Repo {
         if distro.is_none() && native_git().is_none() {
             return Err("Install Git for Windows, then restart agterm, to see changes here.");
         }
+        // git reads an empty folder as the one agterm runs in.
+        if dir.is_empty() {
+            return Err("This tab's folder isn't known yet. Try again in a moment.");
+        }
         let root = git(distro, dir, &["rev-parse", "--show-toplevel"]).map(|r| r.trim().to_string()).filter(|r| !r.is_empty());
         root.map(|root| Repo { root, distro: distro.map(String::from) }).ok_or("This folder isn't in a git repository.")
     }

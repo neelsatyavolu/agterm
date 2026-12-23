@@ -23,6 +23,7 @@ pub mod poller;
 pub mod search;
 pub mod selftest;
 pub mod selftest_chat;
+pub mod selftest_git;
 pub mod selftest_persist;
 pub mod selftest_script;
 pub mod selftest_teams;

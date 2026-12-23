@@ -316,6 +316,7 @@ impl SelfTest {
             "wsl_mcp": std::fs::read_to_string(self.dir.join("wsl-fake").join("result.txt")).ok(),
             "teams_calls": super::selftest_teams::STAND_IN.get().map(|s| s.calls()),
             "chat": selftest_chat::typed(app),
+            "git_check": super::selftest_git::check(app.tabs.iter().find_map(|t| t.profile.wsl_distro())),
             "problems": app.services.problems,
         });
         crate::worker::disable();

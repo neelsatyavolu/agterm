@@ -15,7 +15,9 @@ type Repaint = Arc<dyn Fn() + Send + Sync>;
 enum Event {
     Read(Result<Status, String>),
     Drafted(Result<String, String>),
-    Done(Result<(), String>),
+    Done,
+    /// What went wrong, whether the commit was made before it, and how things are now.
+    Failed(String, bool, Option<Status>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -62,7 +64,10 @@ impl CommitView {
     /// Takes in what finished; true once the steps are done and the window can close.
     fn settle(&mut self) -> bool {
         while let Ok(event) = self.events.try_recv() {
-            self.busy = Busy::No;
+            // A draft that comes late says nothing about the commit you started meanwhile.
+            if !matches!((&event, self.busy), (Event::Drafted(_), Busy::Working(_))) {
+                self.busy = Busy::No;
+            }
             match event {
                 Event::Read(Ok(status)) => {
                     if self.drafts && !status.changes.is_empty() {
@@ -74,10 +79,18 @@ impl CommitView {
                 }
                 // What you typed meanwhile stays.
                 Event::Drafted(Ok(text)) if self.message.trim().is_empty() => self.message = text,
-                Event::Drafted(Err(problem)) if self.message.trim().is_empty() => self.problem = Some(format!("No draft: {problem}")),
+                Event::Drafted(Err(problem)) if self.message.trim().is_empty() && self.busy == Busy::No => self.problem = Some(format!("No draft: {problem}")),
                 Event::Drafted(_) => {}
-                Event::Done(Ok(())) => return true,
-                Event::Read(Err(problem)) | Event::Done(Err(problem)) => self.problem = Some(problem),
+                Event::Done => return true,
+                Event::Read(Err(problem)) => self.problem = Some(problem),
+                Event::Failed(problem, committed, now) => {
+                    self.problem = Some(if committed { format!("Committed, but not pushed: {problem}") } else { problem });
+                    // Edits made since belong in a commit of their own, not under this message.
+                    if committed {
+                        self.message.clear();
+                    }
+                    self.status = now.or(self.status.take());
+                }
             }
         }
         false
@@ -89,8 +102,13 @@ impl CommitView {
         self.problem = None;
         self.busy = Busy::Working(if commit { "Committing…" } else { "Pushing…" });
         self.start(move || {
-            let done = if commit { status.commit(&message) } else { Ok(()) };
-            Event::Done(done.and_then(|()| if push { status.push() } else { Ok(()) }))
+            if let Err(problem) = if commit { status.commit(&message) } else { Ok(()) } {
+                return Event::Failed(problem, false, status.again().ok());
+            }
+            match if push { status.push() } else { Ok(()) } {
+                Ok(()) => Event::Done,
+                Err(problem) => Event::Failed(problem, commit, status.again().ok()),
+            }
         });
     }
 
@@ -142,16 +160,17 @@ impl CommitView {
     fn buttons(&mut self, ui: &mut Ui, p: &Palette, status: &Status) {
         sheet::buttons(ui, |ui| {
             let can = self.can_commit();
+            let to = format!("To {} on {}", status.branch, status.remote.as_deref().unwrap_or_default());
             if status.changes.is_empty() {
                 let waiting = status.remote.is_some() && status.ahead != Some(0) && self.busy == Busy::No;
-                if ui.add_enabled(waiting, egui::Button::new("Push")).clicked() {
+                if ui.add_enabled(waiting, egui::Button::new("Push")).on_hover_text(&to).clicked() {
                     self.perform(false, true);
                 }
             } else {
                 if ui.add_enabled(can, egui::Button::new("Commit")).on_hover_text("Ctrl+Enter").clicked() {
                     self.perform(true, false);
                 }
-                if status.remote.is_some() && ui.add_enabled(can, egui::Button::new("Commit & Push")).clicked() {
+                if status.remote.is_some() && ui.add_enabled(can, egui::Button::new("Commit & Push")).on_hover_text(&to).clicked() {
                     self.perform(true, true);
                 }
             }
@@ -164,7 +183,7 @@ impl CommitView {
 
 fn waiting(status: &Status) -> String {
     match (status.ahead, &status.remote) {
-        (_, None) => "Nothing to commit, and this repository has no remote to push to.".into(),
+        (_, None) => "Nothing to commit, and there's no remote this branch pushes to.".into(),
         (None, _) => format!("Nothing to commit. {} isn't on the remote yet.", status.branch),
         (Some(0), _) => "Nothing to commit or push.".into(),
         (Some(1), _) => "Nothing to commit. 1 commit isn't pushed yet.".into(),
