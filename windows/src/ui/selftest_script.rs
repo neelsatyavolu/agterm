@@ -10,7 +10,30 @@ const POWERSHELL: &str = r#"$d=$env:AGTERM_SELFTEST; "tab=$env:AGTERM_TAB_ID"; "
 
 const CMD: &str = r#"echo tab=%AGTERM_TAB_ID% & where claude & echo PATH=%PATH:~0,140%"#;
 
-const WSL: &str = r#"echo tab=$AGTERM_TAB_ID; echo "PATH=$(echo "$PATH" | cut -c1-160)"; echo "claude -> $(command -v claude)"; cp /bin/sleep /tmp/claude && /tmp/claude 30"#;
+/// `@FAKE@` is a folder with a stand-in `claude` that uses the server agterm gives it, run in a
+/// new git repository, then left running as an agent.
+const WSL: &str = r#"(r=$(mktemp -d) && cd "$r" && git init -q && PATH="$PATH:@FAKE@" claude; rm -rf "$r"); echo tab=$AGTERM_TAB_ID; echo "PATH=$(echo "$PATH" | cut -c1-160)"; echo "claude -> $(command -v claude)"; cp /bin/sleep /tmp/claude && /tmp/claude 30"#;
+
+/// Does what Claude Code does with `--mcp-config`: starts the server and calls its tools.
+const WSL_CLAUDE: &str = r##"#!/usr/bin/env python3
+import json, os, subprocess, sys
+server = json.loads(sys.argv[sys.argv.index("--mcp-config") + 1])["mcpServers"]["agterm"]
+p = subprocess.Popen([server["command"], *server["args"]], env={**os.environ, **server.get("env", {})}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+def rpc(i, method, params):
+    p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": i, "method": method, "params": params}) + "\n"); p.stdin.flush()
+    while True:
+        m = json.loads(p.stdout.readline())
+        if m.get("id") == i: return m.get("result") or m
+call = lambda i, name, args: rpc(i, "tools/call", {"name": name, "arguments": args})["content"][0]["text"]
+rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "claude-code", "version": "1"}})
+call(2, "memory_add", {"title": "From WSL", "content": "quagga", "kind": "fact"})
+found = "From WSL" in call(3, "memory_search", {"query": "quagga"})
+mine = os.environ["AGTERM_TAB_ID"] in call(4, "agterm_status", {})
+text = f"wsl mcp: memory {'ok' if found else 'FAIL'}, own tab {'ok' if mine else 'FAIL'}"
+print(text)
+open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "result.txt"), "w").write(text)
+p.stdin.close()
+"##;
 
 const FAKE_CLAUDE: &str = r#"import sys, time, os
 w = sys.stdout.write
@@ -74,12 +97,19 @@ pub fn make_repo(dir: &Path) {
 /// The line typed into tab number `index` (0-based), Enter included.
 pub fn commands(profile: &Profile, index: usize, dir: &Path) -> String {
     let line = match &profile.kind {
-        ProfileKind::Wsl { .. } => WSL.to_string(),
+        ProfileKind::Wsl { .. } => wsl(dir),
         ProfileKind::Native { program, .. } if program.to_lowercase().contains("cmd") => CMD.to_string(),
         ProfileKind::Native { program, .. } if program.to_lowercase().contains("powershell") || program.to_lowercase().contains("pwsh") => POWERSHELL.to_string(),
         ProfileKind::Native { .. } => mac_fake(index, dir),
     };
     format!("{line}\r")
+}
+
+fn wsl(dir: &Path) -> String {
+    let fake = dir.join("wsl-fake");
+    let _ = std::fs::create_dir_all(&fake);
+    let _ = std::fs::write(fake.join("claude"), WSL_CLAUDE);
+    WSL.replace("@FAKE@", &crate::paths::to_wsl_path(&fake).unwrap_or_default())
 }
 
 /// macOS development: tab 1 a Claude-like agent waiting on a permission prompt, tab 2 a

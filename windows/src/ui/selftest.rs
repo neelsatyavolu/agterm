@@ -251,6 +251,7 @@ impl SelfTest {
             "wsl_node": *app.services.machines.wsl_node.lock().unwrap(),
             "bin": std::fs::read_dir(&app.services.setup.bin).map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>()).unwrap_or_default(),
             "tasks": {"running": tasks.running, "code": tasks.code.is_some(), "error": tasks.error},
+            "wsl_mcp": std::fs::read_to_string(self.dir.join("wsl-fake").join("result.txt")).ok(),
             "teams_calls": super::selftest_teams::STAND_IN.get().map(|s| s.calls()),
             "problems": app.services.problems,
         });
