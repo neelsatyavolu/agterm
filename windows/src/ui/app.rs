@@ -36,6 +36,9 @@ pub struct App {
     /// Closed tabs, oldest first, to reopen.
     pub(crate) closed: Vec<SavedTab>,
     pub(crate) finder: Option<Finder>,
+    pub(crate) memory: Option<super::memory_view::MemoryView>,
+    pub(crate) usage: Option<super::usage_view::UsageView>,
+    pub(crate) scanner: Arc<super::usage_view::Scanner>,
     pub(crate) search: Option<Search>,
     /// The agents installed on this PC, for the new-tab menu.
     pub(crate) agents: Vec<&'static AgentKind>,
@@ -85,6 +88,9 @@ impl App {
             services,
             renaming: None,
             settings_open: false,
+            memory: None,
+            usage: None,
+            scanner: Default::default(),
             settings_page: settings::Page::General,
             computers: std::cell::RefCell::new(super::computers::Computers::load(crate::remote::computers::file())),
             splits: Vec::new(),
@@ -264,6 +270,9 @@ impl App {
         };
         let mut actions = Vec::new();
         self.settings_open = settings::show(ctx, &mut self.settings_page, &mut self.settings, p, facts, &mut actions);
+        if self.computers.borrow_mut().take_changed() && self.profiles.iter().any(|p| p.wsl_distro().is_some()) {
+            self.services.problems.extend(super::services::write_wsl(&self.services.setup).err());
+        }
         for action in actions {
             self.settings_action(ctx, action);
         }
@@ -548,6 +557,7 @@ impl eframe::App for App {
         if self.settings_open {
             self.settings_window(ctx);
         }
+        self.sheets(ctx);
         self.apply_settings();
         if update == UpdateState::Restarting {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -585,7 +595,7 @@ impl App {
     }
 
     fn typing_in_terminal(&self) -> bool {
-        self.renaming.is_none() && self.finder.is_none() && !self.settings_open && !self.search.as_ref().is_some_and(|s| s.focused)
+        self.renaming.is_none() && self.finder.is_none() && !self.settings_open && self.memory.is_none() && self.usage.is_none() && !self.search.as_ref().is_some_and(|s| s.focused)
     }
 
     /// Enter keeps the new name (empty clears it), Escape cancels.

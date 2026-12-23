@@ -16,6 +16,7 @@ pub mod context;
 pub mod conversations;
 pub mod iso;
 pub mod prices;
+pub mod spending;
 pub mod usage;
 pub mod paths;
 pub mod pipe;

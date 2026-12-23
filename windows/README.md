@@ -48,6 +48,10 @@ No administrator rights are needed. Settings and tabs are kept in `%APPDATA%\agt
   asking something, and a message that couldn't be delivered goes back in the box. Files dropped on it (or on a
   terminal) go in as paths, and so does a pasted image, saved first. The line above the box shows the model (click it to switch model or effort),
   the context used and your plan's limits.
+- **Project memory.** "Project memory" in the palette shows what agents saved for the repo of the tab you're in, and
+  their latest handoffs (`src/ui/memory_view.rs`).
+- **Usage.** "Usage" in the palette adds up Claude Code's and Codex's conversations over the last 30 days, by day, model
+  and project, at API prices (`src/spending.rs`): this PC's, and those in the WSL distros with open tabs.
 - **Hand off.** "Hand off to …" in the palette starts another agent in a new tab with this tab's conversation, saved
   in the repo's `.git/agterm/handoffs`.
 - **Updates.** agterm looks for a new version after launch and once a day, and installs it when you click.
@@ -55,7 +59,7 @@ No administrator rights are needed. Settings and tabs are kept in `%APPDATA%\agt
   download must match its size and SHA-256.
 - **Tasks on other computers.** Paste a Mac's or PC's pairing code in Settings → Computers, and agents get
   `list_computers` and `run_on_computer`; in a shell it's `agterm-remote run -- "<command>"` (`src/remote/`). It
-  sends only what differs, without git-ignored files, so a repo needs Git for Windows here.
+  sends only what differs, without git-ignored files, so a repo needs Git for Windows here, or git in its distro.
 - **Tasks from other computers.** Settings → "Let my other computers run tasks on this PC" does what the separate
   `agterm-worker.exe` did (`windows-worker/README.md`), as `agterm.exe --worker`, started when you sign in. It
   keeps the old program's pairing code and removes that program.
@@ -139,9 +143,7 @@ touches your tabs. Options:
 ## Not here yet (compared with the Mac app)
 
 - Cloud tabs, the phone app link, switching between several logins, worktrees, commit and pull request
-  drafting, Ctrl+K command writing, the usage window and the
-  Project Memory window.
+  drafting and Ctrl+K command writing. The Usage window doesn't show each login's limits.
 - In the Chat view: Antigravity and OpenCode conversations.
-- `agterm-remote`, `list_computers` and `run_on_computer` inside WSL tabs (PowerShell and cmd tabs have them).
 - cursor-agent doesn't get agterm's MCP server.
 - No ligatures.

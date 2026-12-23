@@ -54,6 +54,26 @@ impl Usage {
     }
 }
 
+/// One reply (Claude) or turn (Codex).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Turn {
+    /// Names the reply wherever it's written: forks copy the conversation they came from.
+    pub id: String,
+    /// Unix seconds; 0 when the file doesn't say.
+    pub at: i64,
+    pub model: String,
+    /// Tokens: input, output, cache read, cache write, cache write kept an hour.
+    pub counts: [u64; 5],
+}
+
+/// A conversation file's turns, for the Usage window.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Log {
+    /// The folder the conversation is in.
+    pub folder: Option<String>,
+    pub turns: Vec<Turn>,
+}
+
 fn count(value: &Value, key: &str) -> u64 {
     value.get(key).and_then(Value::as_u64).unwrap_or(0)
 }
@@ -65,13 +85,25 @@ struct Reader {
     half: Vec<u8>,
     usage: Usage,
     /// Claude: a reply is written several times as it streams; its last usage counts.
-    replies: HashMap<String, (String, [u64; 5])>,
+    replies: HashMap<String, Turn>,
+    /// Codex's turns, each priced once in `usage`.
+    turns: Vec<Turn>,
+    folder: Option<String>,
     /// Codex: the conversation's running total.
     total: [u64; 4],
 }
 
 impl Reader {
-    fn read(&mut self, path: &Path, line: fn(&mut Reader, &Value)) -> Option<()> {
+    fn follow(&mut self, agent: &str, path: &Path) -> Option<()> {
+        match agent {
+            "codex" => self.read(path, Reader::codex, &[b"token_count", b"turn_context", b"session_meta"]),
+            _ => self.read(path, Reader::claude, &[b"\"usage\""]),
+        }
+    }
+
+    fn read(&mut self, path: &Path, line: fn(&mut Reader, &Value), needles: &[&[u8]]) -> Option<()> {
+        // Most lines are messages and tool output; only these are worth parsing.
+        let finders: Vec<_> = needles.iter().map(memchr::memmem::Finder::new).collect();
         let mut file = std::fs::File::open(path).ok()?;
         let length = file.metadata().ok()?.len();
         if length < self.offset {
@@ -89,7 +121,7 @@ impl Reader {
             bytes.extend(data);
             let whole = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
             self.half = bytes.split_off(whole);
-            for text in bytes.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+            for text in bytes.split(|b| *b == b'\n').filter(|l| finders.iter().any(|f| f.find(l).is_some())) {
                 if let Ok(value) = serde_json::from_slice(text) {
                     line(self, &value);
                 }
@@ -99,6 +131,7 @@ impl Reader {
     }
 
     fn claude(&mut self, line: &Value) {
+        self.find_folder(&line["cwd"]);
         let Some(message) = line.get("message").filter(|_| line["type"] == "assistant") else { return };
         let (Some(usage), Some(model)) = (message.get("usage"), message.get("model").and_then(Value::as_str)) else { return };
         if model.starts_with('<') {
@@ -114,11 +147,19 @@ impl Reader {
         let id = format!("{}{}", message["id"].as_str().unwrap_or_default(), line["requestId"].as_str().unwrap_or_default());
         let id = if id.is_empty() { format!("line {}", self.replies.len()) } else { id };
         self.usage.model = Some(model.into());
-        self.replies.insert(id, (model.into(), counts));
+        let at = line["timestamp"].as_str().and_then(crate::iso::parse).unwrap_or(0);
+        self.replies.insert(id.clone(), Turn { id, at, model: model.into(), counts });
+    }
+
+    fn find_folder(&mut self, cwd: &Value) {
+        if self.folder.is_none() {
+            self.folder = cwd.as_str().map(String::from);
+        }
     }
 
     fn codex(&mut self, line: &Value) {
         let payload = &line["payload"];
+        self.find_folder(&payload["cwd"]);
         if line["type"] == "turn_context" {
             self.usage.model = payload["model"].as_str().map(String::from).or(self.usage.model.take());
         }
@@ -146,11 +187,14 @@ impl Reader {
         let write = write.min(input - cached);
         let model = self.usage.model.clone().unwrap_or_default();
         self.usage.add(&model, input - cached - write, output, cached, write, 0);
+        let at = line["timestamp"].as_str().and_then(crate::iso::parse).unwrap_or(0);
+        let id = format!("{at} {total:?}");
+        self.turns.push(Turn { id, at, model, counts: [input - cached - write, output, cached, write, 0] });
     }
 
     fn sum(&self) -> Usage {
         let mut usage = self.usage.clone();
-        for (model, [input, output, read, write, hour]) in self.replies.values() {
+        for Turn { model, counts: [input, output, read, write, hour], .. } in self.replies.values() {
             usage.add(model, *input, *output, *read, *write, *hour);
         }
         usage
@@ -192,27 +236,35 @@ pub struct Meter {
 impl Meter {
     /// `path` is Claude's or Codex's conversation file, or Grok's session folder.
     pub fn read(&mut self, agent: &str, path: &Path) -> Option<Usage> {
-        let (files, line): (Vec<PathBuf>, fn(&mut Reader, &Value)) = match agent {
+        let files: Vec<PathBuf> = match agent {
             "grok" => return grok(path),
-            "codex" => (vec![path.into()], Reader::codex),
+            "codex" => vec![path.into()],
             "claude" => {
                 // Its subagents write their own files beside it.
                 let subagents = std::fs::read_dir(path.with_extension("").join("subagents"));
                 let theirs = subagents.into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "jsonl"));
-                (std::iter::once(path.into()).chain(theirs).collect(), Reader::claude)
+                std::iter::once(path.into()).chain(theirs).collect()
             }
             _ => return None,
         };
         let mut all: Option<Usage> = None;
         for file in files {
             let reader = self.readers.entry(file.clone()).or_default();
-            reader.read(&file, line);
+            reader.follow(agent, &file);
             all = Some(match all {
                 Some(usage) => usage.plus(&reader.sum()),
                 None => reader.sum(),
             });
         }
         all
+    }
+
+    /// The turns in one conversation file of Claude's or Codex's.
+    pub fn log(&mut self, agent: &str, file: &Path) -> Option<Log> {
+        let reader = self.readers.entry(file.into()).or_default();
+        reader.follow(agent, file)?;
+        let turns = reader.replies.values().chain(&reader.turns).cloned().collect();
+        Some(Log { folder: reader.folder.clone(), turns })
     }
 
     /// Lets go of conversations no open tab is in.

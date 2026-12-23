@@ -44,6 +44,10 @@ pub enum Command {
     /// The agent as a chat, or its terminal.
     Chat,
     Settings,
+    /// What agents saved for this tab's repo.
+    Memory,
+    /// Tokens and cost over the last 30 days.
+    Usage,
     /// Quits and ends every tab, even when they're set to keep running.
     QuitAndEnd,
 }

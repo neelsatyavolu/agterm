@@ -92,7 +92,19 @@ fn scenes() -> VecDeque<Scene> {
                 version: "9.9.9".into(), url: String::new(), size: 1, sha256: String::new(), notes: notes.into(),
             }));
         }),
-        ("finder-ink", |app, ctx| { app.settings_open = false; app.settings.theme = ThemeId::Ink; app.run(ctx, Command::Finder); }),
+        ("memory-ink", |app, _| {
+            app.settings_open = false;
+            app.settings.theme = ThemeId::Ink;
+            app.memory = Some(super::selftest_sheets::memory());
+        }),
+        ("memory-paper", |app, _| app.settings.theme = ThemeId::Paper),
+        ("usage-paper", |app, _| {
+            app.memory = None;
+            app.scanner.set(super::selftest_sheets::report());
+            app.usage = Some(super::usage_view::UsageView { period: 7 });
+        }),
+        ("usage-ink", |app, _| app.settings.theme = ThemeId::Ink),
+        ("finder-ink", |app, ctx| { app.usage = None; app.run(ctx, Command::Finder); }),
         ("finder-paper", |app, _| {
             app.settings.theme = ThemeId::Paper;
             if let Some(f) = &mut app.finder { f.query = "split".into(); }

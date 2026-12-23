@@ -13,6 +13,32 @@ pub fn format(secs: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
+/// Seconds this computer's clock is ahead of UTC now.
+pub fn local_offset() -> i64 {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
+        const DAYLIGHT: u32 = 2;
+        let mut zone: TIME_ZONE_INFORMATION = std::mem::zeroed();
+        let season = if GetTimeZoneInformation(&mut zone) == DAYLIGHT { zone.DaylightBias } else { zone.StandardBias };
+        -i64::from(zone.Bias + season) * 60
+    }
+    #[cfg(unix)]
+    unsafe {
+        let now = now() as libc::time_t;
+        let mut local: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&now, &mut local);
+        local.tm_gmtoff
+    }
+}
+
+/// "Dec 23" for an ISO time.
+pub fn day_text(iso: &str) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let part = |r: std::ops::Range<usize>| iso.get(r).and_then(|t| t.parse::<usize>().ok()).unwrap_or(1);
+    format!("{} {}", MONTHS[(part(5..7) - 1).min(11)], part(8..10))
+}
+
 /// Parses `YYYY-MM-DDTHH:MM:SS[.fff](Z|±HH:MM)`; nil for anything else.
 pub fn parse(text: &str) -> Option<i64> {
     let b = text.as_bytes();

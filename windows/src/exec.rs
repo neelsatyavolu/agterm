@@ -81,7 +81,7 @@ fn context(agent: &str, batch: bool) -> launch::Context {
         memory: if want_memory { memory::project(&cwd, &paths::projects_dir(), |d| d.join(".git").exists()) } else { None },
         memory_env: Default::default(),
         configured: configured_servers(agent, &cwd),
-        computers: computers::load(&computers::file()).into_iter().map(|c| (c.name.clone(), computers::is_windows(&c))).collect(),
+        computers: computers::named(),
         batch,
     }
 }

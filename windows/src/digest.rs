@@ -26,7 +26,7 @@ fn rows(path: &Path, key: &str) -> Vec<Value> {
 }
 
 /// Entries not archived or superseded: binding, important, pins, then newest.
-fn entries(path: &Path) -> Vec<Value> {
+fn current(path: &Path) -> Vec<Value> {
     let mut list: Vec<Value> = rows(path, "entries")
         .into_iter()
         .filter(|r| r["archived"] != true && r["status"].as_str().unwrap_or("current") == "current" && !text(r, "title").is_empty())
@@ -38,11 +38,58 @@ fn entries(path: &Path) -> Vec<Value> {
     list
 }
 
+/// Handoffs with something in them, newest first.
+fn sessions(path: &Path) -> Vec<Value> {
+    let mut list: Vec<Value> = rows(path, "sessions").into_iter().filter(|r| !text(r, "summary").is_empty()).collect();
+    list.sort_by_cached_key(|r| std::cmp::Reverse(text(r, "updatedAt")));
+    list
+}
+
+/// A saved entry, whole, for the Project Memory window.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub kind: String,
+    pub title: String,
+    pub content: String,
+    pub binding: bool,
+    pub important: bool,
+    pub updated: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Handoff {
+    pub title: String,
+    pub summary: String,
+    pub updated: String,
+}
+
+fn whole(row: &Value, key: &str) -> String {
+    row[key].as_str().unwrap_or("").trim().to_string()
+}
+
+pub fn entries(dir: &Path) -> Vec<Entry> {
+    current(&dir.join("memory.json")).iter().map(|r| Entry {
+        kind: r["kind"].as_str().unwrap_or("note").into(),
+        title: text(r, "title"),
+        content: whole(r, "content"),
+        binding: r["binding"] == true,
+        important: r["important"] == true,
+        updated: r["updatedAt"].as_str().or(r["createdAt"].as_str()).unwrap_or("").into(),
+    }).collect()
+}
+
+pub fn handoffs(dir: &Path) -> Vec<Handoff> {
+    sessions(&dir.join("handoffs.json")).iter().map(|r| Handoff {
+        title: Some(text(r, "title")).filter(|t| !t.is_empty()).unwrap_or_else(|| "Session".into()),
+        summary: whole(r, "summary"),
+        updated: text(r, "updatedAt"),
+    }).collect()
+}
+
 /// The digest of the stores in `dir`; "" when there is nothing to show.
 pub fn render(dir: &Path) -> String {
-    let entries = entries(&dir.join("memory.json"));
-    let mut handoffs: Vec<Value> = rows(&dir.join("handoffs.json"), "sessions").into_iter().filter(|r| !text(r, "summary").is_empty()).collect();
-    handoffs.sort_by_cached_key(|r| std::cmp::Reverse(text(r, "updatedAt")));
+    let entries = current(&dir.join("memory.json"));
+    let handoffs = sessions(&dir.join("handoffs.json"));
     let mut lines = Vec::new();
     let mut used = 0;
     if !entries.is_empty() {

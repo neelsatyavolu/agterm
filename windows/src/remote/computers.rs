@@ -52,6 +52,11 @@ pub fn is_windows(pairing: &Pairing) -> bool {
     pairing.system == "windows"
 }
 
+/// Every paired computer's name, and whether it's a Windows PC, as agents are told of them.
+pub fn named() -> Vec<(String, bool)> {
+    load(&file()).into_iter().map(|c| (c.name.clone(), is_windows(&c))).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -13,10 +13,11 @@
 - Fixed: On Windows, Chinese, Japanese and Korean text shows instead of empty boxes.
 - Fixed: On Windows, slow touchpad scrolling moves the terminal.
 - Added: On Windows, a changes panel (Ctrl+Shift+E) with diffs, and lines changed and estimated cost in each tab.
+- Added: On Windows, a Usage window (Claude Code and Codex over the last 30 days, by day, model and project) and a Project Memory window. Open them from the command palette.
 - Added: On Windows, team sessions, project memory inside WSL tabs, and questions from your other computers to Codex and Grok tabs.
 - Added: agterm for Windows can run tasks for your other computers itself: Settings → "Let my other computers run tasks on this PC". It replaces agterm-worker.exe and keeps its pairing.
 - Fixed: Commands run on a PC with Windows PowerShell 5.1 no longer print XML (`#< CLIXML`) around errors and progress.
-- Added: Agents on a Windows PC can send builds and tests to your Mac or another PC with `agterm-remote`. Paste the other computer's pairing code in Settings → Computers. The copy is the git repo without ignored files, so Git for Windows is needed for repos.
+- Added: Agents on a Windows PC can send builds and tests to your Mac or another PC with `agterm-remote`. Paste the other computer's pairing code in Settings → Computers. It works in PowerShell, Command Prompt and WSL tabs. The copy is the git repo without ignored files, so repos outside WSL need Git for Windows.
 - Fixed: A message from another agent, or from the Chat view's message box, no longer answers a permission prompt the agent is showing. The sender is told to try again, and your draft stays in the box.
 - Fixed: agterm no longer uses a full CPU core while a forked Claude Code conversation is open in a tab. It was reading the original conversation's subagent transcripts again every few seconds.
 - Fixed: Long messages between agents no longer arrive split into pieces.

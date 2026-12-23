@@ -5,12 +5,14 @@
 
 pub mod computers;
 pub mod copy;
+pub mod place;
 
 use agterm_worker::client::{self, Call, Output};
-use agterm_worker::config::{computer_name, Pairing};
+use agterm_worker::config::Pairing;
 use computers::{has_worker, is_windows};
+use place::Place;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The command's name, a copy of agterm-exec in agterm's bin folder.
 pub const PROGRAM: &str = "agterm-remote";
@@ -137,12 +139,6 @@ fn list(paired: &[Pairing]) -> i32 {
     0
 }
 
-/// The repo around `cwd`, or `cwd` itself; None for the home folder or one above it.
-fn project(cwd: &Path, home: &Path) -> Option<PathBuf> {
-    let root = cwd.ancestors().find(|d| d.join(".git").exists()).filter(|d| !home.starts_with(d)).unwrap_or(cwd);
-    (!home.starts_with(root)).then(|| root.to_path_buf())
-}
-
 fn slashes(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
@@ -180,27 +176,26 @@ fn perform(task: &Task) -> Result<i32, (String, i32)> {
         })?,
     };
     let name = &there.name;
-    let home = agterm_worker::config::home();
-    let cwd = std::env::current_dir().map_err(|e| (e.to_string(), 2))?;
-    let folder = project(&cwd, &home).ok_or(("run it from a project folder: your home folder, or anything above it, isn't copied".to_string(), 2))?;
+    let here = Place::here().map_err(|e| (e.to_string(), 2))?;
+    let folder = here.project().ok_or(("run it from a project folder: your home folder, or anything above it, isn't copied".to_string(), 2))?;
     let failed = |what: String| move |e: String| (format!("{what}: {e}"), UNREACHABLE);
     let (remote_home, _) = describe(there).map_err(failed(format!("can't reach {name}")))?;
-    let remote = remote_folder(&folder, &home, &remote_home, &computer_name());
+    let remote = remote_folder(&folder, &here.home, &remote_home, &here.client());
     let _lock = lock(&remote, name);
     let started = crate::iso::now() as u64;
     if !task.no_sync {
         note(&format!("copying {} to {name}…", folder.display()));
-        copy::push(&folder, there, &remote).map_err(failed(format!("copying to {name} failed")))?;
+        copy::push(&here, &folder, there, &remote).map_err(failed(format!("copying to {name} failed")))?;
     }
     let before = if task.back { copy::before(there, &remote).map_err(failed(format!("listing files on {name} failed")))? } else { Default::default() };
-    let inside = cwd.strip_prefix(&folder).map(slashes).unwrap_or_default();
+    let inside = here.cwd.strip_prefix(&folder).map(slashes).unwrap_or_default();
     let remote_cwd = if inside.is_empty() { remote.clone() } else { format!("{remote}/{inside}") };
     note(&format!("running on {name} in {remote_cwd}"));
     let status = stream(there, &remote_cwd, &command_line(&task.command, is_windows(there))).map_err(failed(name.clone()))?;
     if !task.back {
         return Ok(status);
     }
-    match copy::pull(there, &remote, &folder, &before, started) {
+    match copy::pull(there, &remote, &here.reach(&folder), &before, started) {
         Ok((count, kept)) => {
             let kept = if kept > 0 { format!(" (kept {kept} you changed here meanwhile)") } else { String::new() };
             note(&format!("copied {count} changed file(s) back from {name}{kept}"));
@@ -250,8 +245,5 @@ mod tests {
         let home = Path::new("/Users/me");
         assert_eq!(remote_folder(Path::new("/Users/me/code/shop"), home, "C:/Users/you", "My PC"), "C:/Users/you/agterm-tasks/My-PC/code/shop");
         assert_eq!(remote_folder(Path::new("/work/shop"), home, "/Users/you", "pc"), "/Users/you/agterm-tasks/pc/root/work/shop");
-        assert_eq!(project(Path::new("/Users/me"), home), None);
-        assert_eq!(project(Path::new("/Users"), home), None);
-        assert_eq!(project(Path::new("/Users/me/none"), home), Some("/Users/me/none".into()));
     }
 }

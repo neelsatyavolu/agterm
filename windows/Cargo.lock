@@ -39,6 +39,7 @@ dependencies = [
  "interprocess",
  "keyring",
  "libc",
+ "memchr",
  "open",
  "portable-pty",
  "pulldown-cmark",

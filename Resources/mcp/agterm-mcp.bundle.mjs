@@ -42692,9 +42692,10 @@ ${tail(text)}`, { ...about, text: tail(text) });
     );
   }
 }
-function runRemote(args, { cwd, signal, command = "agterm-remote", spawnImpl = spawn2 }) {
+function runRemote(args, { cwd, signal, env = process.env, command = env.AGTERM_REMOTE || "agterm-remote", spawnImpl = spawn2 }) {
   return new Promise((resolve2, reject) => {
-    const child = spawnImpl(command, args, { cwd, signal, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    const place = env.AGTERM_WSL ? { env: { ...env, ...cwd && { AGTERM_WSL_CWD: cwd } } } : { cwd };
+    const child = spawnImpl(command, args, { ...place, signal, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     let output2 = "";
     const add = (chunk) => {
       output2 += chunk;

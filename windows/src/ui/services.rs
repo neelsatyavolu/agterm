@@ -16,8 +16,8 @@ use crate::teams::machines::Machines;
 use crate::teams::sessions::TeamSessions;
 use crate::update::Updater;
 use crate::wsl::scripts::{self, WindowsServer};
-use crate::{answer, node, paths, rpc};
-use std::path::PathBuf;
+use crate::{answer, node, paths, remote, rpc};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub struct Services {
@@ -53,6 +53,24 @@ impl Services {
     }
 }
 
+/// The WSL scripts, which name the paired computers: again whenever those change.
+pub fn write_wsl(setup: &TabSetup) -> Result<(), String> {
+    let remote = setup.bin.join(format!("{}{}", remote::PROGRAM, std::env::consts::EXE_SUFFIX));
+    let server = match (&setup.node, paths::mcp_bundle()) {
+        (Some(n), Some(b)) => paths::to_wsl_path(Path::new(n)).map(|wsl_node| WindowsServer {
+            node: wsl_node,
+            bundle: b.to_string_lossy().into_owned(),
+            socket: setup.socket.clone(),
+            projects: Some(paths::projects_dir().to_string_lossy().into_owned()),
+            remote: remote.to_string_lossy().into_owned(),
+            computers: remote::computers::named(),
+        }),
+        _ => None,
+    };
+    scripts::write_all(&setup.wsl_dir, server.as_ref(), paths::to_wsl_path(&remote).as_deref())
+        .map_err(|e| format!("Couldn't write the WSL scripts in {}: {e}", setup.wsl_dir.display()))
+}
+
 pub fn start(repaint: Arc<dyn Fn() + Send + Sync>, settings: &Settings, profiles: &[Profile]) -> Services {
     let mut problems = Vec::new();
     let node = node::find_node();
@@ -67,18 +85,7 @@ pub fn start(repaint: Arc<dyn Fn() + Send + Sync>, settings: &Settings, profiles
         None => problems.push("agterm-exec is missing from agterm's folder, so agents don't get agterm's tools.".into()),
     }
     if profiles.iter().any(|p| p.wsl_distro().is_some()) {
-        let server = match (&node, &bundle) {
-            (Some(n), Some(b)) => paths::to_wsl_path(n).map(|wsl_node| WindowsServer {
-                node: wsl_node,
-                bundle: b.to_string_lossy().into_owned(),
-                socket: setup.socket.clone(),
-                projects: Some(paths::projects_dir().to_string_lossy().into_owned()),
-            }),
-            _ => None,
-        };
-        if let Err(e) = scripts::write_all(&setup.wsl_dir, server.as_ref()) {
-            problems.push(format!("Couldn't write the WSL scripts in {}: {e}", setup.wsl_dir.display()));
-        }
+        problems.extend(write_wsl(&setup).err());
     }
     let hub = Hub::new();
     hub.set_waker(repaint.clone());

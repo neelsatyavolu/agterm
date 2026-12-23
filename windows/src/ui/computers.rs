@@ -11,17 +11,24 @@ pub struct Computers {
     list: Vec<Pairing>,
     code: String,
     error: Option<String>,
+    /// Added to or removed from since `take_changed`.
+    changed: bool,
 }
 
 impl Computers {
     pub fn load(file: PathBuf) -> Computers {
-        Computers { list: computers::load(&file), file, code: String::new(), error: None }
+        Computers { list: computers::load(&file), file, code: String::new(), error: None, changed: false }
+    }
+
+    pub fn take_changed(&mut self) -> bool {
+        std::mem::take(&mut self.changed)
     }
 
     fn apply(&mut self, result: Result<Vec<Pairing>, String>) {
         match result {
             Ok(list) => {
                 self.list = list;
+                self.changed = true;
                 self.code.clear();
                 self.error = None;
             }

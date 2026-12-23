@@ -2,13 +2,15 @@
 
 use super::app::App;
 use super::finder::{Finder, Item};
+use super::memory_view::{self, MemoryView};
+use super::usage_view::{Outcome, UsageView};
 use super::keys::{Command, ScrollBy};
 use super::search::Search;
 use super::tab::{resume_line, Tab};
 use crate::panes::{self, Axis, Direction, Node};
 use crate::persist::{SavedTab, DEFAULT_FONT_SIZE, MAX_FONT_SIZE, MIN_FONT_SIZE};
 use crate::profiles::Profile;
-use crate::theme::ThemeId;
+use crate::theme::{palette, ThemeId};
 use alacritty_terminal::grid::Scroll;
 
 /// How many closed tabs can be reopened, as in the Mac app.
@@ -53,8 +55,46 @@ impl App {
                 self.end_tabs = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
+            Command::Memory => self.open_memory(),
+            Command::Usage => self.open_usage(),
             Command::Settings => self.settings_open = !self.settings_open,
             Command::NextTab | Command::PrevTab | Command::MoveTab(_) => {}
+        }
+    }
+
+    fn open_memory(&mut self) {
+        let project = self.tabs.get(self.selected).and_then(|t| {
+            memory_view::project_of(t.cwd.as_deref()?, t.profile.wsl_distro(), &crate::paths::projects_dir())
+        });
+        (self.memory, self.usage) = (Some(MemoryView::of(project)), None);
+    }
+
+    fn open_usage(&mut self) {
+        (self.memory, self.usage) = (None, Some(UsageView { period: 7 }));
+        self.read_usage();
+    }
+
+    /// Your own conversations, and those in the WSL distros that are running for a tab.
+    fn read_usage(&self) {
+        let mut homes = vec![crate::claude::home()];
+        for tab in self.tabs.iter().filter(|t| t.profile.wsl_distro().is_some()) {
+            if !tab.home.as_os_str().is_empty() && !homes.contains(&tab.home) {
+                homes.push(tab.home.clone());
+            }
+        }
+        self.scanner.start(homes, self.repaint.clone());
+    }
+
+    /// The Project Memory and Usage windows.
+    pub(crate) fn sheets(&mut self, ctx: &egui::Context) {
+        let p = palette(self.settings.theme);
+        if self.memory.as_mut().is_some_and(|view| !view.show(ctx, p)) {
+            self.memory = None;
+        }
+        match self.usage.as_mut().map(|view| view.show(ctx, p, &self.scanner)) {
+            Some(Outcome::Closed) => self.usage = None,
+            Some(Outcome::ReadAgain) => self.read_usage(),
+            Some(Outcome::Open) | None => {}
         }
     }
 
@@ -264,6 +304,8 @@ impl App {
             item("Split down", "Alt+Shift+-", Command::Split(Axis::Rows)),
             item("Find in this tab", "Ctrl+Shift+F", Command::Find),
             item(if self.settings.show_changes { "Hide changes" } else { "Show changes" }, "Ctrl+Shift+E", Command::Changes),
+            item("Project memory", "this repo", Command::Memory),
+            item("Usage", "last 30 days", Command::Usage),
             item("Settings", "Ctrl+,", Command::Settings),
             item(if self.settings.theme == ThemeId::Ink { "Use the light theme (Paper)" } else { "Use the dark theme (Ink)" }, "theme", Command::SwitchTheme),
             item("Check for updates", "", Command::CheckForUpdates),

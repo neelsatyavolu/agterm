@@ -9,7 +9,15 @@ use crate::mcp;
 use std::path::Path;
 
 /// Replaced in the wrapper's arguments by the variable of the same name.
-const PLACEHOLDERS: [(&str, &str); 2] = [("@AGTERM_TAB_ID@", "\"$AGTERM_TAB_ID\""), ("@AGTERM_REPO@", "\"$AGTERM_REPO\"")];
+const PLACEHOLDERS: [(&str, &str); 5] = [
+    ("@AGTERM_TAB_ID@", "\"$AGTERM_TAB_ID\""),
+    ("@AGTERM_REPO@", "\"$AGTERM_REPO\""),
+    ("@AGTERM_WSL@", "\"$WSL_DISTRO_NAME\""),
+    ("@AGTERM_WSL_CWD@", "\"$PWD\""),
+    ("@AGTERM_WSL_HOME@", "\"$HOME\""),
+];
+/// What tells the Windows `agterm-remote` which distro and folder it was run in.
+const REMOTE_WSLENV: &str = "AGTERM_WSL/w:AGTERM_WSL_CWD/w:AGTERM_WSL_HOME/w:AGTERM_STATE_DIR/w";
 const HEADER: &str = "# Added by agterm for Windows. Rewritten each time agterm starts.\n";
 
 pub const START: &str = r#"# Added by agterm for Windows. Starts your login shell with agterm's agent wrappers first on PATH.
@@ -70,6 +78,9 @@ pub struct WindowsServer {
     pub socket: String,
     /// Where project memory is kept (a Windows path); None with memory off.
     pub projects: Option<String>,
+    /// `agterm-remote.exe`, a Windows path, and the paired computers it reaches (name, Windows PC).
+    pub remote: String,
+    pub computers: Vec<(String, bool)>,
 }
 
 /// The wrapper for `agent`: finds the real CLI on PATH past this folder, then runs it with
@@ -95,6 +106,16 @@ pub fn agent_wrapper(agent: &str, server: Option<&WindowsServer>) -> String {
         memory_env.insert("AGTERM_REPO".to_string(), PLACEHOLDERS[1].0.to_string());
         wslenv += ":AGTERM_PROJECTS_DIR/w:AGTERM_REPO/w";
     }
+    if !server.computers.is_empty() {
+        for name in ["AGTERM_WSL", "AGTERM_WSL_CWD", "AGTERM_WSL_HOME"] {
+            memory_env.insert(name.to_string(), format!("@{name}@"));
+        }
+        memory_env.insert("AGTERM_REMOTE".to_string(), server.remote.clone());
+        if let Ok(dir) = std::env::var("AGTERM_STATE_DIR") {
+            memory_env.insert("AGTERM_STATE_DIR".to_string(), dir);
+        }
+        wslenv += &format!(":AGTERM_COMPUTERS/w:AGTERM_REMOTE/w:{REMOTE_WSLENV}");
+    }
     memory_env.insert("WSLENV".to_string(), wslenv);
     let ctx = Context {
         tab_id: PLACEHOLDERS[0].0.into(),
@@ -102,6 +123,7 @@ pub fn agent_wrapper(agent: &str, server: Option<&WindowsServer>) -> String {
         node: Some(server.node.clone()),
         bundle: Some(server.bundle.clone()),
         memory_env,
+        computers: server.computers.clone(),
         ..Default::default()
     };
     match launch::plan(agent, &[], &ctx, |_| None) {
@@ -116,8 +138,29 @@ pub fn agent_wrapper(agent: &str, server: Option<&WindowsServer>) -> String {
     }
 }
 
+/// `agterm-remote` in a distro: the Windows program at `exe` (as WSL reaches it), told where it was run.
+pub fn remote_script(exe: &str) -> String {
+    let state = std::env::var("AGTERM_STATE_DIR").map(|dir| format!("export AGTERM_STATE_DIR={}\n", sh_word(&dir))).unwrap_or_default();
+    format!(
+        "#!/bin/sh\n# Added by agterm for Windows: runs commands on the computers paired in Settings.\n\
+         export AGTERM_WSL=\"$WSL_DISTRO_NAME\" AGTERM_WSL_CWD=\"$PWD\" AGTERM_WSL_HOME=\"$HOME\"\n{state}\
+         export WSLENV=\"{REMOTE_WSLENV}${{WSLENV:+:$WSLENV}}\"\nexec {} \"$@\"\n",
+        sh_word(exe)
+    )
+}
+
+fn write_program(file: &Path, body: String) -> std::io::Result<()> {
+    std::fs::write(file, body)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
+}
+
 /// Writes every file into `dir` (LF line endings; wrappers executable where that means anything).
-pub fn write_all(dir: &Path, server: Option<&WindowsServer>) -> std::io::Result<()> {
+pub fn write_all(dir: &Path, server: Option<&WindowsServer>, remote: Option<&str>) -> std::io::Result<()> {
     std::fs::create_dir_all(dir.join("bin"))?;
     std::fs::create_dir_all(dir.join("zsh"))?;
     std::fs::write(dir.join("start.sh"), START)?;
@@ -125,15 +168,13 @@ pub fn write_all(dir: &Path, server: Option<&WindowsServer>) -> std::io::Result<
     for (name, body) in zsh_files() {
         std::fs::write(dir.join("zsh").join(name), body)?;
     }
+    if let Some(exe) = remote {
+        write_program(&dir.join("bin").join(crate::remote::PROGRAM), remote_script(exe))?;
+    }
     for agent in mcp::SUPPORTED {
         for command in crate::agents::named(agent).map(|k| k.commands).unwrap_or(&[]) {
             let file = dir.join("bin").join(command);
-            std::fs::write(&file, agent_wrapper(agent, server).replace(&format!("command -v {agent}"), &format!("command -v {command}")))?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755))?;
-            }
+            write_program(&file, agent_wrapper(agent, server).replace(&format!("command -v {agent}"), &format!("command -v {command}")))?;
         }
     }
     Ok(())
@@ -149,6 +190,8 @@ mod tests {
             bundle: r"C:\Users\me\agterm\mcp\agterm-mcp.bundle.mjs".into(),
             socket: r"\\.\pipe\agterm-team-me".into(),
             projects: Some(r"C:\Users\me\AppData\Roaming\agterm\projects".into()),
+            remote: r"C:\Users\me\agterm\bin\agterm-remote.exe".into(),
+            computers: Vec::new(),
         }
     }
 
@@ -171,6 +214,16 @@ mod tests {
     }
 
     #[test]
+    fn paired_computers_reach_wsl_agents_and_shells() {
+        assert!(!agent_wrapper("claude", Some(&server())).contains("AGTERM_COMPUTERS"));
+        let script = agent_wrapper("claude", Some(&WindowsServer { computers: vec![("Studio".into(), false)], ..server() }));
+        assert!(script.contains(r#""AGTERM_WSL_CWD":"'"$PWD"'""#) && script.contains(r#""AGTERM_COMPUTERS":"1""#));
+        assert!(script.contains("AGTERM_WSL_CWD/w") && script.contains("\"Studio\" (Mac)"));
+        let run = remote_script("/mnt/c/Users/me/agterm/bin/agterm-remote.exe");
+        assert!(run.contains("AGTERM_WSL_CWD=\"$PWD\"") && run.ends_with("exec '/mnt/c/Users/me/agterm/bin/agterm-remote.exe' \"$@\"\n"));
+    }
+
+    #[test]
     fn without_node_the_wrapper_runs_the_agent_unchanged() {
         assert!(agent_wrapper("codex", None).ends_with("exec \"$real\" \"$@\"\n"));
         let oc = agent_wrapper("opencode", Some(&server()));
@@ -180,7 +233,8 @@ mod tests {
     #[test]
     fn writes_every_file() {
         let dir = tempfile::tempdir().unwrap();
-        write_all(dir.path(), None).unwrap();
+        write_all(dir.path(), None, Some("/mnt/c/a.exe")).unwrap();
+        assert!(dir.path().join("bin/agterm-remote").exists());
         assert!(dir.path().join("start.sh").exists());
         assert!(dir.path().join("zsh/.zshrc").exists());
         assert!(std::fs::read_to_string(dir.path().join("bin/kilocode")).unwrap().contains("command -v kilocode"));

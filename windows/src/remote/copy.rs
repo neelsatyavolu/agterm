@@ -2,13 +2,12 @@
 //! differ, as a tar. A PC lists, unpacks and packs with agterm-worker; a Mac with find and tar.
 
 use super::computers::has_worker;
-use crate::node;
+use super::place::Place;
 use agterm_worker::client::{self, Call, Output};
 use agterm_worker::{config::Pairing, files};
 use std::collections::{BTreeMap, HashSet};
 use std::io::{Read, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 /// Rebuildable folders, never copied (the Mac app's `CloudMovePlan.excluded`).
 const EXCLUDED: [&str; 10] = ["node_modules", ".build", "target", ".venv", "DerivedData", ".next", ".turbo", ".nuxt", ".svelte-kit", "__pycache__"];
@@ -50,17 +49,6 @@ fn list_there(to: &Pairing, remote: &str) -> Result<Manifest, String> {
     Ok(parse(&out, if has_worker(to) { 0 } else { b'\n' }))
 }
 
-/// Runs git in `folder`; None when git can't be started.
-fn git(folder: &Path, args: &[&str], input: Vec<u8>) -> Option<(bool, Vec<u8>)> {
-    let mut child = node::hidden(&mut Command::new("git")).arg("-C").arg(folder).args(args)
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
-    let mut feed = child.stdin.take()?;
-    let writing = std::thread::spawn(move || feed.write_all(&input));
-    let out = child.wait_with_output().ok()?;
-    let _ = writing.join();
-    Some((out.status.success(), out.stdout))
-}
-
 fn names(list: &[u8]) -> impl Iterator<Item = String> + '_ {
     list.split(|b| *b == 0).filter(|n| !n.is_empty()).map(|n| String::from_utf8_lossy(n).into_owned())
 }
@@ -71,23 +59,27 @@ fn path_list<'a>(paths: impl IntoIterator<Item = &'a String>) -> Vec<u8> {
 
 /// What goes there: a repo's files that git doesn't ignore plus `.git`, or a whole folder; never
 /// the rebuildable folders.
-pub fn list_here(folder: &Path) -> Result<Manifest, String> {
+pub fn list_here(place: &Place, folder: &Path) -> Result<Manifest, String> {
     let mut data = Vec::new();
-    files::manifest(folder, &words(&EXCLUDED), &mut data).map_err(|e| format!("couldn't read {}: {e}", folder.display()))?;
+    let there = place.reach(folder);
+    files::manifest(&there, &words(&EXCLUDED), &mut data).map_err(|e| format!("couldn't read {}: {e}", folder.display()))?;
     let all = parse(&data, 0);
-    if !folder.join(".git").exists() {
+    if !there.join(".git").exists() {
         return Ok(all);
     }
     // Without git's word on it, ignored files such as .env would go too.
-    let cant = "git is needed to leave out the files it ignores, and it isn't working here; install Git for Windows";
-    let (true, listed) = git(folder, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"], Vec::new()).ok_or(cant)? else { return Err(cant.into()) };
+    let cant = match place.distro {
+        Some(_) => "git is needed to leave out the files it ignores, and it isn't working in this distro",
+        None => "git is needed to leave out the files it ignores, and it isn't working here; install Git for Windows",
+    };
+    let (true, listed) = place.git(folder, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"], Vec::new()).ok_or(cant)? else { return Err(cant.into()) };
     let wanted: HashSet<String> = names(&listed).collect();
     Ok(all.into_iter().filter(|(path, _)| path.starts_with(".git/") || wanted.contains(path)).collect())
 }
 
 /// Files git has as executable: Windows doesn't keep that, and a Mac needs it to run them.
-fn executables(folder: &Path) -> HashSet<String> {
-    let listed = git(folder, &["ls-files", "-s", "-z"], Vec::new()).map(|(_, out)| out).unwrap_or_default();
+fn executables(place: &Place, folder: &Path) -> HashSet<String> {
+    let listed = place.git(folder, &["ls-files", "-s", "-z"], Vec::new()).map(|(_, out)| out).unwrap_or_default();
     names(&listed).filter_map(|line| line.strip_prefix("100755 ")?.split_once('\t').map(|(_, path)| path.to_string())).collect()
 }
 
@@ -120,11 +112,11 @@ fn quiet(errors: &mut Vec<u8>) -> impl FnMut(Output) -> std::io::Result<()> + '_
 
 /// Makes `remote` the same as `folder`. What's ignored on this side stays there: what that
 /// computer installed or built is kept for the next run.
-pub fn push(folder: &Path, to: &Pairing, remote: &str) -> Result<(), String> {
-    let (here, there) = (list_here(folder)?, list_there(to, remote)?);
+pub fn push(place: &Place, folder: &Path, to: &Pairing, remote: &str) -> Result<(), String> {
+    let (here, there) = (list_here(place, folder)?, list_there(to, remote)?);
     let extra: Vec<&String> = there.keys().filter(|p| !here.contains_key(*p)).collect();
     if !extra.is_empty() {
-        let ignored: HashSet<String> = git(folder, &["check-ignore", "-z", "--stdin"], path_list(extra.iter().copied()))
+        let ignored: HashSet<String> = place.git(folder, &["check-ignore", "-z", "--stdin"], path_list(extra.iter().copied()))
             .map(|(_, out)| names(&out).collect()).unwrap_or_default();
         let gone = path_list(extra.into_iter().filter(|p| !ignored.contains(*p)));
         let argv = if has_worker(to) { words(&["agterm-worker", "delete", remote]) } else { sh(r#"cd "$1" && xargs -0 rm -f --"#, remote) };
@@ -140,13 +132,14 @@ pub fn push(folder: &Path, to: &Pairing, remote: &str) -> Result<(), String> {
         return Ok(());
     }
     let argv = if has_worker(to) { words(&["agterm-worker", "receive", remote]) } else { sh(r#"mkdir -p "$1" && exec tar -x -f - -C "$1""#, remote) };
-    let executable = executables(folder);
+    let executable = executables(place, folder);
+    let source = place.reach(folder);
     let mut errors = Vec::new();
     let status = {
         let call = Call::start(to, &argv, quiet(&mut errors))?;
         let mut tar = tar::Builder::new(call);
         for path in send {
-            append(&mut tar, folder, path, executable.contains(path)).map_err(|e| format!("{path}: {e}"))?;
+            append(&mut tar, &source, path, executable.contains(path)).map_err(|e| format!("{path}: {e}"))?;
         }
         tar.into_inner().map_err(|e| e.to_string())?.finish()?
     };
@@ -217,10 +210,11 @@ mod tests {
         for path in ["a.txt", ".env", "node_modules/x.js", "src/b.rs"] {
             write(path);
         }
-        assert_eq!(list_here(dir.path()).unwrap().keys().collect::<Vec<_>>(), [".env", "a.txt", "src/b.rs"]);
-        assert!(git(dir.path(), &["init", "-q"], vec![]).unwrap().0);
+        let here = Place { cwd: dir.path().into(), home: "/nobody".into(), distro: None };
+        assert_eq!(list_here(&here, dir.path()).unwrap().keys().collect::<Vec<_>>(), [".env", "a.txt", "src/b.rs"]);
+        assert!(here.git(dir.path(), &["init", "-q"], vec![]).unwrap().0);
         std::fs::write(dir.path().join(".gitignore"), ".env\n").unwrap();
-        let sent = list_here(dir.path()).unwrap();
+        let sent = list_here(&here, dir.path()).unwrap();
         assert!(!sent.contains_key(".env") && sent.contains_key("src/b.rs") && sent.contains_key(".git/HEAD"));
     }
 }

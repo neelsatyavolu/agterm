@@ -18,14 +18,19 @@ pub fn project(cwd: &Path, projects_dir: &Path, is_repo_root: impl Fn(&Path) -> 
     let mut dir = cwd.to_path_buf();
     loop {
         if is_repo_root(&dir) {
-            let digest = Sha256::digest(dir.to_string_lossy().as_bytes());
-            let id = format!("agterm-{}", digest.iter().take(8).map(|b| format!("{b:02x}")).collect::<String>());
-            return Some(Project { data_dir: projects_dir.join(&id), id, repo: dir });
+            return Some(named(&dir.to_string_lossy(), projects_dir));
         }
         if !dir.pop() {
             return None;
         }
     }
+}
+
+/// The project of the repo agents know by `name`: its path, with the distro in front in WSL.
+pub fn named(name: &str, projects_dir: &Path) -> Project {
+    let digest = Sha256::digest(name.as_bytes());
+    let id = format!("agterm-{}", digest.iter().take(8).map(|b| format!("{b:02x}")).collect::<String>());
+    Project { data_dir: projects_dir.join(&id), id, repo: name.into() }
 }
 
 impl Project {
