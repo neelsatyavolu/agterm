@@ -8,6 +8,8 @@ extension SelfTest {
     /// message with its box empty, then one over a two-line draft while more is being typed. Uses
     /// each agent's account for two one-word turns in `AGTERM_CHAT_LIVE_DIR` (default: the current folder).
     static func deliverLiveCheck(_ controller: MainWindowController, agents names: String) {
+        // Keep what was reported when a run is cut short.
+        setbuf(stdout, nil)
         let agents = names.split(separator: ",").map(String.init)
         let dir = ProcessInfo.processInfo.environment["AGTERM_CHAT_LIVE_DIR"] ?? FileManager.default.currentDirectoryPath
         let commands = ["claude": "command claude --no-chrome --model haiku",
@@ -54,7 +56,7 @@ extension SelfTest {
             report("starts with an empty box", false)
             return false
         }
-        let first = await deliver("First message:\nreply with only the word ok, no tools")
+        let first = await deliver("First message:\nreply with only the word ok, no tools, don't read @README.md")
         let sent = await until(3) { tab.inputBox() == .empty && tab.screenText().contains("First message:") }
         report("message to an empty box", first == .delivered && sent)
         try? await Task.sleep(for: .seconds(8))

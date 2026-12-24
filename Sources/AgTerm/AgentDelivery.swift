@@ -40,7 +40,7 @@ struct AgentDelivery {
         }
         guard stillThere() else { return .exited }
         // As one paste where the agent takes them: a long message otherwise reaches it in pieces.
-        tab.view.sendPastHold("\u{15}" + DropText.wrap(text, bracketed: tab.view.getTerminal().bracketedPasteMode))
+        tab.view.sendPastHold("\u{15}" + DropText.wrap(ChatInput.closingList(text), bracketed: tab.view.getTerminal().bracketedPasteMode))
         await pause(0.3)
         guard stillThere() else {
             tab.view.sendPastHold("\u{15}")
@@ -48,6 +48,8 @@ struct AgentDelivery {
         }
         guard !tab.isAsking else { return .asking }
         tab.view.sendPastHold("\r")
+        // Claude Code and Grok put your draft back themselves, so what's in their box then is yours.
+        if draft?.bringBack.isEmpty != true { await pressEnterUntilSent() }
         if let draft {
             await pause(0.3)
             for key in draft.bringBack where stillThere() && !tab.isAsking {
@@ -56,6 +58,16 @@ struct AgentDelivery {
             }
         }
         return .delivered
+    }
+
+    /// An agent can take Enter as part of the text or for a list it has open, leaving the message
+    /// in its box. On an empty box Enter does nothing.
+    private func pressEnterUntilSent() async {
+        for _ in 0..<2 {
+            await pause(0.5)
+            guard tab.inputBox() == .draft, stillThere(), !tab.isAsking else { return }
+            tab.view.sendPastHold("\r")
+        }
     }
 
     private func becomesEmpty() async -> Bool {

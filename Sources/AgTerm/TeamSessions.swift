@@ -199,7 +199,7 @@ final class TeamSessions: ObservableObject {
     static let askingNote = "That agent is asking its user something, so the message wasn't delivered. Try again once they've answered."
     static let writingNote = "That agent's user is in the middle of writing to it, so the message wasn't delivered. Try again in a few minutes."
     /// The longest one message takes to type, with your draft put away and brought back.
-    private static let typingTakes: TimeInterval = 2.5
+    private static let typingTakes: TimeInterval = 3.5
 
     func deliver(_ text: String, to tab: TerminalSession, allowed: @escaping () -> Bool,
                  finish: @escaping (Result<String, Error>) -> Void) {

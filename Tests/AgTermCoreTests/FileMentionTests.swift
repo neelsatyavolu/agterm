@@ -69,6 +69,10 @@ final class FileMentionTests: XCTestCase {
         XCTAssertEqual(ChatInput.typing("see", images: ["/t/a.png"], bracketedPaste: false), "\u{15}/t/a.png see")
         XCTAssertEqual(ChatInput.typing("explain @main.swift", bracketedPaste: false), "\u{15}explain @main.swift ")
         XCTAssertEqual(ChatInput.typing("a\nread @x", bracketedPaste: true), "\u{15}" + paste("a\nread @x "))
+        XCTAssertEqual(ChatInput.typing("use $perch", bracketedPaste: false), "\u{15}use $perch ")
+        let long = String(repeating: "word ", count: 200) + "end"
+        XCTAssertEqual(ChatInput.typing(long, bracketedPaste: true), "\u{15}" + paste(long))
+        XCTAssertEqual(ChatInput.closingList("see @a "), "see @a ")
         XCTAssertEqual(ChatInput.typing("mail me@home.com", bracketedPaste: false), "\u{15}mail me@home.com")
     }
 }

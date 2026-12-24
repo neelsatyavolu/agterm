@@ -126,8 +126,10 @@ extension TeamSessions {
             guard let key = AgtermMCP.key(name) else { throw LineRPCServer.Failure("Unknown key \(name).") }
             tab.view.send(txt: key)
         } else if let text = params["text"] as? String, !text.isEmpty {
-            tab.view.send(txt: DropText.wrap(text, bracketed: tab.view.getTerminal().bracketedPasteMode))
-            if params["enter"] as? Bool ?? true {
+            let enter = params["enter"] as? Bool ?? true
+            let typed = enter && tab.agentName != nil ? ChatInput.closingList(text) : text
+            tab.view.send(txt: DropText.wrap(typed, bracketed: tab.view.getTerminal().bracketedPasteMode))
+            if enter {
                 // Apart from the text, so an agent takes it as Enter rather than part of the paste.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { tab.view.send(txt: "\r") }
             }

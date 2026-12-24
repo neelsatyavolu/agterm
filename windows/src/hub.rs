@@ -44,7 +44,7 @@ pub type Reply = SyncSender<Result<String, String>>;
 const ASKING: &str = "That agent is asking its user something, so the message wasn't delivered. Try again once they've answered.";
 const WRITING: &str = "That agent's user is in the middle of writing to it, so the message wasn't delivered. Try again in a few minutes.";
 /// The longest one message takes to type, with your draft put away and brought back.
-const TYPING_TAKES: Duration = Duration::from_millis(2500);
+const TYPING_TAKES: Duration = Duration::from_millis(3500);
 
 fn pause(ms: u64) {
     std::thread::sleep(Duration::from_millis(ms));
@@ -178,15 +178,14 @@ impl Hub {
     /// only while the same agent is still there, so it can never land at a shell prompt. What you
     /// were writing there is put away first and comes back after. Blocks.
     pub fn deliver(&self, tab_id: &str, text: &str) -> Result<(), String> {
-        self.enter(tab_id, text, paste_bytes)
+        self.enter(tab_id, text, |text, bracketed| paste_bytes(&closing_list(text), bracketed))
     }
 
     /// Your message from the chat. One line is typed, not pasted, so `/model` still works as a command.
     pub fn say(&self, tab_id: &str, text: &str) -> Result<(), String> {
         self.enter(tab_id, text, |text, bracketed| {
-            // Enter after a file's name would pick it from the agent's list instead of sending.
-            let end = if text.split_whitespace().last().is_some_and(|w| w.starts_with('@')) { " " } else { "" };
-            if text.contains('\n') { paste_bytes(&format!("{text}{end}"), bracketed) } else { format!("{text}{end}").into_bytes() }
+            let text = closing_list(text);
+            if text.contains('\n') || text.chars().count() > LONGEST_TYPED { paste_bytes(&text, bracketed) } else { text.into_bytes() }
         })
     }
 
@@ -217,21 +216,33 @@ impl Hub {
     }
 }
 
+/// Codex takes longer text typed key by key for a paste, and the Enter after it for part of that
+/// paste, so the message stays in its box.
+const LONGEST_TYPED: usize = 500;
+
+/// A `@path` or `$skill` at the end would leave the agent's list open, and Enter would pick from
+/// it instead of sending; a space after it closes the list.
+pub fn closing_list(text: &str) -> String {
+    let open = !text.ends_with(char::is_whitespace) && text.split_whitespace().last().is_some_and(|w| w.starts_with(['@', '$']));
+    format!("{text}{}", if open { " " } else { "" })
+}
+
 /// `Err(None)`: the agent has exited.
 fn type_past_draft(link: &Link, agent: &str, message: &[u8], still_there: &dyn Fn() -> bool) -> Result<(), Option<String>> {
     // What you typed just before is still on its way to the screen.
     pause(150);
     let mut bring_back: &[&[u8]] = &[];
+    let mut put_away = false;
     let screen = (link.screen)();
     match screen.input_box() {
         InputBox::Empty | InputBox::Unknown => {}
         InputBox::CutOff => return Err(Some(WRITING.into())),
         InputBox::Draft => {
-            let (put_away, back) = draft::keys(agent).filter(|_| !screen.has_stash()).ok_or(Some(WRITING.to_string()))?;
+            let (clear, back) = draft::keys(agent).filter(|_| !screen.has_stash()).ok_or(Some(WRITING.to_string()))?;
             if !still_there() {
                 return Err(None);
             }
-            (link.write)(put_away.to_vec());
+            (link.write)(clear.to_vec());
             let emptied = (0..10).any(|_| {
                 pause(100);
                 (link.screen)().input_box() == InputBox::Empty
@@ -240,6 +251,7 @@ fn type_past_draft(link: &Link, agent: &str, message: &[u8], still_there: &dyn F
                 return Err(Some(WRITING.into()));
             }
             bring_back = back;
+            put_away = true;
         }
     }
     if !still_there() {
@@ -255,6 +267,17 @@ fn type_past_draft(link: &Link, agent: &str, message: &[u8], still_there: &dyn F
         return Err(Some(ASKING.into()));
     }
     (link.write)(b"\r".to_vec());
+    // Claude Code and Grok put your draft back themselves, so what's in their box then is yours.
+    let yours = put_away && bring_back.is_empty();
+    // An agent can take Enter as part of the text or for a list it has open, leaving the message
+    // in its box. On an empty box Enter does nothing.
+    for _ in 0..2 {
+        pause(500);
+        if yours || (link.screen)().input_box() != InputBox::Draft || !still_there() || (link.asking)() {
+            break;
+        }
+        (link.write)(b"\r".to_vec());
+    }
     // Also gives an agent that restores the draft itself time to, before your keys follow.
     pause(300);
     for key in bring_back {
@@ -314,6 +337,37 @@ mod tests {
         hub.deliver("a", "x").unwrap();
         hub.update(vec![tab("a", None, &[])], HashMap::new());
         assert_eq!(hub.deliver("a", "x").unwrap_err(), "That tab's agent has exited.");
+    }
+
+    #[test]
+    fn an_open_list_is_closed() {
+        assert_eq!(closing_list("use $perch"), "use $perch ");
+        assert_eq!(closing_list("see @src/a.rs"), "see @src/a.rs ");
+        assert_eq!(closing_list("mail me@home.com"), "mail me@home.com");
+        assert_eq!(closing_list("see @a "), "see @a ");
+    }
+
+    /// An agent that takes the first Enter for something else gets another.
+    #[test]
+    fn enter_is_pressed_again_while_the_message_waits() {
+        let hub = Hub::new();
+        let typed = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let (sink, seen) = (typed.clone(), typed.clone());
+        let link = Link {
+            write: Arc::new(move |b| sink.lock().unwrap().extend(b)),
+            read: Arc::new(|_| String::new()),
+            bracketed: Arc::new(|| false),
+            asking: Arc::new(|| false),
+            screen: Arc::new(move || {
+                let enters = seen.lock().unwrap().iter().filter(|b| **b == b'\r').count();
+                draft::tests::screen(if enters == 1 { &["› hello"] } else { &["›"] }, 2, 0)
+            }),
+            hold: Arc::new(|| ()),
+            release: Arc::new(|_| ()),
+        };
+        hub.update(vec![tab("a", Some("codex"), &[])], HashMap::from([("a".to_string(), link)]));
+        hub.deliver("a", "hello").unwrap();
+        assert_eq!(&*typed.lock().unwrap(), b"\x15hello\r\r");
     }
 
     type Log<T> = Arc<Mutex<Vec<T>>>;

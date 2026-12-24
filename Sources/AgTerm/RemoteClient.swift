@@ -284,7 +284,8 @@ final class RemoteClient: ObservableObject {
         guard let tab = tab(thread) else {
             return send(["type": "error", "threadId": thread, "message": "That agterm tab is closed."])
         }
-        tab.view.send(txt: "\u{15}" + text)
+        let keys = ChatInput.typing(text, bracketedPaste: tab.view.getTerminal().bracketedPasteMode)
+        tab.view.send(txt: keys ?? ChatInput.clearLine)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { tab.view.send(txt: "\r") }
     }
 

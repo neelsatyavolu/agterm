@@ -133,8 +133,10 @@ impl Handlers {
             let key = agterm_mcp::key(name).ok_or_else(|| format!("Unknown key {name}."))?;
             self.hub.type_bytes(&tab.tab_id, key.to_vec())?;
         } else if let Some(t) = p.get("text").and_then(Value::as_str).filter(|t| !t.is_empty()) {
-            self.hub.paste(&tab.tab_id, t)?;
-            if p.get("enter") != Some(&json!(false)) {
+            let enter = p.get("enter") != Some(&json!(false));
+            let typed = if enter && tab.agent.is_some() { crate::hub::closing_list(t) } else { t.to_string() };
+            self.hub.paste(&tab.tab_id, &typed)?;
+            if enter {
                 // Apart from the text, so an agent takes it as Enter rather than part of the paste.
                 std::thread::sleep(Duration::from_millis(300));
                 self.hub.type_bytes(&tab.tab_id, b"\r".to_vec())?;
