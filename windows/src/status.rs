@@ -42,7 +42,7 @@ pub fn starts_with_prompt(argv: &[String]) -> bool {
     argv.iter().skip(1).any(|arg| {
         // Words, not a path, an option or JSON.
         let words = arg.contains(char::is_whitespace) && arg.starts_with(char::is_alphabetic) && arg.chars().nth(1) != Some(':');
-        words || ["-i", "-p", "--prompt", "--prompt-interactive"].contains(&arg.as_str()) || arg.starts_with("--prompt=")
+        words || ["-i", "--prompt", "--prompt-interactive"].contains(&arg.as_str()) || arg.starts_with("--prompt=")
     })
 }
 
@@ -91,7 +91,7 @@ mod tests {
     fn agents_started_with_a_task() {
         let with = |argv: &[&str]| starts_with_prompt(&argv.iter().map(|a| a.to_string()).collect::<Vec<_>>());
         assert!(with(&["opencode", "--prompt", "hi"]) && with(&["agy", "-i", "hi"]) && with(&["cursor-agent", "Fix the login"]));
-        assert!(!with(&["opencode"]) && !with(&["node", "C:\\Program Files\\x.js", "{\"a b\":1}", ""]) && !with(&["node", "/My Tools/x.js"]));
+        assert!(!with(&["opencode"]) && !with(&["node", "C:\\Program Files\\x.js", "{\"a b\":1}", ""]) && !with(&["node", "/My Tools/x.js"]) && !with(&["codex", "-p", "work"]));
     }
 
     #[test]

@@ -22,7 +22,7 @@ pub struct Watch {
 /// Tabs are quiet once nothing has happened in them for this long.
 const SETTLED: Duration = Duration::from_secs(10);
 const NATIVE: Pace = Pace { active: Duration::from_millis(900), quiet: Duration::from_secs(5) };
-const WSL: Pace = Pace { active: Duration::from_secs(2), quiet: Duration::from_secs(15) };
+const WSL: Pace = Pace { active: Duration::from_secs(2), quiet: Duration::from_secs(5) };
 
 /// How long to leave between two looks at the tabs.
 struct Pace {
@@ -38,10 +38,11 @@ struct Look {
 }
 
 impl Look {
-    /// Whether to look again, noting that it's being done.
-    fn due(&mut self, watch: &[&Watch], pace: &Pace, now: Instant) -> bool {
+    /// Whether to look again, noting that it's being done. While an agent says it's `busy`, tabs aren't
+    /// quiet: that word is in a file, and can change without anything being printed.
+    fn due(&mut self, watch: &[&Watch], busy: bool, pace: &Pace, now: Instant) -> bool {
         let tabs: Vec<String> = watch.iter().map(|w| w.tab_id.clone()).collect();
-        let quiet = watch.iter().all(|w| w.last_active.is_none_or(|t| now.saturating_duration_since(t) > SETTLED));
+        let quiet = !busy && watch.iter().all(|w| w.last_active.is_none_or(|t| now.saturating_duration_since(t) > SETTLED));
         let wait = if quiet { pace.quiet } else { pace.active };
         let due = !tabs.is_empty() && (tabs != self.tabs || self.at.is_none_or(|at| now.saturating_duration_since(at) >= wait));
         if due {
@@ -95,12 +96,13 @@ impl Poller {
                     let watch = me.watch.lock().unwrap().clone();
                     let mut found = HashMap::new();
                     let (in_wsl, here): (Vec<&Watch>, Vec<&Watch>) = watch.iter().partition(|w| w.wsl_distro.is_some());
-                    if native_look.due(&here, &NATIVE, Instant::now()) {
+                    if native_look.due(&here, native_found.values().any(|d| d.busy == Some(true)), &NATIVE, Instant::now()) {
                         let all = snapshot.refresh();
                         native_found = here.iter().map(|w| (w.tab_id.clone(), native(&all, w.shell_pid))).collect();
                     }
                     found.extend(here.iter().filter_map(|w| Some((w.tab_id.clone(), native_found.get(&w.tab_id)?.clone()))));
-                    if wsl_look.due(&in_wsl, &WSL, Instant::now()) {
+                    let busy = wsl_found.values().any(|t| matches!(t.claude_session, Some((_, Some(true)))));
+                    if wsl_look.due(&in_wsl, busy, &WSL, Instant::now()) {
                         wsl_found = poll_wsl(&watch);
                     }
                     for w in &watch {
@@ -179,14 +181,15 @@ mod tests {
         let at = |s: u64| start + Duration::from_secs(s);
         let tab = |id: &str, active: u64| Watch { tab_id: id.into(), shell_pid: 1, wsl_distro: None, last_active: Some(at(active)) };
         let (mut look, a) = (Look::default(), tab("a", 0));
-        assert!(!look.due(&[], &NATIVE, at(0)), "no tabs, nothing to look for");
-        assert!(look.due(&[&a], &NATIVE, at(0)));
-        assert!(look.due(&[&a], &NATIVE, at(1)));
-        assert!(look.due(&[&a], &NATIVE, at(11)));
-        assert!(!look.due(&[&a], &NATIVE, at(12)), "quiet for over ten seconds");
-        assert!(look.due(&[&tab("a", 13)], &NATIVE, at(13)), "it printed something");
-        assert!(look.due(&[&a], &NATIVE, at(18)), "still looked at now and then");
-        assert!(look.due(&[&a, &tab("b", 0)], &NATIVE, at(19)), "a new tab");
+        assert!(!look.due(&[], false, &NATIVE, at(0)), "no tabs, nothing to look for");
+        assert!(look.due(&[&a], false, &NATIVE, at(0)));
+        assert!(look.due(&[&a], false, &NATIVE, at(1)));
+        assert!(look.due(&[&a], false, &NATIVE, at(11)));
+        assert!(!look.due(&[&a], false, &NATIVE, at(12)), "quiet for over ten seconds");
+        assert!(look.due(&[&a], true, &NATIVE, at(12)), "its agent is busy");
+        assert!(look.due(&[&tab("a", 13)], false, &NATIVE, at(13)), "it printed something");
+        assert!(look.due(&[&a], false, &NATIVE, at(18)), "still looked at now and then");
+        assert!(look.due(&[&a, &tab("b", 0)], false, &NATIVE, at(19)), "a new tab");
     }
 
     #[test]

@@ -94,7 +94,7 @@ final class InterruptTests: XCTestCase {
         for argv in [["opencode", "--prompt", "hi"], ["agy", "-i", "hi"], ["cursor-agent", "Fix the login"]] {
             XCTAssertTrue(StatusRules.startsWithPrompt(argv), "\(argv)")
         }
-        for argv in [["opencode"], ["/My Tools/opencode", "--continue"], ["node", "/Application Support/x.js", "{\"a b\":1}", ""], ["node", "C:\\Program Files\\x.js"]] {
+        for argv in [["opencode"], ["codex", "-p", "work"], ["/My Tools/opencode", "--continue"], ["node", "/Application Support/x.js", "{\"a b\":1}", ""], ["node", "C:\\Program Files\\x.js"]] {
             XCTAssertFalse(StatusRules.startsWithPrompt(argv), "\(argv)")
         }
     }

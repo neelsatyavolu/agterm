@@ -55,7 +55,10 @@ public enum PermissionPrompt {
         let shown = lines.map { $0.trimmingCharacters(in: borders) }
         guard let hint = shown.lastIndex(where: { !$0.isEmpty }), shown[hint].contains(openCodeHint) else { return nil }
         let box = shown[..<hint]
-        return shown[hint].hasSuffix("esc dismiss") || box.contains { $0.hasPrefix("△ ") } ? box : nil
+        // A long permission box can push its △ heading off the screen.
+        let known = shown[hint].hasSuffix("esc dismiss") || box.contains { $0.hasPrefix("△ ") }
+            || shown[...hint].suffix(3).contains { $0.hasPrefix("Allow once ") }
+        return known ? box : nil
     }
 
     /// OpenCode's command or action it wants to take, or its question.

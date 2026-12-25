@@ -21,6 +21,9 @@ pub fn launch_args(distro: &str, cwd: Option<&str>) -> Vec<String> {
     ["-d", distro, "--cd", dir, "-e", "sh", "-c", script].iter().map(|s| s.to_string()).collect()
 }
 
+/// What ends each argument in the poll script's output.
+const ARGUMENT_END: char = '\u{1f}';
+
 /// Prints `tab \t pid \t ppid \t fg \t cwd \t claude-session-json \t start \t home \t argv` for each process of
 /// a tab; `start` in seconds since the epoch.
 /// `fg` is 1 when the process is in its terminal's foreground group (pgrp == tpgid, with a tty).
@@ -38,7 +41,7 @@ g=$(echo "$st" | awk '{ print ($3 == $6 && $5 != 0) ? 1 : 0 }')
 at=$(( b + $(echo "$st" | cut -d' ' -f20) / hz ))
 w=$(readlink "$d/cwd" 2>/dev/null)
 s=""; [ -r "$h/.claude/sessions/$p.json" ] && s=$(tr -d '\n\t' < "$h/.claude/sessions/$p.json")
-c=$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null)
+c=$(tr '\0\n\t' '\037  ' < "$d/cmdline" 2>/dev/null)
 printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$t" "$p" "$pp" "$g" "$w" "$s" "$at" "$h" "$c"
 done"#;
 
@@ -76,7 +79,9 @@ pub fn parse_poll(output: &str) -> HashMap<String, WslTab> {
             continue;
         }
         let (Ok(pid), Ok(ppid)) = (f[1].parse(), f[2].parse()) else { continue };
-        let argv = f[8].split(' ').filter(|s| !s.is_empty()).map(String::from).collect();
+        // A program that renames itself leaves one string with spaces.
+        let between = if f[8].contains(ARGUMENT_END) { ARGUMENT_END } else { ' ' };
+        let argv = f[8].split(between).filter(|s| !s.is_empty()).map(String::from).collect();
         let row = Row { pid, ppid, foreground: f[3] == "1", cwd: f[4].into(), session: f[5].into(), start: f[6].parse().unwrap_or(0), home: f[7].into(), argv };
         by_tab.entry(f[0].to_string()).or_default().push(row);
     }
@@ -120,6 +125,12 @@ fn summarize(rows: &[Row]) -> WslTab {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_task_stays_one_argument() {
+        let out = "t\t7\t1\t1\t/r\t\t0\t/home/me\tcursor-agent\u{1f}Fix the login\u{1f}\n";
+        assert_eq!(parse_poll(out)["t"].running.as_ref().unwrap().argv, ["cursor-agent", "Fix the login"]);
+    }
 
     #[test]
     fn launch_runs_the_start_script() {

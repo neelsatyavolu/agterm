@@ -61,6 +61,7 @@ final class PermissionPromptTests: XCTestCase {
         XCTAssertFalse(PermissionPrompt.isVisible(idle))
         XCTAssertFalse(PermissionPrompt.isVisible(["  In the menu: ↑↓ select  enter open", "❯"]), "an answer about keys")
         XCTAssertFalse(PermissionPrompt.isVisible(["  Its keys are:", "  ↑↓ select  enter open"]))
+        XCTAssertTrue(PermissionPrompt.isVisible(["  ┃  - /private/tmp/*", "  ┃   Allow once   Allow always   Reject      ⇆ select  enter confirm", "  ┃"]), "its heading is off the screen")
         XCTAssertNil(PermissionPrompt.read(["❯ 1. Yes", "  2. No"] + question), "answers of an older question")
         XCTAssertEqual(TitleParser.parse("OC | Fix login bug"), ParsedTitle(topic: "Fix login bug", activity: .unknown))
     }

@@ -87,7 +87,10 @@ fn opencode_box(lines: &[String]) -> Option<Vec<&str>> {
     let mut shown: Vec<&str> = lines.iter().map(|l| trim_borders(l)).collect();
     shown.truncate(shown.iter().rposition(|l| !l.is_empty())? + 1);
     let hint = shown.pop()?;
-    let known = hint.ends_with("esc dismiss") || shown.iter().any(|l| l.starts_with("△ "));
+    // A long permission box can push its △ heading off the screen.
+    let known = hint.ends_with("esc dismiss")
+        || shown.iter().any(|l| l.starts_with("△ "))
+        || shown.iter().rev().take(2).chain([&hint]).any(|l| l.starts_with("Allow once "));
     (hint.contains(OPENCODE_HINT) && known).then_some(shown)
 }
 
@@ -236,6 +239,8 @@ mod tests {
         assert_eq!(read(&idle), None);
         assert!(!is_visible(&lines("  In the menu: ↑↓ select  enter open\n❯")), "an answer about keys");
         assert!(!is_visible(&lines("  Its keys are:\n  ↑↓ select  enter open")));
+        let clipped = ["  ┃  - /private/tmp/*", "  ┃   Allow once   Allow always   Reject      ⇆ select  enter confirm", "  ┃"];
+        assert!(is_visible(&clipped.map(String::from)), "its heading is off the screen");
         let older: Vec<String> = ["❯ 1. Yes", "  2. No"].iter().chain(&question).map(|l| l.to_string()).collect();
         assert!(super::read(&older).is_none(), "answers of an older question");
     }

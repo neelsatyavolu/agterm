@@ -104,7 +104,7 @@ public enum StatusRules {
     /// its first screen is work then.
     public static func startsWithPrompt(_ argv: [String]) -> Bool {
         argv.dropFirst().contains { arg in
-            ["-i", "-p", "--prompt", "--prompt-interactive"].contains(arg) || arg.hasPrefix("--prompt=")
+            ["-i", "--prompt", "--prompt-interactive"].contains(arg) || arg.hasPrefix("--prompt=")
                 // Words, not a path, an option or JSON.
                 || arg.contains(where: \.isWhitespace) && arg.first!.isLetter && arg.dropFirst().first != ":"
         }
