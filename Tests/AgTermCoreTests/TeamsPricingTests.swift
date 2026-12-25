@@ -26,7 +26,7 @@ final class TeamsPricingTests: XCTestCase {
     func testModelPricingKnownRates() {
         let cases: [(String, Double, Double)] = [
             ("claude-opus-4-6", 5, 25), ("claude-haiku-4-5", 1, 5), ("claude-sonnet-4-6", 3, 15),
-            ("gpt-5.6", 4, 20), ("gpt-5.4-mini", 0.75, 4.50), ("gpt-5.4-nano", 0.20, 1.25), ("gpt-5.4", 2.50, 15),
+            ("gpt-5.6", 5, 30), ("gpt-5.4-mini", 0.75, 4.50), ("gpt-5.4-nano", 0.20, 1.25), ("gpt-5.4", 2.50, 15),
             ("gpt-5.1-codex-mini", 0.25, 2), ("o4-mini", 1.10, 4.40), ("o3-mini", 1.10, 4.40), ("o3", 2, 8), ("o1", 15, 60),
             ("gpt-4o-mini", 0.15, 0.60), ("gpt-4.1-mini", 0.40, 1.60), ("gpt-4.1-nano", 0.10, 0.40), ("gpt-4o", 2.50, 10),
             ("gpt-4.1", 2, 8), ("claude-sonnet-5", 2, 10), ("claude-sonnet-4-5", 3, 15),
@@ -37,7 +37,7 @@ final class TeamsPricingTests: XCTestCase {
         }
         XCTAssertEqual(rates("gpt-5.4")?.cacheWrite, 2.50)
         XCTAssertEqual(rates("claude-fable-5"), Rates(input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5))
-        XCTAssertEqual(rates("gpt-5.6-sol"), Rates(input: 4, output: 20, cacheRead: 0.40, cacheWrite: 5))
+        XCTAssertEqual(rates("gpt-5.6-sol"), Rates(input: 5, output: 30, cacheRead: 0.50, cacheWrite: 6.25))
         XCTAssertEqual(rates("gpt-5.6-terra"), Rates(input: 2, output: 12, cacheRead: 0.20, cacheWrite: 2.50))
         XCTAssertEqual(rates("gpt-5.6-luna"), Rates(input: 0.20, output: 1.20, cacheRead: 0.02, cacheWrite: 0.25))
     }
@@ -64,6 +64,9 @@ final class TeamsPricingTests: XCTestCase {
 
     func testPricingAuditVerifiedStandardRates() {
         let cases: [(String, Rates)] = [
+            ("gpt-6.3-astra", Rates(input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10)),
+            ("claude-opus-5-6", Rates(input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5)),
+            ("claude-sonnet-5-6", Rates(input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5)),
             ("gpt-6.2-astra", Rates(input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10)),
             ("gpt-6.2-sol", Rates(input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5)),
             ("gpt-6-astra", Rates(input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5)),
@@ -82,11 +85,11 @@ final class TeamsPricingTests: XCTestCase {
             ("anthropic/claude-haiku-5.5", Rates(input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125)),
             ("claude-opus-5-5", Rates(input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5)),
             ("anthropic/claude-opus-5-5-20260922", Rates(input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5)),
-            ("gpt-5.6-sol", Rates(input: 4, output: 20, cacheRead: 0.4, cacheWrite: 5)),
+            ("gpt-5.6-sol", Rates(input: 5, output: 30, cacheRead: 0.5, cacheWrite: 6.25)),
             ("gpt-5.1-codex", Rates(input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 1.25)),
             ("gpt-5.2-codex", Rates(input: 1.75, output: 14, cacheRead: 0.175, cacheWrite: 1.75)),
             ("gpt-5.5", Rates(input: 5, output: 30, cacheRead: 0.5, cacheWrite: 5)),
-            ("gpt-daybreak-blue-latest", Rates(input: 4, output: 20, cacheRead: 0.4, cacheWrite: 5)),
+            ("gpt-daybreak-blue-latest", Rates(input: 5, output: 30, cacheRead: 0.5, cacheWrite: 6.25)),
             ("o1", Rates(input: 15, output: 60, cacheRead: 7.5, cacheWrite: 15)),
             ("o3", Rates(input: 2, output: 8, cacheRead: 0.5, cacheWrite: 2)),
             ("o3-mini", Rates(input: 1.1, output: 4.4, cacheRead: 0.55, cacheWrite: 1.1)),
@@ -131,7 +134,7 @@ final class TeamsPricingTests: XCTestCase {
     }
 
     func testPricingAuditNonClaudeDoesNotInventHourCachePremium() {
-        XCTAssertEqual(cost("gpt-5.6-sol", TokenCostSpec(cacheWrite1h: 1000)), 0.005, accuracy: 1e-9)
+        XCTAssertEqual(cost("gpt-5.6-sol", TokenCostSpec(cacheWrite1h: 1000)), 0.00625, accuracy: 1e-9)
     }
 
     func testNoWriteSurchargeStillBillsDisjointWriteTokensAsInput() {
@@ -231,7 +234,7 @@ final class TeamsPricingTests: XCTestCase {
     }
 
     func testGPT56SolLongContextUses1_5xOutput() {
-        XCTAssertEqual(cost("gpt-5.6-sol", TokenCostSpec(pureInput: 300_000, pureOutput: 1_000_000)), 300_000 / 1e6 * 8 + 30, accuracy: 1e-9)
+        XCTAssertEqual(cost("gpt-5.6-sol", TokenCostSpec(pureInput: 300_000, pureOutput: 1_000_000)), 300_000 / 1e6 * 10 + 45, accuracy: 1e-9)
     }
 
     func testGPT54MiniHasNoLongContextStep() {
@@ -303,6 +306,49 @@ final class TeamsPricingTests: XCTestCase {
         XCTAssertNil(cat.catalogPrice(for: "missing")?.cacheRead)
         XCTAssertNil(cat.catalogPrice(for: "missing")?.cacheWrite)
         XCTAssertNil(cat.catalogPrice(for: "tiered"))
+    }
+
+    func testLongPromptOverridesAreEvaluated() throws {
+        let prices = try fixture(#"""
+        [{"id":"openai/gpt-9","pricing":{"prompt":"0.000001","completion":"0.000002","input_cache_read":"0.0000001",
+          "overrides":[{"min_prompt_tokens":272000,"prompt":"0.000002","completion":"0.000003","input_cache_read":"0.0000002"}]}},
+         {"id":"a/by-the-hour","pricing":{"prompt":"0.000001","completion":"0.000002",
+          "overrides":[{"utc_start":"0","utc_end":"8","prompt":"0.000002","completion":"0.000003"}]}}]
+        """#)
+        XCTAssertEqual(cost("gpt-9", TokenCostSpec(pureInput: 1000, pureOutput: 1000), prices), 0.003, accuracy: 1e-12)
+        XCTAssertEqual(cost("gpt-9", TokenCostSpec(pureInput: 200_000, pureOutput: 1000, cacheRead: 100_000), prices), 0.4 + 0.003 + 0.02, accuracy: 1e-9)
+        XCTAssertEqual(prices.aggregatedCost(model: "gpt-9", TokenCostSpec(pureInput: 300_000)), .failure(.requestBoundaries))
+        XCTAssertNil(prices.catalogPrice(for: "by-the-hour"))
+    }
+
+    func testANewClaudeModelIsPricedFromTheCatalog() throws {
+        let prices = try fixture(#"[{"id":"anthropic/claude-opus-9.1","pricing":{"prompt":"0.000004","completion":"0.00002","input_cache_read":"0.0000002","input_cache_write":"0.000005"}}]"#)
+        let spec = TokenCostSpec(pureInput: 1_000_000, cacheWrite1h: 1_000_000)
+        XCTAssertEqual(cost("claude-opus-9-1", spec, prices), 4 + 8, accuracy: 1e-9)
+    }
+
+    func testFastModeUSOnlyAndWebSearches() {
+        var spec = TokenCostSpec(pureInput: 1_000_000, pureOutput: 1_000_000, cacheRead: 1_000_000)
+        spec.fast = true
+        XCTAssertEqual(cost("claude-opus-5-6", spec), 8 + 40 + 0.4, accuracy: 1e-9)
+        XCTAssertEqual(builtIn.cost(model: "claude-sonnet-5-6", spec), .failure(.fastPrice), "no fast price is published")
+        XCTAssertEqual(cost("gpt-6.3-astra", spec), 32 + 120 + 1.6, accuracy: 1e-9, "fast and long prompts add up")
+        spec = TokenCostSpec(pureInput: 1_000_000)
+        spec.usOnly = true
+        spec.webSearches = 3
+        XCTAssertEqual(cost("claude-opus-5-6", spec), 4.4 + 0.03, accuracy: 1e-9)
+    }
+
+    func testANewPriceMakesReadEventsOutdated() throws {
+        var event = UsageEvent(at: Date(), provider: "Codex", model: "gpt-9", projectKey: "", sessionID: "s")
+        event.costIncomplete = true
+        let priced = PricedModels([event], prices: .builtIn)
+        XCTAssertFalse(priced.isOutdated(by: .builtIn))
+        let row = #"{"version":1,"models":[{"ids":["gpt-9"],"input":1,"output":2,"cacheRead":0.1,"cacheWrite":1}]}"#
+        let updated = try PriceCatalog.builtIn.adding(priceList: Data(row.utf8))
+        XCTAssertTrue(priced.isOutdated(by: updated))
+        XCTAssertFalse(PricedModels([event], prices: updated).isOutdated(by: .builtIn), "a price that's gone keeps the old cost")
+        XCTAssertNotEqual(updated.listDigest, PriceCatalog.builtIn.listDigest)
     }
 
     func testStaleAndFutureCatalogsAreUnavailable() throws {

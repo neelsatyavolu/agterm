@@ -33,7 +33,7 @@ impl Totals {
         self.input += input;
         self.output += output;
         self.cache += read + write + hour;
-        match prices::cost(&turn.model, input, output, read, write, hour) {
+        match prices::cost(&turn.model, turn.counts, turn.service) {
             Some(cost) => self.cost += cost,
             None => self.partial = true,
         }
@@ -206,7 +206,7 @@ mod tests {
     }
 
     fn turn(id: &str, at: i64, model: &str, input: u64) -> Turn {
-        Turn { id: id.into(), at, model: model.into(), counts: [input, 0, 0, 0, 0] }
+        Turn { id: id.into(), at, model: model.into(), counts: [input, 0, 0, 0, 0], ..Turn::default() }
     }
 
     #[test]

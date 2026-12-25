@@ -1,6 +1,7 @@
 //! What a tab's agent has used: the tokens and cost in its conversation file, read as it grows.
 
-use crate::{context, prices};
+use crate::prices::{self, Service};
+use crate::context;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -38,19 +39,12 @@ impl Usage {
         (self.cost.is_finite() && self.cost >= 0.005).then(|| format!("${:.2}{}", self.cost, if self.partial { "+" } else { "" }))
     }
 
-    fn add(&mut self, model: &str, input: u64, output: u64, read: u64, write: u64, hour: u64) {
-        self.tokens += input + output;
-        match prices::cost(model, input, output, read, write, hour) {
+    fn add(&mut self, turn: &Turn) {
+        self.tokens += turn.counts[0] + turn.counts[1];
+        match prices::cost(&turn.model, turn.counts, turn.service) {
             Some(cost) => self.cost += cost,
             None => self.partial = true,
         }
-    }
-
-    fn plus(mut self, other: &Usage) -> Usage {
-        self.tokens += other.tokens;
-        self.cost += other.cost;
-        self.partial |= other.partial;
-        self
     }
 }
 
@@ -64,6 +58,7 @@ pub struct Turn {
     pub model: String,
     /// Tokens: input, output, cache read, cache write, cache write kept an hour.
     pub counts: [u64; 5],
+    pub service: Service,
 }
 
 /// A conversation file's turns, for the Usage window.
@@ -89,14 +84,15 @@ struct Reader {
     /// Codex's turns, each priced once in `usage`.
     turns: Vec<Turn>,
     folder: Option<String>,
-    /// Codex: the conversation's running total.
+    /// Codex: the conversation's running total, and the speed it's set to.
     total: [u64; 4],
+    service: Service,
 }
 
 impl Reader {
     fn follow(&mut self, agent: &str, path: &Path) -> Option<()> {
         match agent {
-            "codex" => self.read(path, Reader::codex, &[b"token_count", b"turn_context", b"session_meta"]),
+            "codex" => self.read(path, Reader::codex, &[b"token_count", b"turn_context", b"session_meta", b"thread_settings"]),
             _ => self.read(path, Reader::claude, &[b"\"usage\""]),
         }
     }
@@ -145,10 +141,16 @@ impl Reader {
             self.usage.context = Some((sent, context::window(model)));
         }
         let id = format!("{}{}", message["id"].as_str().unwrap_or_default(), line["requestId"].as_str().unwrap_or_default());
-        let id = if id.is_empty() { format!("line {}", self.replies.len()) } else { id };
+        let id = if id.is_empty() { format!("line {} {}", line["uuid"], self.replies.len()) } else { id };
         self.usage.model = Some(model.into());
         let at = line["timestamp"].as_str().and_then(crate::iso::parse).unwrap_or(0);
-        self.replies.insert(id.clone(), Turn { id, at, model: model.into(), counts });
+        let service = Service {
+            fast: usage["speed"] == "fast",
+            us_only: usage["inference_geo"] == "us",
+            searches: usage.pointer("/server_tool_use/web_search_requests").and_then(Value::as_u64).unwrap_or(0) as u32,
+            unknown: false,
+        };
+        self.replies.insert(id.clone(), Turn { id, at, model: model.into(), counts, service });
     }
 
     fn find_folder(&mut self, cwd: &Value) {
@@ -162,6 +164,10 @@ impl Reader {
         self.find_folder(&payload["cwd"]);
         if line["type"] == "turn_context" {
             self.usage.model = payload["model"].as_str().map(String::from).or(self.usage.model.take());
+        }
+        if payload["thread_settings"].is_object() {
+            let tier = payload["thread_settings"]["service_tier"].as_str().unwrap_or("default");
+            self.service = Service { fast: matches!(tier, "fast" | "priority"), unknown: !matches!(tier, "" | "default" | "auto" | "standard" | "fast" | "priority"), ..Service::default() };
         }
         if payload["type"] != "token_count" {
             return;
@@ -186,18 +192,11 @@ impl Reader {
         let cached = cached.min(input);
         let write = write.min(input - cached);
         let model = self.usage.model.clone().unwrap_or_default();
-        self.usage.add(&model, input - cached - write, output, cached, write, 0);
         let at = line["timestamp"].as_str().and_then(crate::iso::parse).unwrap_or(0);
         let id = format!("{at} {total:?}");
-        self.turns.push(Turn { id, at, model, counts: [input - cached - write, output, cached, write, 0] });
-    }
-
-    fn sum(&self) -> Usage {
-        let mut usage = self.usage.clone();
-        for Turn { model, counts: [input, output, read, write, hour], .. } in self.replies.values() {
-            usage.add(model, *input, *output, *read, *write, *hour);
-        }
-        usage
+        let turn = Turn { id, at, model, counts: [input - cached - write, output, cached, write, 0], service: self.service };
+        self.usage.add(&turn);
+        self.turns.push(turn);
     }
 }
 
@@ -227,6 +226,19 @@ fn grok(session: &Path) -> Option<Usage> {
     })
 }
 
+/// Every `.jsonl` under `folder`, at any depth.
+fn find_conversations(folder: &Path, found: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        // Not following links, which could lead back here.
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            find_conversations(&path, found);
+        } else if path.extension().is_some_and(|e| e == "jsonl") {
+            found.push(path);
+        }
+    }
+}
+
 /// Usage of the conversations in open tabs.
 #[derive(Default)]
 pub struct Meter {
@@ -236,27 +248,32 @@ pub struct Meter {
 impl Meter {
     /// `path` is Claude's or Codex's conversation file, or Grok's session folder.
     pub fn read(&mut self, agent: &str, path: &Path) -> Option<Usage> {
-        let files: Vec<PathBuf> = match agent {
+        let mut files: Vec<PathBuf> = vec![path.into()];
+        match agent {
             "grok" => return grok(path),
-            "codex" => vec![path.into()],
-            "claude" => {
-                // Its subagents write their own files beside it.
-                let subagents = std::fs::read_dir(path.with_extension("").join("subagents"));
-                let theirs = subagents.into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "jsonl"));
-                std::iter::once(path.into()).chain(theirs).collect()
-            }
+            "codex" => {}
+            // Its subagents and workflow agents write their own files beside it.
+            "claude" => find_conversations(&path.with_extension("").join("subagents"), &mut files),
             _ => return None,
-        };
-        let mut all: Option<Usage> = None;
-        for file in files {
-            let reader = self.readers.entry(file.clone()).or_default();
-            reader.follow(agent, &file);
-            all = Some(match all {
-                Some(usage) => usage.plus(&reader.sum()),
-                None => reader.sum(),
-            });
         }
-        all
+        let mut usage: Option<Usage> = None;
+        // A request copied into both the conversation and a subagent's counts once.
+        let mut replies: HashMap<&str, &Turn> = HashMap::new();
+        for file in &files {
+            self.readers.entry(file.clone()).or_default().follow(agent, file);
+        }
+        for reader in files.iter().filter_map(|f| self.readers.get(f)) {
+            usage.get_or_insert_with(|| reader.usage.clone());
+            for turn in reader.replies.values() {
+                let kept = replies.entry(&turn.id).or_insert(turn);
+                if turn.counts.iter().sum::<u64>() > kept.counts.iter().sum() {
+                    *kept = turn;
+                }
+            }
+        }
+        let mut usage = usage?;
+        replies.values().for_each(|turn| usage.add(turn));
+        Some(usage)
     }
 
     /// The turns in one conversation file of Claude's or Codex's.
@@ -299,6 +316,9 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("c/subagents")).unwrap();
         std::fs::write(dir.path().join("c/subagents/agent-1.jsonl"), reply("z", 90)).unwrap();
         assert_eq!(meter.read("claude", &path).unwrap().tokens, 3600);
+        std::fs::create_dir_all(dir.path().join("c/subagents/workflows/w")).unwrap();
+        std::fs::write(dir.path().join("c/subagents/workflows/w/agent-2.jsonl"), [reply("a", 500), reply("y", 10)].concat()).unwrap();
+        assert_eq!(meter.read("claude", &path).unwrap().tokens, 4610, "a workflow agent's reply counts, a copied one doesn't");
         meter.keep(&[]);
         assert!(meter.readers.is_empty());
     }

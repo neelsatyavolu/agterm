@@ -10,6 +10,12 @@ public struct TokenCostSpec: Equatable, Sendable {
     public var cacheWrite = 0
     /// Claude 1-hour cache writes, billed at twice input.
     public var cacheWrite1h = 0
+    /// Answered in fast mode, which has its own prices.
+    public var fast = false
+    /// Kept in the US (Claude's `inference_geo`), which costs a tenth more.
+    public var usOnly = false
+    /// Claude's own web searches, billed per search.
+    public var webSearches = 0
 
     public init(pureInput: Int = 0, pureOutput: Int = 0, cacheRead: Int = 0, cacheWrite: Int = 0, cacheWrite1h: Int = 0) {
         (self.pureInput, self.pureOutput, self.cacheRead, self.cacheWrite, self.cacheWrite1h) =
@@ -21,7 +27,7 @@ public struct TokenCostSpec: Equatable, Sendable {
 
 /// Why a cost could not be computed. Unavailable is never the same as free.
 public enum CostUnavailable: Error, Equatable, Sendable {
-    case modelPrice, cacheReadPrice, cacheWritePrice, cacheWriteHourPrice, requestBoundaries
+    case modelPrice, fastPrice, cacheReadPrice, cacheWritePrice, cacheWriteHourPrice, requestBoundaries
 }
 
 /// One OpenRouter rate, USD per million tokens. A nil cache rate is unknown, not zero.
@@ -30,9 +36,25 @@ public struct CatalogPrice: Equatable, Sendable {
     public var output: Double
     public var cacheRead: Double?
     public var cacheWrite: Double?
+    /// Its rates for a prompt of at least `from` tokens.
+    var long: Long?
+
+    struct Long: Equatable, Sendable {
+        var from: Int
+        var input: Double
+        var output: Double
+        var cacheRead: Double?
+        var cacheWrite: Double?
+    }
 
     public init(input: Double, output: Double, cacheRead: Double? = nil, cacheWrite: Double? = nil) {
         (self.input, self.output, self.cacheRead, self.cacheWrite) = (input, output, cacheRead, cacheWrite)
+    }
+
+    /// The rates a prompt of this many tokens is billed at.
+    func at(prompt: Int) -> CatalogPrice {
+        guard let long, prompt >= long.from else { return self }
+        return CatalogPrice(input: long.input, output: long.output, cacheRead: long.cacheRead, cacheWrite: long.cacheWrite)
     }
 }
 
@@ -40,11 +62,13 @@ public struct CatalogPrice: Equatable, Sendable {
 /// (`GET https://openrouter.ai/api/v1/models`) for models the table lacks.
 ///
 /// Catalog matches are exact: a full `vendor/id`, or a bare slug only when one
-/// listed model has it. Rows with conditional (`overrides`) tariffs are dropped.
-/// Catalog prices expire 24 hours after `fetchedAt`; the built-in table never does.
+/// listed model has it; Claude's are matched with `-` for `.`.
+/// Rows with conditional (`overrides`) tariffs other than one long-prompt price are dropped.
+/// Catalog prices expire a week after `fetchedAt`; the built-in table never does.
 public struct PriceCatalog: Sendable {
-    /// Catalog prices are trusted for this long after the fetch.
-    public static let catalogLifetime: TimeInterval = 24 * 3600
+    /// Catalog prices are trusted for this long after the fetch. They are fetched again daily, so
+    /// this only matters offline.
+    public static let catalogLifetime: TimeInterval = 7 * 24 * 3600
     /// The built-in table alone.
     public static let builtIn = PriceCatalog(entries: [], fetchedAt: .distantPast)
 
@@ -73,7 +97,7 @@ public struct PriceCatalog: Sendable {
         var bySlug: [String: CatalogPrice?] = [:]
         for e in entries {
             let id = asciiLowercased(e.id.trimmingCharacters(in: .whitespacesAndNewlines))
-            let slug = Self.slug(of: id)
+            let slug = Self.dashed(Self.slug(of: id))
             // Duplicate IDs and shared slugs stay unavailable even when prices coincide.
             bySlug[slug] = bySlug[slug] == nil ? (e.bareAmbiguous ? .some(nil) : .some(e.price)) : .some(nil)
             byID[id] = byID[id] == nil ? .some(e.price) : .some(nil)
@@ -88,13 +112,24 @@ public struct PriceCatalog: Sendable {
         return out
     }
 
+    /// Changes when the downloaded price list's rows do.
+    public var listDigest: String {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in listed.map({ "\($0.key) \($0.value)" }).sorted().joined(separator: "\n").utf8 { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
+        return String(hash, radix: 16)
+    }
+
     /// The catalog rate for an exact ID or unambiguous bare slug, while fresh.
     public func catalogPrice(for model: String) -> CatalogPrice? {
         let age = Date().timeIntervalSince(fetchedAt)
         guard age >= 0, age < Self.catalogLifetime else { return nil }
         let key = asciiLowercased(model.trimmingCharacters(in: .whitespacesAndNewlines))
-        let table = key.contains("/") ? byID : bySlug
-        return table[key] ?? nil
+        return key.contains("/") ? byID[key] ?? nil : bySlug[Self.dashed(key)] ?? nil
+    }
+
+    /// OpenRouter writes Claude versions with a dot, Claude Code with a dash.
+    private static func dashed(_ slug: String) -> String {
+        slug.hasPrefix("claude-") ? slug.replacingOccurrences(of: ".", with: "-") : slug
     }
 
     // MARK: - Cost
@@ -106,29 +141,52 @@ public struct PriceCatalog: Sendable {
             return .failure(.modelPrice)
         }
         guard let priced = pricing(model: name) else { return .failure(.modelPrice) }
-        if let catalog = priced.catalog {
+        // Every Claude model bills 1-hour writes at twice input.
+        let isClaude = PriceTable.key(name).hasPrefix("claude-")
+        if let catalog = priced.catalog?.at(prompt: spec.prompt) {
             // A generic catalog write rate does not establish a 1-hour tariff.
-            if spec.cacheWrite1h > 0 { return .failure(.cacheWriteHourPrice) }
+            if spec.cacheWrite1h > 0, !isClaude { return .failure(.cacheWriteHourPrice) }
             if spec.cacheRead > 0, catalog.cacheRead == nil { return .failure(.cacheReadPrice) }
             if spec.cacheWrite > 0, catalog.cacheWrite == nil { return .failure(.cacheWritePrice) }
         }
         var r = priced.rates
-        if let step = PriceTable.longContextStep(model: name), spec.prompt > step.threshold {
-            r = Rates(input: r.input * step.inputMultiplier, output: r.output * step.outputMultiplier,
-                      cacheRead: r.cacheRead * step.inputMultiplier, cacheWrite: r.cacheWrite * step.inputMultiplier)
+        if let catalog = priced.catalog?.at(prompt: spec.prompt) {
+            r = Self.rates(catalog)
+        } else if let step = longPrompt(priced, model: name), spec.prompt > step.over {
+            r = Rates(input: r.input * step.input, output: r.output * step.output,
+                      cacheRead: r.cacheRead * step.input, cacheWrite: r.cacheWrite * step.input)
         }
-        let hourWrite = priced.catalog == nil && PriceTable.key(name).hasPrefix("claude-") && r.cacheWrite > 0
-            ? r.input * 2 : r.cacheWrite
+        var multiplier = isClaude && spec.usOnly ? 1.1 : 1
+        if spec.fast {
+            guard let fast = PriceTable.fastMultiplier(model: name) else { return .failure(.fastPrice) }
+            multiplier *= fast
+        }
+        let hourWrite = isClaude && r.cacheWrite > 0 ? r.input * 2 : r.cacheWrite
         let parts: [(Int, Double)] = [(spec.pureInput, r.input), (spec.pureOutput, r.output), (spec.cacheRead, r.cacheRead),
                                       (spec.cacheWrite, r.cacheWrite), (spec.cacheWrite1h, hourWrite)]
-        return .success(parts.reduce(0) { $0 + Double(max($1.0, 0)) / 1_000_000 * $1.1 })
+        let tokens = parts.reduce(0) { $0 + Double(max($1.0, 0)) / 1_000_000 * $1.1 }
+        return .success(tokens * multiplier + (isClaude ? Double(max(spec.webSearches, 0)) * Self.claudeWebSearch : 0))
+    }
+
+    /// USD per search: $10 per 1,000.
+    private static let claudeWebSearch = 0.01
+
+    /// What this model costs, as text to compare: it changes when a new price list would price the
+    /// model's requests differently. Nil without a price.
+    public func signature(model: String) -> String? {
+        pricing(model: model).map { "\($0.rates) \(String(describing: $0.catalog?.long))" }
+    }
+
+    private func longPrompt(_ priced: (rates: Rates, catalog: CatalogPrice?), model: String) -> LongPrompt? {
+        priced.rates.long ?? PriceTable.longContextStep(model: model)
     }
 
     /// Prices a group of requests only when its total prompt proves every request
     /// was below the model's context step; otherwise request boundaries are needed.
     public func aggregatedCost(model: String?, _ spec: TokenCostSpec) -> Result<Double, CostUnavailable> {
-        if let name = model, let step = PriceTable.longContextStep(model: name), spec.prompt > step.threshold {
-            return .failure(.requestBoundaries)
+        if let name = model, let priced = pricing(model: name) {
+            let largestShort = priced.catalog.map { $0.long.map { $0.from - 1 } } ?? longPrompt(priced, model: name)?.over
+            if let largestShort, spec.prompt > largestShort { return .failure(.requestBoundaries) }
         }
         return cost(model: model, spec)
     }
@@ -156,7 +214,11 @@ public struct PriceCatalog: Sendable {
     private func pricing(model: String) -> (rates: Rates, catalog: CatalogPrice?)? {
         if let rates = listed[PriceTable.key(model)] ?? PriceTable.rates(model: model) { return (rates, nil) }
         guard let c = catalogPrice(for: model) else { return nil }
-        return (Rates(input: c.input, output: c.output, cacheRead: c.cacheRead ?? 0, cacheWrite: c.cacheWrite ?? 0), c)
+        return (Self.rates(c), c)
+    }
+
+    private static func rates(_ c: CatalogPrice) -> Rates {
+        Rates(input: c.input, output: c.output, cacheRead: c.cacheRead ?? 0, cacheWrite: c.cacheWrite ?? 0)
     }
 
     // MARK: - OpenRouter parsing
@@ -184,17 +246,35 @@ public struct PriceCatalog: Sendable {
         var out: [CatalogEntry] = []
         for (row, (id, key)) in zip(rows, zip(ids, normalized)) {
             guard idCounts[key] == 1, let pricing = try pricingFields(row["pricing"]) else { continue }
-            // No request instant or override evaluator: a base rate could underprice.
-            if let overrides = pricing.overrides, overrides != .null, overrides.array?.isEmpty != true { continue }
+            // Prices by time of day and the like aren't evaluated: a base rate could underprice.
+            var long: CatalogPrice.Long?
+            if let overrides = pricing.overrides, overrides != .null, overrides.array?.isEmpty != true {
+                guard let only = longPrice(overrides) else { continue }
+                long = only
+            }
             guard let input = pricing.prompt.flatMap(tokenPrice), let output = pricing.completion.flatMap(tokenPrice) else { continue }
             let rowSlug = asciiLowercased(slug(of: id))
             if rowSlug.isEmpty || rowSlug == "free" { continue }
-            out.append(CatalogEntry(id: id, bareAmbiguous: (slugCounts[rowSlug] ?? 0) > 1, price: CatalogPrice(
-                input: input, output: output,
-                cacheRead: pricing.cacheRead.flatMap(tokenPrice), cacheWrite: pricing.cacheWrite.flatMap(tokenPrice))))
+            var price = CatalogPrice(input: input, output: output,
+                                     cacheRead: pricing.cacheRead.flatMap(tokenPrice), cacheWrite: pricing.cacheWrite.flatMap(tokenPrice))
+            price.long = long
+            out.append(CatalogEntry(id: id, bareAmbiguous: (slugCounts[rowSlug] ?? 0) > 1, price: price))
         }
         return out
     }
+
+    /// A row's one override when its only condition is the prompt's length. Other prices it names
+    /// (audio, 1-hour writes) don't matter here; an unknown key could be another condition.
+    private static func longPrice(_ overrides: JSONValue) -> CatalogPrice.Long? {
+        guard let rows = overrides.array, rows.count == 1, let row = rows[0].object,
+              row.keys.allSatisfy({ longPriceKeys.contains($0) }), let from = row["min_prompt_tokens"]?.int, from > 0 else { return nil }
+        func price(_ key: String) -> Double? { row[key]?.string.flatMap(tokenPrice) }
+        guard let input = price("prompt"), let output = price("completion") else { return nil }
+        return CatalogPrice.Long(from: from, input: input, output: output, cacheRead: price("input_cache_read"), cacheWrite: price("input_cache_write"))
+    }
+
+    private static let longPriceKeys: Set<String> = ["min_prompt_tokens", "prompt", "completion", "input_cache_read", "input_cache_write",
+                                                     "input_cache_write_1h", "audio", "input_audio_cache"]
 
     private struct PricingFields {
         var prompt, completion, cacheRead, cacheWrite: String?

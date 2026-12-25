@@ -73,9 +73,12 @@ public enum ClaudeTranscript {
                 tools = tools.adding(pendingResults)
                 pendingResults = ToolTally()
             }
-            let cost = prices.cost(model: model, TokenCostSpec(
-                pureInput: tokensIn, pureOutput: tokensOut, cacheRead: cacheRead,
-                cacheWrite: max(cacheWrite - hourWrite, 0), cacheWrite1h: hourWrite))
+            var spec = TokenCostSpec(pureInput: tokensIn, pureOutput: tokensOut, cacheRead: cacheRead,
+                                     cacheWrite: max(cacheWrite - hourWrite, 0), cacheWrite1h: hourWrite)
+            spec.fast = usage["speed"]?.string == "fast"
+            spec.usOnly = usage["inference_geo"]?.string == "us"
+            spec.webSearches = usage.pointer("/server_tool_use/web_search_requests")?.int ?? 0
+            let cost = prices.cost(model: model, spec)
 
             var event = UsageEvent(at: at, provider: "ClaudeCode", model: strings.intern(model),
                                    projectKey: strings.intern(TeamsLabels.projectKey(workDir: cwdSeen ?? fallbackDir, private: false)),

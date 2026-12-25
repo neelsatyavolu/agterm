@@ -32,6 +32,10 @@
 - Fixed: Long messages between agents no longer arrive split into pieces.
 - Fixed: Messages to Codex no longer wait in its box for you to press Return. It happened with long messages, and with ones ending in a `$skill` or `@file`.
 - Fixed: A message from another agent no longer sends or erases what you're writing in a Claude Code, Codex or Grok tab. Your draft is put away, the message goes on its own, and the draft comes back with anything you typed meanwhile. If agterm can't put a draft away safely, the message isn't sent and the other agent is told to try again.
+- Fixed: Costs in Teams, Usage and tabs cover Claude Opus 5.6, Claude Sonnet 5.6 and GPT-6.3 Astra, and GPT-5.6 Sol is counted at its current price. Usage already recorded is priced again when prices change.
+- Fixed: Costs count fast mode, US-only Claude requests, Claude's web searches, and the higher price of very long prompts for models agterm learns about between updates.
+- Fixed: Past days in Teams no longer shrink when Claude Code deletes conversations older than 30 days.
+- Fixed: On Windows, a tab's cost includes Claude's workflow agents and counts a request copied into a subagent's conversation once.
 
 ## 1.5.1 — 2026-12-20
 - Fixed: agterm for Windows showed a WSL tab running Claude Code as Codex when Claude had started Codex in the background. A tab now shows the agent in its terminal's foreground, so other computers see it as Claude and can ask it questions.

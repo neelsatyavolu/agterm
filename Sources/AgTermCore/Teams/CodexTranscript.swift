@@ -72,6 +72,8 @@ struct CodexRolloutParser {
     var boundary = CodexHistoryBoundary()
     var pendingTools = ToolTally()
     var turnID = ""
+    /// The session's speed, which it can change between turns: fast mode has its own prices.
+    var tier = ""
     var nativeTurns: Set<String> = []
     var nativeResponses: Set<String> = []
     /// Per turn: measured response usage, and the largest turn total reported.
@@ -99,6 +101,7 @@ struct CodexRolloutParser {
         if let m = (v.pointer("/payload/model") ?? v.pointer("/payload/turn_context/model") ?? v["model"])?.string,
            !m.isEmpty { model = m }
         if type == "session_meta", let payload = v["payload"] { readHeader(payload) }
+        if let settings = v.pointer("/payload/thread_settings"), settings.isObject { tier = settings["service_tier"]?.string ?? "" }
         if type == "turn_context" { turnID = v.pointer("/payload/turn_id")?.string ?? "" }
 
         let native = type == "token_usage_record"
@@ -205,11 +208,12 @@ struct CodexRolloutParser {
         let split = t.splitInput
         // A missing write counter is not an explicit zero on write-priced models.
         let writeReported = (lastUsage?["cache_write_input_tokens"]?.int).map { $0 >= 0 } ?? false
-        let cost = prices.cost(model: model, TokenCostSpec(pureInput: split.uncached, pureOutput: t.output,
-                                                           cacheRead: split.cached, cacheWrite: split.cacheWrite))
+        var spec = TokenCostSpec(pureInput: split.uncached, pureOutput: t.output, cacheRead: split.cached, cacheWrite: split.cacheWrite)
+        spec.fast = ["fast", "priority"].contains(tier)
+        let cost = prices.cost(model: model, spec)
         // A cumulative-only delta may cover several requests, so request-tier
         // pricing cannot be reconstructed from it.
-        let incomplete = model.isEmpty || last == nil || (try? cost.get()) == nil || last.map { $0 != t } == true
+        let incomplete = model.isEmpty || !Self.pricedTiers.contains(tier) || last == nil || (try? cost.get()) == nil || last.map { $0 != t } == true
             || (prices.requiresCacheWriteUsage(model: model) && !writeReported)
         var e = UsageEvent(at: at, provider: "Codex", model: strings.intern(model),
                            projectKey: strings.intern(TeamsLabels.projectKey(workDir: cwd ?? "", private: false)), sessionID: parsedID)
@@ -224,6 +228,9 @@ struct CodexRolloutParser {
         out.append(e)
         eventTurns.append((turn, native))
     }
+
+    /// Speeds with a known price; "ultrafast" and "flex" aren't in the price table.
+    private static let pricedTiers: Set<String> = ["", "default", "auto", "standard", "fast", "priority"]
 
     // MARK: - Tool signals
 

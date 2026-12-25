@@ -37,7 +37,7 @@ final class TranscriptDiff {
     private var inFlight = Set<String>()
     /// Per transcript: how far it has been read, the parser's state there, and its events.
     /// Agents only append, so each poll reads just the new lines.
-    private var tails: [String: (offset: UInt64, parser: any TranscriptLineParser, events: [UsageEvent])] = [:]
+    private var tails: [String: (offset: UInt64, parser: any TranscriptLineParser, events: [UsageEvent], priced: PricedModels)] = [:]
     /// Where each Claude session's transcript was found, so polls don't list ~/.claude/projects.
     private var claudePaths: [String: URL] = [:]
     /// Per transcript: how far it has been scanned for a title, and the scan so far.
@@ -172,15 +172,17 @@ final class TranscriptDiff {
         lock.lock()
         var tail = tails[file.path]
         lock.unlock()
+        let prices = PriceList.current()
+        if tail?.priced.isOutdated(by: prices) == true { tail = nil }
         if let hit = tail, hit.offset == size { return hit.events }
         // A shorter file was replaced or rewritten: start over.
-        if tail == nil || size < tail!.offset { tail = (0, makeParser(), []) }
-        guard var (offset, parser, _) = tail,
+        if tail == nil || size < tail!.offset { tail = (0, makeParser(), [], PricedModels()) }
+        guard var (offset, parser, _, _) = tail,
               let end = TranscriptFile.read(file.path, from: offset, line: { parser.feed($0) }) else { return nil }
         offset = end
         let events = parser.events
         lock.lock()
-        tails[file.path] = (offset, parser, events)
+        tails[file.path] = (offset, parser, events, PricedModels(events, prices: prices))
         lock.unlock()
         return events
     }

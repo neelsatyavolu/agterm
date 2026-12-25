@@ -19,6 +19,41 @@ pub struct Rates {
     pub output: f64,
     pub cache_read: f64,
     pub cache_write: f64,
+    /// What a long prompt multiplies these by.
+    #[serde(default)]
+    pub long: Option<LongPrompt>,
+}
+
+/// Once a request's whole prompt is over `over` tokens, its input classes cost `input` times as
+/// much and its output `output` times.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+pub struct LongPrompt {
+    pub over: u64,
+    pub input: f64,
+    pub output: f64,
+}
+
+/// How a request was answered, when that changes its price.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Service {
+    /// Fast mode (OpenAI: once "priority").
+    pub fast: bool,
+    /// Kept in the US, for Claude.
+    pub us_only: bool,
+    /// Claude's own web searches, billed per search.
+    pub searches: u32,
+    /// A speed without a known price.
+    pub unknown: bool,
+}
+
+/// What fast mode multiplies every token class by; None without a published fast price.
+fn fast_multiplier(key: &str) -> Option<f64> {
+    const DOUBLE: [&str; 21] = [
+        "claude-fable-5-2", "claude-mythos-5-2", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "gpt-6.3-astra", "gpt-6.2-astra",
+        "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6", "gpt-5.6-sol", "gpt-5.6-terra",
+        "gpt-5.6-luna", "gpt-5.4", "gpt-5.4-mini", "gpt-5.3-codex", "gpt-5.2",
+    ];
+    if DOUBLE.contains(&key) { Some(2.0) } else { (key == "gpt-5.5").then_some(2.5) }
 }
 
 #[derive(Deserialize)]
@@ -58,22 +93,24 @@ fn key(model: &str) -> String {
     dated.map_or(bare, |(name, _)| name).replace('.', "-")
 }
 
-/// What one request cost: tokens of input (not counting the cache), output, cache reads, and
-/// cache writes kept five minutes and an hour. None for a model without a price.
-pub fn cost(model: &str, input: u64, output: u64, read: u64, write: u64, hour_write: u64) -> Option<f64> {
+/// What one request cost, from its tokens: input (not counting the cache), output, cache reads,
+/// and cache writes kept five minutes and an hour. None for a model or speed without a price.
+pub fn cost(model: &str, [input, output, read, write, hour_write]: [u64; 5], service: Service) -> Option<f64> {
     let key = key(model);
     let rates = *table().read().unwrap().get(&key)?;
-    // Long prompts cost more: xAI from 200k tokens, OpenAI above 272k, Haiku 5.5 above 100k.
-    let long = match key.as_str() {
-        "claude-haiku-5-5" => Some((100_000, 5.0, 5.0)),
-        k if k.starts_with("grok-") && k != "grok-4.7-build-fast" => Some((199_999, 2.0, 2.0)),
-        k if ["gpt-5.4", "gpt-5.5", "gpt-5.6", "gpt-6", "gpt-daybreak"].iter().any(|p| k.starts_with(p)) && !k.ends_with("-mini") && !k.ends_with("-nano") => Some((272_000, 2.0, 1.5)),
-        _ => None,
-    };
     let prompt = input + read + write + hour_write;
-    let (more_in, more_out) = long.filter(|(from, ..)| prompt > *from).map_or((1.0, 1.0), |(_, i, o)| (i, o));
+    let (more_in, more_out) = rates.long.filter(|l| prompt > l.over).map_or((1.0, 1.0), |l| (l.input, l.output));
     let into = input as f64 * rates.input + read as f64 * rates.cache_read + write as f64 * rates.cache_write + hour_write as f64 * rates.input * 2.0;
-    Some((into * more_in + output as f64 * rates.output * more_out) / 1e6)
+    let claude = key.starts_with("claude-");
+    let mut multiplier = if claude && service.us_only { 1.1 } else { 1.0 };
+    if service.unknown {
+        return None;
+    }
+    if service.fast {
+        multiplier *= fast_multiplier(&key)?;
+    }
+    let searches = if claude { service.searches as f64 * 0.01 } else { 0.0 };
+    Some((into * more_in + output as f64 * rates.output * more_out) / 1e6 * multiplier + searches)
 }
 
 /// Uses the downloaded prices, and downloads them again once they're a day old.
@@ -82,7 +119,11 @@ pub fn keep_current() {
     std::thread::spawn(move || loop {
         let use_file = || std::fs::read(&file).ok().and_then(|d| parse(&d)).filter(|t| !t.is_empty()).map(|new| {
             let mut all = (**table().read().unwrap()).clone();
-            all.extend(new);
+            for (id, mut rates) in new {
+                // A list from before it said what long prompts cost.
+                rates.long = rates.long.or_else(|| all.get(&id).and_then(|r: &Rates| r.long));
+                all.insert(id, rates);
+            }
             *table().write().unwrap() = Arc::new(all);
         });
         use_file();
@@ -106,10 +147,15 @@ mod tests {
     #[test]
     fn prices_known_models_only() {
         assert_eq!(key("anthropic/claude-opus-4.1-20250805"), "claude-opus-4-1");
-        assert_eq!(cost("claude-opus-5", 1_000_000, 0, 0, 0, 0), Some(5.0));
-        assert_eq!(cost("claude-opus-5", 0, 1_000_000, 1_000_000, 0, 1_000_000), Some(25.0 + 0.5 + 10.0));
-        assert_eq!(cost("gpt-6-sol", 300_000, 0, 0, 0, 0), Some(1.2), "a long prompt costs twice as much");
-        assert_eq!(cost("somebody-elses-model", 1, 1, 0, 0, 0), None);
+        assert_eq!(cost("claude-opus-5", [1_000_000, 0, 0, 0, 0], Service::default()), Some(5.0));
+        assert_eq!(cost("claude-opus-5", [0, 1_000_000, 1_000_000, 0, 1_000_000], Service::default()), Some(25.0 + 0.5 + 10.0));
+        assert_eq!(cost("gpt-6-sol", [300_000, 0, 0, 0, 0], Service::default()), Some(1.2), "a long prompt costs twice as much");
+        let fast = Service { fast: true, ..Service::default() };
+        assert_eq!(cost("claude-opus-5-6", [1_000_000, 0, 0, 0, 0], fast), Some(8.0));
+        assert_eq!(cost("claude-sonnet-5-6", [1, 0, 0, 0, 0], fast), None, "no fast price is published");
+        assert_eq!(cost("claude-opus-5-6", [0; 5], Service { searches: 3, ..Service::default() }), Some(0.03));
+        assert_eq!(cost("gpt-6.3-astra", [1_000_000, 0, 0, 0, 0], fast), Some(32.0), "fast and long prompts add up");
+        assert_eq!(cost("somebody-elses-model", [1, 1, 0, 0, 0], Service::default()), None);
         assert!(parse(b"{\"models\":[{\"ids\":[\"x\"],\"input\":-1,\"output\":1,\"cacheRead\":1,\"cacheWrite\":1}]}").unwrap().is_empty());
     }
 }

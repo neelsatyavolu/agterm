@@ -25,7 +25,7 @@ pub fn report() -> Report {
     let log = |i: i64, folder: &str, model: &str| {
         let turns = (0..30).filter(|day| (day * 7 + i) % 5 != 0).map(|day| {
             let size = 40_000 + ((day * 37 + i * 11) % 23) as u64 * 9_000;
-            Turn { id: format!("{i} {day}"), at: now - day * 86_400, model: model.into(), counts: [size, size / 3, size * 24, size * 2, 0] }
+            Turn { id: format!("{i} {day}"), at: now - day * 86_400, model: model.into(), counts: [size, size / 3, size * 24, size * 2, 0], ..Turn::default() }
         });
         let source = Source { agent: if model.starts_with("gpt") { "codex" } else { "claude" }, path: format!("{i}").into(), subagent: false };
         (source, Log { folder: Some(folder.into()), turns: turns.collect() })
