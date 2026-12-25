@@ -171,6 +171,7 @@ final class HostedSession {
 
     /// Whether the program asked for application cursor keys (arrows send `ESC O`).
     var applicationCursor: Bool { terminal.applicationCursor }
+    var bracketedPaste: Bool { terminal.bracketedPasteMode }
 
     /// What the pty has in the foreground, looked up on this machine.
     func foreground() -> ForegroundInfo {

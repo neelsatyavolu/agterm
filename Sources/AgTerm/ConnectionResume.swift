@@ -111,10 +111,11 @@ final class ConnectionResume {
                                         tabID: tabID)
         }
         history[tabID] = recent + [now]
-        // Same as typing from the phone: clear the line, type, wait, then Enter.
-        session.view.send(txt: "\u{15}" + AccountSwitcher.continuePrompt)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak session] in session?.view.send(txt: "\r") }
-        Notifier.shared.post(title: "Back online", body: "Claude Code lost its connection; agterm told it to continue.", tabID: tabID)
+        Task { @MainActor in
+            let told = await AgentDelivery(to: session)?.send(AccountSwitcher.continuePrompt) == .delivered
+            Notifier.shared.post(title: "Back online", body: told ? "Claude Code lost its connection; agterm told it to continue."
+                : "Claude Code lost its connection. Tell it to continue when you're ready; agterm left what's in its box alone.", tabID: tabID)
+        }
     }
 
     /// Any HTTP answer from the API, even an error status, means the connection is back.

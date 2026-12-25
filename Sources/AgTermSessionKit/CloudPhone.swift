@@ -246,7 +246,7 @@ final class CloudPhone {
         guard let session = session(thread) else {
             return send(["type": "error", "threadId": thread, "message": "That agterm tab is closed."])
         }
-        session.type("\u{15}" + text)
+        session.type(ChatInput.typing(text, bracketedPaste: session.bracketedPaste) ?? ChatInput.clearLine)
         queue.asyncAfter(deadline: .now() + 0.3) { [weak session] in session?.type("\r") }
     }
 

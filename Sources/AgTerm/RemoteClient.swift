@@ -279,10 +279,23 @@ final class RemoteClient: ObservableObject {
 
     private func tab(_ id: String) -> TerminalSession? { tabs().first { $0.tabID == id } }
 
-    /// Same as agmux for terminals: clear the line, type, wait, then Enter.
+    /// To an agent, without touching a draft you left in its box. To a shell, or an agent that's
+    /// asking something (your message is the answer): clear the line, type, wait, then Enter.
     private func type(_ text: String, into thread: String) {
         guard let tab = tab(thread) else {
             return send(["type": "error", "threadId": thread, "message": "That agterm tab is closed."])
+        }
+        if !tab.isAsking, let delivery = AgentDelivery(to: tab) {
+            Task { @MainActor in
+                let problem: String? = switch await delivery.send(text) {
+                case .delivered: nil
+                case .exited: "That tab's agent has exited."
+                case .asking: "The agent is asking something. Answer it, then send this again."
+                case .writing: "There's a draft in that tab on your Mac that agterm can't put aside. Send or clear it first."
+                }
+                if let problem { self.send(["type": "error", "threadId": thread, "message": problem]) }
+            }
+            return
         }
         let keys = ChatInput.typing(text, bracketedPaste: tab.view.getTerminal().bracketedPasteMode)
         tab.view.send(txt: keys ?? ChatInput.clearLine)

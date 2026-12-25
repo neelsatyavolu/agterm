@@ -88,6 +88,29 @@ final class SessionServerTests: XCTestCase {
         XCTAssertTrue(String(decoding: screen, as: UTF8.self).contains("]7501;state=blocked:kind=question:app=x"))
     }
 
+    /// The helper runs for weeks: a program that reports all day, under ever new names, mustn't
+    /// grow it, nor what a window is sent when it connects.
+    func testManyReportsKeepMemoryFlat() throws {
+        let client = try connect()
+        defer { client.close() }
+        let report = #"printf "\033]7501;state=working:id=task%d:msg=%s\007line %d\r\n", i, m, i"#
+        // The first 20,000 fill the scrollback; only growth after that counts.
+        let info = try spawn(client, "awk 'BEGIN { m = \"aGVsbG8gdGhlcmU=\"; for (i = 0; i < 200000; i++) { \(report); if (i == 20000) { printf \"WARM\"; fflush(); system(\"sleep 1\") } } printf \"FINISHED\" }'; sleep 5")
+        try drain(client, until: "WARM", timeout: 20)
+        usleep(500_000)
+        let before = processFootprint()
+        try drain(client, until: "FINISHED", timeout: 60)
+        XCTAssertLessThan(processFootprint() - before, 12 * 1024 * 1024)
+
+        let second = try connect()
+        defer { second.close() }
+        try second.send(.attach(id: info.id))
+        guard case .attached = try second.receive(timeout: 5) else { return XCTFail("expected attached") }
+        if let fd = second.takeFD() { close(fd) }
+        guard case .replay(let screen) = try second.receive(timeout: 5) else { return XCTFail("expected replay") }
+        XCTAssertLessThanOrEqual(String(decoding: screen, as: UTF8.self).components(separatedBy: "]7501;state=working").count - 1, 256)
+    }
+
     /// A cloud machine stops once nobody is connected and its shells have gone quiet.
     func testQuietOnlyWithoutClientsAndOutput() throws {
         let client = try connect()
@@ -262,6 +285,19 @@ final class SessionServerTests: XCTestCase {
     }
 
     /// Accumulates replay and output text until it contains `needle` or the time is up.
+    /// `collect` that keeps only the end, for output too long to hold.
+    private func drain(_ client: WireConnection, until needle: String, timeout: TimeInterval) throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        var end = ""
+        while !end.contains(needle) {
+            let left = deadline.timeIntervalSinceNow
+            guard left > 0 else { return XCTFail("no \(needle)") }
+            if case .output(let bytes) = try client.receive(timeout: left) {
+                end = String(end.suffix(needle.count)) + String(decoding: bytes, as: UTF8.self)
+            }
+        }
+    }
+
     private func collect(_ client: WireConnection, until needle: String, timeout: TimeInterval) throws -> String {
         let deadline = Date().addingTimeInterval(timeout)
         var text = ""

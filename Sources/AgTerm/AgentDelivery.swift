@@ -13,6 +13,19 @@ struct AgentDelivery {
     /// The same agent is still in the foreground, so nothing can land at a shell prompt.
     let stillThere: () -> Bool
 
+    /// To the agent in `tab` now, for as long as it's that one; nil when there is none.
+    init?(to tab: TerminalSession) {
+        guard let agent = tab.agentName else { return nil }
+        self.init(tab: tab, agent: agent) { [weak tab] in
+            tab?.pollProcess()
+            return tab?.agentName == agent
+        }
+    }
+
+    init(tab: TerminalSession, agent: String, stillThere: @escaping () -> Bool) {
+        (self.tab, self.agent, self.stillThere) = (tab, agent, stillThere)
+    }
+
     func send(_ text: String) async -> Outcome {
         guard stillThere() else { return .exited }
         // Enter would pick the highlighted answer, usually "Yes".
