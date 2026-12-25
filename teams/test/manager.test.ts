@@ -154,6 +154,19 @@ describe("CSV export", () => {
     expect(col(max, "active_session_hours")).toBe("2");
   });
 
+  it("marks a day whose cost is only a minimum", async () => {
+    const env = await fixture();
+    await addMetric(env, "emp1", "2026-07-29T14");
+    await addMetric(env, "emp1", "2026-07-29T15");
+    await addMetric(env, "mgr1", "2026-07-29T14");
+    await env.DB.prepare("UPDATE metric_hourly SET cost_incomplete = 0 WHERE user_id = 'mgr1' OR hour_utc = '2026-07-29T14'").run();
+    const body = await (await exportCsv(req("https://x/e.csv"), env, principal("owner1"), "tm1")).text();
+    const [header, ...rows] = body.trim().split("\n").map((line) => line.split(","));
+    const flag = (name: string) => rows.find((row) => row.includes(name))![header.indexOf("cost_incomplete")];
+    expect(flag("Eve Employee")).toBe("1");
+    expect(flag("Max Manager")).toBe("0");
+  });
+
   it("gives an employee only their own rows, without a 403", async () => {
     const env = await fixture();
     await addMetric(env, "emp1", "2026-07-29T14");

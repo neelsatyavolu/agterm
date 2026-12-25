@@ -59,6 +59,9 @@ const COLUMNS = [
   "files_changed",
   "lines_added",
   "lines_removed",
+  // 1 when some usage had no known price, so cost_usd is a minimum. Last, so
+  // spreadsheets that read columns by position keep working.
+  "cost_incomplete",
 ] as const;
 
 /**
@@ -169,7 +172,8 @@ export async function exportCsv(
               SUM(tool_mcp) AS tool_mcp, SUM(tool_other) AS tool_other,
               SUM(tool_errors) AS tool_errors, SUM(tools_measured) AS tools_measured,
               SUM(files_changed) AS files_changed, SUM(lines_added) AS lines_added,
-              SUM(lines_removed) AS lines_removed
+              SUM(lines_removed) AS lines_removed,
+              MAX(cost_incomplete) AS cost_incomplete
        FROM metric_hourly
        WHERE ${clauses.join(" AND ")}
        GROUP BY 1, user_id, provider, model, project_key
@@ -229,6 +233,7 @@ export async function exportCsv(
         n("files_changed"),
         n("lines_added"),
         n("lines_removed"),
+        n("cost_incomplete"),
       ]),
     );
   }
