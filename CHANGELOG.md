@@ -37,6 +37,7 @@
 - Fixed: Past days in Teams no longer shrink when Claude Code deletes conversations older than 30 days.
 - Fixed: Starting OpenCode, or another agent that doesn't report what it's doing, in a tab you then left could notify you that it had finished.
 - Fixed: The terminal's automatic answers to a program's questions no longer count as you typing, which could make a tab look busy.
+- Changed: agterm for Windows does less in the background while your tabs are quiet, most of all with WSL tabs open.
 - Fixed: OpenCode tabs say NEEDS YOU, and what for, when OpenCode asks for permission or asks a question.
 - Fixed: A model that got its price after a conversation began stayed unpriced in that conversation.
 - Fixed: On Windows, Codex costs match the Mac's: forked conversations don't count their parent's requests, and requests reported together aren't billed as one long prompt.

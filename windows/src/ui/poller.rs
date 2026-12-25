@@ -1,5 +1,6 @@
 //! Finds the agent in each tab off the UI thread: every second for native tabs (the process
-//! tree), every two seconds per WSL distro (`wsl::POLL_SCRIPT`), plus each tab's git branch.
+//! tree), every two seconds per WSL distro (`wsl::POLL_SCRIPT`), plus each tab's git branch. Less
+//! often while the tabs are quiet: an agent that starts, works or quits prints something.
 
 use crate::conversations::Running;
 use crate::{claude, gitinfo, node, procs, wsl};
@@ -14,6 +15,40 @@ pub struct Watch {
     pub tab_id: String,
     pub shell_pid: u32,
     pub wsl_distro: Option<String>,
+    /// When it last printed something or you typed in it.
+    pub last_active: Option<Instant>,
+}
+
+/// Tabs are quiet once nothing has happened in them for this long.
+const SETTLED: Duration = Duration::from_secs(10);
+const NATIVE: Pace = Pace { active: Duration::from_millis(900), quiet: Duration::from_secs(5) };
+const WSL: Pace = Pace { active: Duration::from_secs(2), quiet: Duration::from_secs(15) };
+
+/// How long to leave between two looks at the tabs.
+struct Pace {
+    active: Duration,
+    quiet: Duration,
+}
+
+/// The last look at the native tabs, or at the WSL ones.
+#[derive(Default)]
+struct Look {
+    at: Option<Instant>,
+    tabs: Vec<String>,
+}
+
+impl Look {
+    /// Whether to look again, noting that it's being done.
+    fn due(&mut self, watch: &[&Watch], pace: &Pace, now: Instant) -> bool {
+        let tabs: Vec<String> = watch.iter().map(|w| w.tab_id.clone()).collect();
+        let quiet = watch.iter().all(|w| w.last_active.is_none_or(|t| now.saturating_duration_since(t) > SETTLED));
+        let wait = if quiet { pace.quiet } else { pace.active };
+        let due = !tabs.is_empty() && (tabs != self.tabs || self.at.is_none_or(|at| now.saturating_duration_since(at) >= wait));
+        if due {
+            *self = Look { at: Some(now), tabs };
+        }
+        due
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -53,19 +88,19 @@ impl Poller {
             .name("tab-poller".into())
             .spawn(move || {
                 let mut snapshot = procs::Snapshot::new();
-                let mut wsl_last: Option<Instant> = None;
+                let (mut native_look, mut wsl_look) = (Look::default(), Look::default());
+                let mut native_found: HashMap<String, Detected> = HashMap::new();
                 let mut wsl_found: HashMap<String, wsl::WslTab> = HashMap::new();
                 loop {
                     let watch = me.watch.lock().unwrap().clone();
                     let mut found = HashMap::new();
-                    if watch.iter().any(|w| w.wsl_distro.is_none()) {
+                    let (in_wsl, here): (Vec<&Watch>, Vec<&Watch>) = watch.iter().partition(|w| w.wsl_distro.is_some());
+                    if native_look.due(&here, &NATIVE, Instant::now()) {
                         let all = snapshot.refresh();
-                        for w in watch.iter().filter(|w| w.wsl_distro.is_none()) {
-                            found.insert(w.tab_id.clone(), native(&all, w.shell_pid));
-                        }
+                        native_found = here.iter().map(|w| (w.tab_id.clone(), native(&all, w.shell_pid))).collect();
                     }
-                    if watch.iter().any(|w| w.wsl_distro.is_some()) && wsl_last.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
-                        wsl_last = Some(Instant::now());
+                    found.extend(here.iter().filter_map(|w| Some((w.tab_id.clone(), native_found.get(&w.tab_id)?.clone()))));
+                    if wsl_look.due(&in_wsl, &WSL, Instant::now()) {
                         wsl_found = poll_wsl(&watch);
                     }
                     for w in &watch {
@@ -137,6 +172,22 @@ fn poll_wsl(watch: &[Watch]) -> HashMap<String, wsl::WslTab> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quiet_tabs_are_looked_at_less() {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let tab = |id: &str, active: u64| Watch { tab_id: id.into(), shell_pid: 1, wsl_distro: None, last_active: Some(at(active)) };
+        let (mut look, a) = (Look::default(), tab("a", 0));
+        assert!(!look.due(&[], &NATIVE, at(0)), "no tabs, nothing to look for");
+        assert!(look.due(&[&a], &NATIVE, at(0)));
+        assert!(look.due(&[&a], &NATIVE, at(1)));
+        assert!(look.due(&[&a], &NATIVE, at(11)));
+        assert!(!look.due(&[&a], &NATIVE, at(12)), "quiet for over ten seconds");
+        assert!(look.due(&[&tab("a", 13)], &NATIVE, at(13)), "it printed something");
+        assert!(look.due(&[&a], &NATIVE, at(18)), "still looked at now and then");
+        assert!(look.due(&[&a, &tab("b", 0)], &NATIVE, at(19)), "a new tab");
+    }
 
     #[test]
     fn wsl_paths_read_through_the_share() {

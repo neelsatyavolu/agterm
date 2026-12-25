@@ -195,7 +195,10 @@ impl App {
         *self.services.poller.watch.lock().unwrap() = self
             .tabs
             .iter()
-            .map(|t| Watch { tab_id: t.id.clone(), shell_pid: t.term.pid, wsl_distro: t.profile.wsl_distro().map(String::from) })
+            .map(|t| Watch {
+                tab_id: t.id.clone(), shell_pid: t.term.pid, wsl_distro: t.profile.wsl_distro().map(String::from),
+                last_active: t.term.last_output.max(*t.term.last_input.lock().unwrap()),
+            })
             .collect();
         let links: HashMap<_, _> = self.tabs.iter().map(|t| (t.id.clone(), t.term.link())).collect();
         self.services.hub.update(self.tabs.iter().map(Tab::info).collect(), links);
