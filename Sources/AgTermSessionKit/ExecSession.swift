@@ -17,6 +17,8 @@ final class ExecSession {
     private let queue: DispatchQueue
     private var stdin: PtyWriter?
     private var readers: [DispatchSourceRead] = []
+    /// Read what each output has, by its place in `readers`.
+    private var drains: [() -> Void] = []
     private var suspended = false
     private var openOutputs = 2
     private var status: Int32?
@@ -101,18 +103,24 @@ final class ExecSession {
         UnixSocket.setNonBlocking(fd)
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         let buffer = UnsafeMutableRawPointer.allocate(byteCount: Self.readSize, alignment: 8)
-        source.setEventHandler { [weak self] in
-            guard let self else { return }
-            let count = Foundation.read(fd, buffer, Self.readSize)
-            if count > 0 {
-                self.send(wrap(Data(bytes: buffer, count: count)))
-            } else if count == 0 || (errno != EAGAIN && errno != EINTR) {
-                guard !self.readers[index].isCancelled else { return }
-                self.readers[index].cancel()
-                self.openOutputs -= 1
-                self.finishIfDone()
+        // Everything there is, to the end: Linux reports a closed pipe only once, so stopping
+        // after one read would leave the rest of the output and its end unseen.
+        let drain = { [weak self] in
+            while let self, !self.suspended, !self.readers[index].isCancelled {
+                let count = Foundation.read(fd, buffer, Self.readSize)
+                if count > 0 {
+                    self.send(wrap(Data(bytes: buffer, count: count)))
+                } else if count == 0 || (errno != EAGAIN && errno != EINTR) {
+                    self.readers[index].cancel()
+                    self.openOutputs -= 1
+                    self.finishIfDone()
+                } else if errno == EAGAIN {
+                    return
+                }
             }
         }
+        drains.append(drain)
+        source.setEventHandler(handler: drain)
         source.setCancelHandler {
             buffer.deallocate()
             Foundation.close(fd)
@@ -130,6 +138,7 @@ final class ExecSession {
             guard let self, self.suspended else { return }
             self.suspended = false
             self.readers.forEach { $0.resume() }
+            self.drains.forEach { $0() }
         }
     }
 
