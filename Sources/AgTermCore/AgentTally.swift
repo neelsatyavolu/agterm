@@ -17,12 +17,14 @@ public struct AgentTally: Equatable, Sendable {
     public private(set) var model: String?
 
     private var edits = RecordedEdits()
+    /// OpenCode's and Kilo's edits are read apart from their replies, which can fail on its own.
+    public var readEdits = false
 
     public init() {}
 
     /// Lines its edits changed, for agents that record them (not Gemini CLI and Kimi Code).
     public var lines: LineChange { edits.total }
-    public static func recordsLines(_ agent: String) -> Bool { ["opencode", "kilo", "pi", "droid"].contains(agent) }
+    public func recordsLines(_ agent: String) -> Bool { readEdits || ["pi", "droid"].contains(agent) }
 
     public var tokens: Int { calls.values.reduce(0) { $0 + $1.spec.pureInput + $1.spec.pureOutput } }
 

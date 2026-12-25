@@ -402,6 +402,12 @@ mod tests {
         let edits = |since| open_code_edits(&found.path, "a", since).unwrap().into_iter().map(|(id, _, change)| (id, change)).collect::<HashMap<_, _>>();
         assert_eq!(edits(0), HashMap::from([("p1", (3, 1)), ("p3", (7, 1)), ("p4", (3, 1)), ("p5", (2, 0))].map(|(id, c)| (id.to_string(), c))));
         assert_eq!(edits(40).len(), 2);
+
+        let mut meter = crate::usage::Meter::default();
+        db.execute_batch("ALTER TABLE part RENAME TO aside").unwrap();
+        assert_eq!(meter.stored("opencode", &found.path, "a").unwrap().lines, None, "git counts instead");
+        db.execute_batch("ALTER TABLE aside RENAME TO part").unwrap();
+        assert_eq!(meter.stored("opencode", &found.path, "a").unwrap().lines, Some((15, 3)));
     }
 
     #[test]

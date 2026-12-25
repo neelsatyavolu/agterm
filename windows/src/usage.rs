@@ -346,6 +346,8 @@ struct Stored {
     /// OpenCode's latest edit was written.
     edits: HashMap<String, Change>,
     next: i64,
+    /// Its edits couldn't be read.
+    unread: bool,
 }
 
 pub(crate) type Stamp = Vec<Option<(u64, std::time::SystemTime)>>;
@@ -365,17 +367,22 @@ impl Meter {
                 }
             } else {
                 stored.turns = records::open_code_turns(path, id)?;
-                for (edit, at, change) in records::open_code_edits(path, id, stored.next).unwrap_or_default() {
+                // Its replies still count without them, and git says what changed.
+                let edits = records::open_code_edits(path, id, stored.next);
+                stored.unread = edits.is_none();
+                for (edit, at, change) in edits.unwrap_or_default() {
                     stored.next = stored.next.max(at);
                     stored.edits.insert(edit, change);
                 }
             }
-            stored.stamp = now;
+            if !stored.unread {
+                stored.stamp = now;
+            }
         }
         let turns = &stored.turns;
         let mut usage = Usage { model: turns.iter().rev().map(|t| t.model.clone()).find(|m| !m.is_empty()), ..Usage::default() };
         turns.iter().for_each(|t| usage.add(t));
-        usage.lines = Some(lines::sum(stored.edits.values().copied()));
+        usage.lines = (!stored.unread || !stored.edits.is_empty()).then(|| lines::sum(stored.edits.values().copied()));
         Some(usage)
     }
 
@@ -388,7 +395,11 @@ impl Meter {
             "droid" => {
                 let reader = self.readers.entry(path.into()).or_default();
                 reader.follow(agent, path)?;
-                return droid(path).map(|usage| Usage { lines: Some(lines::total([&reader.lines].into_iter())), ..usage });
+                // Its totals are in a file of their own, which can come later than its first edit.
+                if let Some(usage) = droid(path) {
+                    reader.usage = usage;
+                }
+                return Some(Usage { lines: Some(lines::total([&reader.lines].into_iter())), ..reader.usage.clone() });
             }
             "kimi" => {
                 let agents = std::fs::read_dir(path.join("agents")).ok()?;
@@ -508,7 +519,7 @@ mod tests {
             Meter::default().read(agent, &path).unwrap()
         };
         let pi = |id: &str| json!({"id": id, "message": {"role": "assistant", "model": "grok-4.6", "usage": {"input": 100, "output": 10, "cacheRead": 640, "cost": {"total": 0.25}}}}).to_string() + "\n";
-        let edit = json!({"message": {"role": "toolResult", "toolCallId": "e", "isError": false, "details": {"patch": "--- /a\n+++ /a\n@@ -1,3 +1,3 @@\n same\n-old\n--- was a rule\n+new\n"}}}).to_string() + "\n";
+        let edit = json!({"message": {"role": "toolResult", "toolCallId": "e", "isError": false, "details": {"patch": "--- /a\n+++ /a\n@@ -1,3 +1,3 @@\n same\r\n-old\r\n--- was a rule\n+new\n"}}}).to_string() + "\n";
         let write = |id: &str, failed: bool| json!({"message": {"role": "assistant", "content": [{"type": "toolCall", "id": id, "name": "write", "arguments": {"content": "a\nb\n"}}]}}).to_string() + "\n"
             + &json!({"message": {"role": "toolResult", "toolCallId": id, "isError": failed}}).to_string() + "\n";
         let usage = read("pi", "pi.jsonl", pi("a") + &pi("b") + &pi("b") + &edit + &write("w", false) + &write("x", true));
@@ -523,9 +534,12 @@ mod tests {
         let result = |id: &str, failed: bool, content: String| json!({"message": {"content": [{"type": "tool_result", "tool_use_id": id, "is_error": failed, "content": content}]}}).to_string() + "\n";
         let created = json!({"message": {"content": [{"type": "tool_use", "id": "c", "name": "Create", "input": {"content": "a\nb"}}]}}).to_string() + "\n";
         let shown = json!({"diffLines": [{"type": "unchanged"}, {"type": "removed"}, {"type": "added"}, {"type": "added"}]}).to_string();
-        let usage = read("droid", "d.jsonl", created + &result("c", false, "File created successfully".into()) + &result("e", false, shown) + &result("f", true, "no".into()));
+        let usage = read("droid", "d.jsonl", created.clone() + &result("c", false, "File created successfully".into()) + &result("e", false, shown) + &result("f", true, "no".into()));
         assert_eq!((usage.tokens, usage.lines), (1_001_501, Some((4, 1))));
         assert!((usage.cost - (1_000_001.0 * 2.0 + 1500.0 * 10.0 + 2_000_000.0 * 0.1) / 1e6).abs() < 1e-6, "not one long prompt");
+
+        let usage = read("droid", "new.jsonl", created + &result("c", false, "File created successfully".into()));
+        assert_eq!((usage.tokens, usage.lines), (0, Some((2, 0))), "no totals yet");
 
         let turn = json!({"type": "usage.record", "model": "kimi-code/kimi-for-coding", "usage": {"inputOther": 10, "output": 4, "inputCacheRead": 17}, "time": 1}).to_string() + "\n";
         read("pi", "k/agents/main/wire.jsonl", turn.clone() + &turn);

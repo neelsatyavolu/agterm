@@ -129,6 +129,9 @@ impl FactFinder {
                 };
                 if let Some((id, path)) = file {
                     let usage = if DATABASES.contains(&agent) { meter.stored(agent, &path, &id) } else { meter.read(agent, &path) };
+                    if facts.conversation.as_ref() != Some(&id) {
+                        (facts.added, facts.removed) = (0, 0);
+                    }
                     if let Some((added, removed)) = usage.as_ref().and_then(|u| u.lines) {
                         (facts.added, facts.removed) = (added as usize, removed as usize);
                     }

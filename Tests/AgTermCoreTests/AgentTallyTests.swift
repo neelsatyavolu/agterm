@@ -17,7 +17,7 @@ final class AgentTallyTests: XCTestCase {
     func testCountsTheLinesEachAgentRecords() {
         let pi = read("pi",
             #"{"message":{"role":"assistant","content":[{"type":"toolCall","id":"w","name":"write","arguments":{"content":"a\nb\n"}},{"type":"toolCall","id":"x","name":"write","arguments":{"content":"a"}}]}}"#,
-            #"{"message":{"role":"toolResult","toolCallId":"e","isError":false,"details":{"patch":"--- /a\n+++ /a\n@@ -1,3 +1,3 @@\n same\n-old\n--- was a rule\n+new\n"}}}"#,
+            #"{"message":{"role":"toolResult","toolCallId":"e","isError":false,"details":{"patch":"--- /a\n+++ /a\n@@ -1,3 +1,3 @@\n same\r\n-old\r\n--- was a rule\n+new\n"}}}"#,
             #"{"message":{"role":"toolResult","toolCallId":"w","isError":false}}"#, #"{"message":{"role":"toolResult","toolCallId":"x","isError":true}}"#)
         XCTAssertEqual(pi.lines, LineChange(added: 3, removed: 2))
 

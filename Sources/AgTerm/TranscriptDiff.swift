@@ -116,7 +116,7 @@ final class TranscriptDiff {
             guard let (id, tally) = self.records.read(target) else { return nil }
             let cost = tally.cost(PriceList.current())
             var result = AgentUsage(added: tally.lines.added, removed: tally.lines.removed)
-            result.countsLines = AgentTally.recordsLines(target.agent)
+            result.countsLines = tally.recordsLines(target.agent)
             result.model = tally.model
             result.tokens = tally.tokens
             (result.costUSD, result.costIncomplete) = (cost.usd, cost.incomplete)

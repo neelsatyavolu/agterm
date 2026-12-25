@@ -25,9 +25,11 @@ final class AgentRecords {
             guard let rows = Self.messages(conversation.files[0], session: conversation.id, since: read.since) else { return nil }
             rows.forEach { read.tally.add(openCode: $0.id, $0.data) }
             read.since = rows.map(\.changed).max() ?? read.since
-            let edits = Self.edits(conversation.files[0], session: conversation.id, since: read.edited) ?? []
-            edits.forEach { read.tally.add(openCodeEdit: $0.id, added: $0.added, removed: $0.removed, written: $0.written) }
-            read.edited = edits.map(\.changed).max() ?? read.edited
+            if let edits = Self.edits(conversation.files[0], session: conversation.id, since: read.edited) {
+                edits.forEach { read.tally.add(openCodeEdit: $0.id, added: $0.added, removed: $0.removed, written: $0.written) }
+                read.edited = edits.map(\.changed).max() ?? read.edited
+                read.tally.readEdits = true
+            }
         default:
             let sizes = conversation.files.map { ($0, TranscriptFile.attributes($0.path)?[.size] as? UInt64) }
             // One that got shorter was written anew.
@@ -39,9 +41,8 @@ final class AgentRecords {
                 guard let end = TranscriptFile.read(file.path, from: offset, line: { tally.feed($0, agent: target.agent) }) else { continue }
                 (read.tally, read.offsets[file]) = (tally, end)
             }
-            if target.agent == "droid" {
-                guard let text = try? String(contentsOf: conversation.files[0].deletingPathExtension().appendingPathExtension("settings.json"), encoding: .utf8)
-                else { return nil }
+            // Its totals are in a file of their own, which can come later than its first edit.
+            if target.agent == "droid", let text = try? String(contentsOf: conversation.files[0].deletingPathExtension().appendingPathExtension("settings.json"), encoding: .utf8) {
                 read.tally.set(droid: text)
             }
         }
