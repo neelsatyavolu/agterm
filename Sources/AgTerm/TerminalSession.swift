@@ -335,6 +335,8 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         if !parsedTitle.topic.isEmpty {
             return agentName == "codex" ? CodexSessionTitle.withoutFolder(parsedTitle.topic, cwd: cwd) : parsedTitle.topic
         }
+        // Not its program's name, which can be "grok-1.0.120-macos-aarch64" or "node".
+        if let agentName { return agentName }
         if let name = foregroundName, name != shellName { return name }
         return shellName
     }
@@ -595,6 +597,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
     private func updateAgent(_ agent: String?, pid: pid_t) {
         // The same agent quit and started again between two looks is a new run.
         guard agent != agentName || agent != nil && pid != agentPid else { return }
+        if agent == nil { signals.agentEnded = Date() }
         agentName = agent
         agentPid = pid
         screenChanged = true

@@ -33,6 +33,8 @@ public struct StatusSignals: Equatable, Sendable {
     /// When the title last changed. Spinners animate (Claude Code's ◐/◑ about once a second),
     /// so a spinner glyph that stopped changing is stale, not work.
     public var lastTitleChange: Date?
+    /// When the tab's agent was last seen to have quit.
+    public var agentEnded: Date?
     /// Last Esc or Ctrl-C sent to the tab (by you or from the phone).
     public var lastInterrupt: Date?
     /// Last time the tab was judged to be working.
@@ -65,6 +67,8 @@ public enum StatusRules {
     public static let outputWindow: TimeInterval = 1.5
     /// Output this soon after a keystroke or resize is treated as echo, not work.
     public static let echoWindow: TimeInterval = 0.5
+    /// Output until this long after an agent quit is its goodbye and the shell's prompt, not work.
+    public static let endWindow: TimeInterval = 1.0
     /// A bell this close to the last working tick still counts as the latest event.
     public static let bellGrace: TimeInterval = 1.0
     /// A spinner title that hasn't changed for this long no longer counts as working.
@@ -114,6 +118,7 @@ public enum StatusRules {
         case .unknown:
             guard let out = s.lastOutput, now.timeIntervalSince(out) < outputWindow else { return false }
             if let interrupt = s.lastInterrupt, interrupt >= out.addingTimeInterval(-echoWindow) { return false }
+            if let ended = s.agentEnded, out <= ended.addingTimeInterval(endWindow) { return false }
             // No keystroke yet means this is shell startup noise, not work you asked for.
             guard let input = s.lastInput else { return false }
             if let resize = s.lastResize, (0...echoWindow).contains(out.timeIntervalSince(resize)) { return false }

@@ -57,4 +57,21 @@ final class InterruptTests: XCTestCase {
         XCTAssertFalse(StatusRules.isInterrupt([0x1b, 0x5b, 0x41]), "arrow keys start with ESC")
         XCTAssertFalse(StatusRules.isInterrupt(Array("hi".utf8)))
     }
+
+    /// The shell's prompt, printed as an agent quits, isn't more work to call finished.
+    func testThePromptAfterAnAgentQuitsIsNotWork() {
+        let now = Date()
+        var s = StatusSignals()
+        s.lastInput = now.addingTimeInterval(-3)
+        s.lastOutput = now.addingTimeInterval(-0.2)
+        XCTAssertTrue(StatusRules.isWorking(s, now: now))
+        s.agentEnded = now
+        XCTAssertFalse(StatusRules.isWorking(s, now: now))
+        s.lastOutput = now.addingTimeInterval(0.8)
+        XCTAssertFalse(StatusRules.isWorking(s, now: now.addingTimeInterval(1)))
+        // What you run next is.
+        s.lastInput = now.addingTimeInterval(2)
+        s.lastOutput = now.addingTimeInterval(5)
+        XCTAssertTrue(StatusRules.isWorking(s, now: now.addingTimeInterval(5)))
+    }
 }

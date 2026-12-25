@@ -42,6 +42,7 @@
 - Fixed: Two Codex tabs in one folder showed the same title, cost and lines changed. A resumed Codex conversation, or one still running after agterm restarted, showed none.
 - Fixed: Quitting an agent and starting it again right away kept the old conversation's figures on the tab.
 - Fixed: Pressing Esc in an agent that kept working left its tab showing as idle.
+- Fixed: A tab could show as working and then finished again just after its agent quit, and a new Grok tab was titled with its program's file name.
 - Fixed: agterm reads conversations with many screenshots about ten times faster and in a small fraction of the memory. A very long one could take gigabytes.
 - Changed: agterm does less work while agents run: it looks at a tab's screen, Codex's folders and your Teams sign-in only when they may have changed.
 - Fixed: Removing a worktree stops if a file you hadn't committed changed again after you confirmed.
