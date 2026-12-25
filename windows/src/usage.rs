@@ -3,7 +3,7 @@
 use crate::prices::{self, Service};
 use crate::codex_usage::{Added, Counter};
 use crate::context;
-use crate::lines::{self, Lines};
+use crate::lines::{self, Change, Lines};
 use crate::records;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -310,7 +310,7 @@ fn droid(conversation: &Path) -> Option<Usage> {
 }
 
 /// The size and date of a database and its log.
-fn stamp(database: &Path) -> Stamp {
+pub(crate) fn stamp(database: &Path) -> Stamp {
     let look = |p: PathBuf| std::fs::metadata(p).ok().and_then(|m| Some((m.len(), m.modified().ok()?)));
     vec![look(database.into()), look(format!("{}-wal", database.display()).into())]
 }
@@ -332,23 +332,41 @@ fn find_conversations(folder: &Path, found: &mut Vec<PathBuf>) {
 #[derive(Default)]
 pub struct Meter {
     readers: HashMap<PathBuf, Reader>,
-    /// Turns read from a database, by it and the conversation, and its stamp then.
-    stored: HashMap<(PathBuf, String), (Stamp, Vec<Turn>)>,
+    /// Read from a database, by it and the conversation.
+    stored: HashMap<(PathBuf, String), Stored>,
 }
 
-type Stamp = Vec<Option<(u64, std::time::SystemTime)>>;
+#[derive(Default)]
+struct Stored {
+    stamp: Stamp,
+    turns: Vec<Turn>,
+    /// Antigravity's steps that changed files, and the first one that could still change.
+    edits: HashMap<i64, Change>,
+    next: i64,
+}
+
+pub(crate) type Stamp = Vec<Option<(u64, std::time::SystemTime)>>;
 
 impl Meter {
     /// A conversation in a database: `id` is its name there.
     pub fn stored(&mut self, agent: &str, path: &Path, id: &str) -> Option<Usage> {
-        let (key, now) = ((path.to_path_buf(), id.to_string()), stamp(path));
-        if self.stored.get(&key).is_none_or(|(then, _)| *then != now) {
-            let turns = if agent == "agy" { records::antigravity_turns(path) } else { records::open_code_turns(path, id) }?;
-            self.stored.insert(key.clone(), (now, turns));
+        let now = stamp(path);
+        let stored = self.stored.entry((path.to_path_buf(), id.to_string())).or_default();
+        if stored.stamp != now {
+            if agent == "agy" {
+                stored.turns = records::antigravity_turns(path)?;
+                let steps = records::antigravity_edits(path, stored.next)?;
+                stored.next = steps.iter().find(|(_, open, _)| *open).or(steps.last()).map_or(stored.next, |(index, open, _)| index + i64::from(!open));
+                stored.edits.extend(steps.into_iter().map(|(index, _, change)| (index, change)).filter(|(_, change)| *change != (0, 0)));
+            } else {
+                stored.turns = records::open_code_turns(path, id)?;
+            }
+            stored.stamp = now;
         }
-        let turns = &self.stored.get(&key)?.1;
+        let turns = &stored.turns;
         let mut usage = Usage { model: turns.iter().rev().map(|t| t.model.clone()).find(|m| !m.is_empty()), ..Usage::default() };
         turns.iter().for_each(|t| usage.add(t));
+        usage.lines = (agent == "agy").then(|| lines::sum(stored.edits.values().copied()));
         Some(usage)
     }
 
@@ -410,6 +428,7 @@ impl Meter {
     pub fn keep(&mut self, open: &[PathBuf]) {
         self.readers.retain(|file, _| open.iter().any(|path| file == path || file.starts_with(path.with_extension(""))));
         self.stored.retain(|(file, _), _| open.contains(file));
+        records::keep_copies(open);
     }
 }
 
@@ -516,7 +535,7 @@ mod tests {
                 _ => finder.find(place.0, &home, &running, &none),
             };
             let usage = found.as_ref().and_then(|c| if matches!(place.0, "agy" | "opencode" | "kilo") { meter.stored(place.0, &c.path, &c.id) } else { meter.read(place.0, &c.path) });
-            println!("records: {} {:?} {:?}", place.0, found.map(|c| c.id), usage.map(|u| (u.model, u.tokens, u.cost, u.partial)));
+            println!("records: {} {:?} {:?}", place.0, found.map(|c| c.id), usage.map(|u| (u.model, u.tokens, u.cost, u.partial, u.lines)));
         }
     }
 }

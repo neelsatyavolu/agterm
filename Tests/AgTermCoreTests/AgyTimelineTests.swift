@@ -124,6 +124,46 @@ final class AgyTimelineTests: XCTestCase {
         XCTAssertNil(running.endTs)
     }
 
+    /// Antigravity 1.6's `edit_file`, with the whole file's lines marked in the result.
+    func testTheRecordedDiffSaysWhatChanged() {
+        let call = Self.call("e", "edit_file", #"{"Path":"/repo/a.txt","Target":"same\nold","Replacement":"same\nnew\nmore"}"#)
+        let context = (1...10).map { ("\($0)", 3) }
+        let marked = context + [("same", 3), ("old", 2), ("new", 1), ("more", 1), ("", 3)] + context + [("last", 2)]
+        let lines: [Field] = marked.map { text, mark in .message(3, (text.isEmpty ? [] : [.text(1, text)]) + [.int(2, mark)]) }
+        let diff: Field = .message(140, [.message(2, [.text(1, "ok"), .message(6, [.message(2, [.message(3, [.message(3, lines)])])])])])
+        func edit(_ status: Int, _ own: [Field]) -> MobileTimelineEntry {
+            AgyTimeline.entries([Self.step(0, type: 132, status: status, meta: [.message(4, call)], own)])[0]
+        }
+        let done = edit(3, [diff])
+        XCTAssertEqual(done.lead, "Edited")
+        XCTAssertEqual(done.subject, "repo/a.txt")
+        XCTAssertEqual(done.additions, 2)
+        XCTAssertEqual(done.deletions, 2)
+        XCTAssertEqual(done.body, """
+        @@ -9,7 +9,8 @@
+         9
+         10
+         same
+        -old
+        +new
+        +more
+        \u{20}
+         1
+         2
+        @@ -21,4 +22,3 @@
+         8
+         9
+         10
+        -last
+
+        """)
+        let without = edit(3, [])
+        XCTAssertEqual([without.additions, without.deletions], [3, 2], "from what it asked for")
+        let same: Field = .message(140, [.message(2, [.message(6, [.message(2, [.message(3, [.message(3, [.message(3, [.int(2, 3)])])])])])])])
+        XCTAssertEqual(edit(3, [same]).additions, 0, "it wrote what was already there")
+        XCTAssertNil(edit(7, [diff]).additions, "a failed edit changed nothing")
+    }
+
     func testEditsBecomeDiffs() {
         let replace = Self.call("e1", "replace_file_content",
                                 #"{"TargetFile":"/repo/a.txt","TargetContent":"original","ReplacementContent":"changed\nmore","toolSummary":"Edit a"}"#)

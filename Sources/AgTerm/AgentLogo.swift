@@ -4,12 +4,19 @@ import AppKit
 /// agmux (remote-relay/public/icons); agents without one show no logo.
 enum AgentLogo {
     private static var cache: [String: NSImage] = [:]
+    /// White marks without a background of their own: light themes draw their white in the text color.
+    private static let white: Set = ["kimi", "cline", "pi"]
 
     /// The logo for an agent ID (`AgentKind.id`), or nil.
     static func image(for agent: String) -> NSImage? {
-        if let hit = cache[agent] { return hit }
-        guard let svg = svgs[agent], let image = NSImage(data: Data(svg.utf8)) else { return nil }
-        cache[agent] = image
+        let fg = Theme.palette.fg
+        let ink = white.contains(agent) && !Theme.palette.isDark ? String(format: "#%02X%02X%02X", Int(fg.r), Int(fg.g), Int(fg.b)) : nil
+        let key = agent + (ink ?? "")
+        if let hit = cache[key] { return hit }
+        guard var svg = svgs[agent] else { return nil }
+        if let ink { svg = svg.replacingOccurrences(of: "\"#fff\"", with: "\"\(ink)\"") }
+        guard let image = NSImage(data: Data(svg.utf8)) else { return nil }
+        cache[key] = image
         return image
     }
 

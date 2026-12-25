@@ -1,16 +1,86 @@
 //! The databases OpenCode, Kilo Code and Antigravity keep their conversations in, read for a tab's
 //! model, tokens and cost, the same as the Mac app's `AgentRecords`, `AgentTally` and `AgyUsage`.
-//! Only this computer's own: SQLite can't follow a WSL distribution's while its agent writes.
+//! SQLite can't follow a WSL distribution's while its agent writes, so those are read from a copy.
 
 use crate::conversations::{resumed, same_folder, Conversation, Running};
-use crate::usage::{count, Turn};
+use crate::lines::{self, Change};
+use crate::usage::{count, stamp, Stamp, Turn};
 use rusqlite::{Connection, OpenFlags, Row};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
+/// Larger ones in WSL aren't copied; their tabs show no cost.
+const LARGEST_COPY: u64 = 256 * 1024 * 1024;
+
+const COPY_NAME: &str = "agterm-records-";
+
+thread_local! {
+    /// The latest copy of each WSL database, and its original's stamp then. One thread reads them.
+    static COPIES: RefCell<Option<HashMap<PathBuf, (Stamp, tempfile::TempDir)>>> = const { RefCell::new(None) };
+}
+
+fn in_wsl(path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    text.starts_with(r"\\wsl.localhost\") || text.starts_with(r"\\wsl$\")
+}
+
 fn open(path: &Path) -> Option<Connection> {
+    if in_wsl(path) { open_copy(path) } else { open_here(path) }
+}
+
+/// Copies the database and its log, unless the last copy still matches. None when its agent wrote
+/// meanwhile, as the two parts might not belong together.
+fn open_copy(path: &Path) -> Option<Connection> {
+    COPIES.with_borrow_mut(|copies| copy(path, copies))
+}
+
+fn copy(path: &Path, copies: &mut Option<HashMap<PathBuf, (Stamp, tempfile::TempDir)>>) -> Option<Connection> {
+    let copies = copies.get_or_insert_with(|| {
+        clear_old_copies();
+        HashMap::new()
+    });
+    let now = stamp(path);
+    if copies.get(path).is_none_or(|(then, _)| *then != now) {
+        if now.iter().flatten().map(|(size, _)| size).sum::<u64>() > LARGEST_COPY {
+            return None;
+        }
+        let folder = tempfile::Builder::new().prefix(COPY_NAME).tempdir().ok()?;
+        std::fs::copy(path, folder.path().join("copy.db")).ok()?;
+        if now[1].is_some() {
+            std::fs::copy(format!("{}-wal", path.display()), folder.path().join("copy.db-wal")).ok()?;
+        }
+        if stamp(path) != now {
+            return None;
+        }
+        copies.insert(path.into(), (now, folder));
+    }
+    // SQLite makes the copy's log index itself, so it has to be able to write.
+    Connection::open_with_flags(copies.get(path)?.1.path().join("copy.db"), OpenFlags::SQLITE_OPEN_READ_WRITE).ok()
+}
+
+/// Those a run that was cut short left behind; another agterm may be using newer ones.
+fn clear_old_copies() {
+    for entry in std::fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten() {
+        let old = entry.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|e| e > Duration::from_secs(86400)));
+        if old && entry.file_name().to_string_lossy().starts_with(COPY_NAME) {
+            _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Deletes the copies of databases no open tab is in.
+pub fn keep_copies(open: &[PathBuf]) {
+    COPIES.with_borrow_mut(|copies| {
+        if let Some(copies) = copies {
+            copies.retain(|path, _| open.contains(path));
+        }
+    });
+}
+
+fn open_here(path: &Path) -> Option<Connection> {
     let beside = |end: &str| PathBuf::from(format!("{}{end}", path.display())).exists();
     // Once its agent has quit there's no log to follow, and SQLite needs telling that nothing will change.
     let live = beside("-wal") && beside("-shm");
@@ -31,7 +101,7 @@ fn rows<T>(db: &Connection, sql: &str, bind: impl rusqlite::Params, read: impl F
 // MARK: OpenCode and Kilo
 
 pub fn database(agent: &str, home: &Path) -> PathBuf {
-    let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local").join("share"));
+    let data = std::env::var_os("XDG_DATA_HOME").filter(|_| !in_wsl(home)).map(PathBuf::from).unwrap_or_else(|| home.join(".local").join("share"));
     data.join(agent).join(format!("{agent}.db"))
 }
 
@@ -81,11 +151,22 @@ pub fn antigravity(home: &Path, running: &Running, taken: &HashSet<String>) -> O
         let log = std::fs::metadata(format!("{}-wal", path.display())).and_then(|m| m.modified()).unwrap_or(UNIX_EPOCH);
         let changed = meta.modified().ok()?.max(log);
         let id = path.file_stem()?.to_str()?.to_string();
-        let fits = changed >= since && meta.created().is_ok_and(|c| if c < since { again } else { running.started(c.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())) }) && !taken.contains(&id);
+        if changed < since || taken.contains(&id) {
+            return None;
+        }
+        // Linux's files don't say when they were made, but the first step does.
+        let created = if in_wsl(&path) { first_step(&path)? } else { meta.created().ok()?.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()) };
+        let fits = if created < running.start.saturating_sub(2) { again } else { running.started(created) };
         fits.then_some((changed, id, path))
     }).collect();
     files.sort_by_key(|(changed, _, _)| std::cmp::Reverse(*changed));
     files.into_iter().find(|(_, _, path)| is_in(path, &running.cwd)).map(|(_, id, path)| Conversation { id, path })
+}
+
+/// Seconds since the epoch.
+fn first_step(database: &Path) -> Option<u64> {
+    let step = rows(&open(database)?, "SELECT step_payload FROM steps ORDER BY idx LIMIT 1", [], |r| r.get::<_, Vec<u8>>(0))?.into_iter().next()?;
+    match field(nested(&step, &[5, 1])?, 1) { Some(Field::Int(seconds)) => Some(seconds), _ => None }
 }
 
 /// Its metadata names the folder as a `file://` URL.
@@ -115,6 +196,48 @@ pub fn antigravity_turns(database: &Path) -> Option<Vec<Turn>> {
     }).collect())
 }
 
+/// The steps from `from` on: each one's number, whether it can still change, and the lines it
+/// changed. An edit records the file with every line marked (1 added, 2 removed, 3 unchanged).
+pub fn antigravity_edits(database: &Path, from: i64) -> Option<Vec<(i64, bool, Change)>> {
+    // Messages (14) and replies (15) can be long, and change no files.
+    let sql = "SELECT idx, status, CASE WHEN step_type IN (14, 15) OR status != 3 THEN x'' ELSE step_payload END FROM steps WHERE idx >= ?1 ORDER BY idx";
+    let all = rows(&open(database)?, sql, [from], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, Vec<u8>>(2)?)))?;
+    Some(all.into_iter().map(|(index, status, step)| (index, !matches!(status, 3..=7 | 12), edited(&step).unwrap_or_default())).collect())
+}
+
+fn nested<'a>(data: &'a [u8], path: &[u64]) -> Option<&'a [u8]> {
+    path.iter().try_fold(data, |data, at| match field(data, *at) { Some(Field::Bytes(inner)) => Some(inner), _ => None })
+}
+
+fn edited(step: &[u8]) -> Option<Change> {
+    let Some(file) = nested(step, &[140, 2, 6, 2]) else { return asked(nested(step, &[5, 4])?) };
+    let mut change = (0, 0);
+    for line in parts(file, 3).iter().flat_map(|p| parts(p, 3)).flat_map(|p| parts(p, 3)) {
+        match field(line, 2) {
+            Some(Field::Int(1)) => change.0 += 1,
+            Some(Field::Int(2)) => change.1 += 1,
+            _ => {}
+        }
+    }
+    Some(change)
+}
+
+/// Older versions record no diff, only what the edit asked for.
+fn asked(call: &[u8]) -> Option<Change> {
+    let name = nested(call, &[2])?;
+    let args: Value = serde_json::from_slice(nested(call, &[3])?).ok()?;
+    let text = |keys: [&str; 2]| lines::count(keys.iter().map(|k| &args[*k]).find(|v| v.is_string()).unwrap_or(&Value::Null));
+    match name {
+        b"edit_file" | b"replace_file_content" => Some((text(["Replacement", "ReplacementContent"]), text(["Target", "TargetContent"]))),
+        b"write_file" | b"write_to_file" => Some((text(["Content", "CodeContent"]), 0)),
+        b"multi_replace_file_content" => {
+            let chunks = args["ReplacementChunks"].as_array()?;
+            Some(lines::sum(chunks.iter().map(|c| (lines::count(&c["ReplacementContent"]), lines::count(&c["TargetContent"])))))
+        }
+        _ => None,
+    }
+}
+
 enum Field<'a> {
     Int(u64),
     Bytes(&'a [u8]),
@@ -133,9 +256,9 @@ fn varint(data: &mut &[u8]) -> Option<u64> {
     None
 }
 
-/// The last field numbered `wanted` in a protobuf message.
-fn field(mut data: &[u8], wanted: u64) -> Option<Field<'_>> {
-    let mut found = None;
+/// Every field in a protobuf message, with its number; None when it isn't one.
+fn fields(mut data: &[u8]) -> Option<Vec<(u64, Field<'_>)>> {
+    let mut found = Vec::new();
     while !data.is_empty() {
         let key = varint(&mut data)?;
         let value = match key & 7 {
@@ -148,11 +271,20 @@ fn field(mut data: &[u8], wanted: u64) -> Option<Field<'_>> {
             }
             _ => return None,
         };
-        if key >> 3 == wanted {
-            found = Some(value);
-        }
+        found.push((key >> 3, value));
     }
-    found
+    Some(found)
+}
+
+/// The last field numbered `wanted`.
+fn field(data: &[u8], wanted: u64) -> Option<Field<'_>> {
+    fields(data)?.into_iter().rev().find(|(number, _)| *number == wanted).map(|(_, value)| value)
+}
+
+/// Every message in the field numbered `wanted`.
+fn parts(data: &[u8], wanted: u64) -> Vec<&[u8]> {
+    fields(data).unwrap_or_default().into_iter().filter(|(number, _)| *number == wanted)
+        .filter_map(|(_, value)| match value { Field::Bytes(bytes) => Some(bytes), Field::Int(_) => None }).collect()
 }
 
 #[cfg(test)]
@@ -201,6 +333,14 @@ mod tests {
         let call = part(0x0a, &[part(0x22, &[0x10, 0xe8, 0x07, 0x18, 5, 0x28, 7]), model].concat());
         db.execute("INSERT INTO gen_metadata VALUES (0, ?1), (1, x'0A00')", [&call]).unwrap();
         db.execute("INSERT INTO trajectory_metadata_blob VALUES (?1)", [part(0x0a, b"file:///w/repo")]).unwrap();
+        // An edit's result: a line kept, one removed and two added.
+        let line = |mark: u8| part(0x1a, &[0x0a, 1, b'x', 0x10, mark]);
+        let file = part(0x1a, &part(0x1a, &[line(3), line(2), line(1), line(1)].concat()));
+        let result = part(0x12, &part(0x32, &part(0x12, &file)));
+        let edit = [part(0x2a, &part(0x0a, &[0x08, 77])), [&[0xe2, 0x08, result.len() as u8][..], &result].concat()].concat();
+        let write = part(0x2a, &part(0x22, &[part(0x12, b"write_to_file"), part(0x1a, br#"{"CodeContent":"1\n2\n3"}"#)].concat()));
+        db.execute_batch("CREATE TABLE steps (idx INT, step_type INT, status INT, step_payload BLOB);").unwrap();
+        db.execute("INSERT INTO steps VALUES (0, 132, 3, ?1), (1, 132, 7, ?1), (2, 132, 3, ?2), (3, 132, 2, ?1), (4, 132, 3, ?1)", [&edit, &write]).unwrap();
         let now = std::time::SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
         let none = HashSet::new();
         assert_eq!(antigravity(home.path(), &running(&["agy"], "/w/repo", now - 5), &none).unwrap().id, "c1");
@@ -208,5 +348,29 @@ mod tests {
         assert_eq!(antigravity(home.path(), &running(&["agy"], "/w/repo", now + 60), &none), None);
         let turns = antigravity_turns(&path).unwrap();
         assert_eq!((turns.len(), turns[0].model.as_str(), turns[0].counts), (1, "gemini-4-neon", [1000, 5, 7, 0, 0]));
+        assert_eq!(antigravity_edits(&path, 0).unwrap(), [(0, false, (2, 1)), (1, false, (0, 0)), (2, false, (3, 0)), (3, true, (0, 0)), (4, false, (2, 1))]);
+        assert_eq!(first_step(&path), Some(77));
+        let mut meter = crate::usage::Meter::default();
+        assert_eq!(meter.stored("agy", &path, "c1").unwrap().lines, Some((7, 2)));
+        db.execute("UPDATE steps SET status = 3 WHERE idx = 3", []).unwrap();
+        std::fs::File::open(&path).unwrap().set_modified(UNIX_EPOCH).unwrap();
+        assert_eq!(meter.stored("agy", &path, "c1").unwrap().lines, Some((9, 3)), "the step that was still running");
+    }
+
+    /// WSL's are read from a copy, with what's still in the log.
+    #[test]
+    fn copies_a_database_with_its_log() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("a.db");
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE t (n INT); INSERT INTO t VALUES (1);").unwrap();
+        let total = |path: &Path| rows(&open_copy(path).unwrap(), "SELECT sum(n) FROM t", [], |r| r.get::<_, i64>(0)).unwrap()[0];
+        assert_eq!(total(&path), 1);
+        db.execute("INSERT INTO t VALUES (2)", []).unwrap();
+        assert_eq!(total(&path), 3);
+        let copy = COPIES.with_borrow(|c| c.as_ref().unwrap()[&path].1.path().to_path_buf());
+        assert!(copy.join("copy.db").exists());
+        keep_copies(&[]);
+        assert!(!copy.exists());
     }
 }

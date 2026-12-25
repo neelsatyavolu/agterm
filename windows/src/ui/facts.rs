@@ -120,9 +120,7 @@ impl FactFinder {
                 });
                 let file = match (&w.conversation, &running) {
                     (Some(id), _) if agent == "claude" => claude::transcript(&w.home, id).map(|p| (id.clone(), p)),
-                    // SQLite can't follow a database inside WSL while its agent writes.
                     (_, Some(running)) if DATABASES.contains(&agent) => match agent {
-                        _ if w.distro.is_some() => None,
                         "agy" => records::antigravity(&w.home, running, &taken),
                         _ => records::open_code(agent, &w.home, running, &taken),
                     }.map(|c| (c.id, c.path)),

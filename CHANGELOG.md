@@ -74,6 +74,9 @@
 - Fixed: Messages sent from your phone to a cloud tab while your Mac is offline leave a draft in that tab alone.
 - Fixed: Two messages arriving at once are typed one after the other, and a question is noticed while you're scrolled up.
 - Changed: On Windows, output in tabs you're not looking at no longer redraws the window, so busy agents in the background use less power.
+- Fixed: Antigravity's edits count in the lines changed again, from the diff it records, and show as diffs in the Chat view. Its newer edit tool wasn't recognized.
+- Fixed: The Pi, Cline and Kimi logos show in light themes.
+- Added: On Windows, OpenCode, Kilo Code and Antigravity tabs in WSL show their cost, and Antigravity tabs show the lines it changed.
 
 ## 1.5.1 — 2026-12-20
 - Fixed: agterm for Windows showed a WSL tab running Claude Code as Codex when Claude had started Codex in the background. A tab now shows the agent in its terminal's foreground, so other computers see it as Claude and can ask it questions.

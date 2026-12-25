@@ -17,7 +17,7 @@ pub struct Lines {
     asked: HashMap<String, Change>,
 }
 
-fn sum(changes: impl Iterator<Item = Change>) -> Change {
+pub fn sum(changes: impl Iterator<Item = Change>) -> Change {
     changes.fold((0, 0), |(a, r), (added, removed)| (a + added, r + removed))
 }
 
@@ -25,7 +25,7 @@ fn list(value: &Value) -> impl Iterator<Item = &Value> {
     value.as_array().into_iter().flatten()
 }
 
-fn count(text: &Value) -> u64 {
+pub fn count(text: &Value) -> u64 {
     count_lines(text.as_str().unwrap_or_default().as_bytes()) as u64
 }
 
