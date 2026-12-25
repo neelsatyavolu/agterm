@@ -164,8 +164,18 @@ final class TranscriptFollower: @unchecked Sendable {
         guard let path else { return false }
         let stamp = AgyConversations.stamp(path)
         guard stamp != agyStamp else { return false }
-        let from = agySteps.first { !$0.isSettled }?.index ?? (agySteps.last.map { $0.index + 1 } ?? 0)
-        guard let fresh = AgyConversations.steps(path, from: from) else { return false }
+        var from = agySteps.first { !$0.isSettled }?.index ?? (agySteps.last.map { $0.index + 1 } ?? 0)
+        // With the settled step before it: when that one is gone or different, you rewound.
+        let before = agySteps.last { $0.index < from }
+        guard var fresh = AgyConversations.steps(path, from: before?.index ?? from) else { return false }
+        if let before {
+            if fresh.first == before {
+                fresh.removeFirst()
+            } else {
+                guard let all = AgyConversations.steps(path) else { return false }
+                (from, fresh) = (0, all)
+            }
+        }
         agyStamp = stamp
         let kept = agySteps.filter { $0.index < from }
         guard feed == nil || kept + fresh != agySteps else { return false }

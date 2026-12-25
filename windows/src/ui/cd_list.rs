@@ -48,6 +48,12 @@ impl CdList {
     /// Takes its keys before the terminal does.
     pub fn keys(&mut self, ctx: &egui::Context, tab: &Tab) {
         let Some(shown) = self.shown.as_mut().filter(|s| s.tab == tab.id && !tab.shows_chat()) else { return };
+        // Typed since the list was drawn: these keys are the shell's.
+        let typing = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Key { key: Key::Backspace, pressed: true, .. })));
+        let waiting = tab.term.last_input.lock().unwrap().is_some_and(|typed| tab.term.last_output.is_none_or(|out| out < typed));
+        if typing || waiting {
+            return;
+        }
         let pressed = |key| ctx.input_mut(|i| i.count_and_consume_key(Modifiers::NONE, key));
         let count = shown.paths.len();
         shown.selected = (shown.selected + pressed(Key::ArrowDown) + pressed(Key::ArrowUp) * (count - 1)) % count;

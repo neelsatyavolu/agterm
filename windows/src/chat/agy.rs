@@ -20,6 +20,8 @@ type Rows = Vec<(Option<String>, Entry)>;
 pub struct Steps {
     stamp: Stamp,
     next: i64,
+    /// The settled step before `next`, to notice when you rewind and it goes or changes.
+    last: Option<(i64, Vec<u8>)>,
     rows: BTreeMap<i64, Rows>,
 }
 
@@ -30,13 +32,25 @@ impl Steps {
         if self.stamp == now {
             return Some(false);
         }
-        let steps = records::antigravity_steps(database, self.next)?;
-        // Rewinding takes steps away.
+        let from = self.last.as_ref().map_or(self.next, |(index, _)| *index);
+        let mut steps = records::antigravity_steps(database, from)?;
+        if let Some((index, payload)) = &self.last {
+            if steps.first().is_some_and(|s| s.index == *index && s.payload == *payload) {
+                steps.remove(0);
+            } else {
+                steps = records::antigravity_steps(database, 0)?;
+                self.next = 0;
+                self.last = None;
+            }
+        }
         self.rows.split_off(&self.next);
         for step in &steps {
             self.rows.insert(step.index, rows(step.kind, step.status, &step.payload, cwd));
         }
         self.next = steps.iter().find(|s| !s.is_settled()).map(|s| s.index).or(steps.last().map(|s| s.index + 1)).unwrap_or(self.next);
+        if let Some(settled) = steps.into_iter().take_while(|s| s.is_settled()).last() {
+            self.last = Some((settled.index, settled.payload));
+        }
         self.stamp = now;
         Some(true)
     }
@@ -222,7 +236,7 @@ mod tests {
             let payload = [part(5, &[part(1, &int(1, 1000 + index as u64)), meta].concat()), own].concat();
             db.execute("INSERT OR REPLACE INTO steps VALUES (?1, ?2, ?3, ?4)", (index, kind, status, payload)).unwrap();
             writes += 1;
-            std::fs::File::open(&path).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(writes)).unwrap();
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(writes)).unwrap();
         };
         let edit = call("e", "edit_file", json!({"Path": "/r/a.rs", "Target": "x\nold", "Replacement": "x\nnew"}));
         let run = call("r", "run_command", json!({"CommandLine": "make"}));
@@ -253,5 +267,13 @@ mod tests {
         assert!(matches!(&shown[4].row, Row::Step(s) if s.status == Status::Failed && s.output == "no rule" && s.subject == "make"));
         assert!(matches!(&shown[5].row, Row::Step(s) if s.verb == "Update steps" && s.subject == "Plan" && s.output == "denied"));
         assert_eq!(shown[6].row, Row::Reply("Antigravity stopped: out of quota".into()));
+
+        // Rewound to the start and gone on differently, past where it was.
+        for index in 0..8 {
+            add(index, 14, 3, part(19, &part(2, format!("again {index}").as_bytes())), vec![]);
+        }
+        steps.read(&path, "/r").unwrap();
+        let shown = steps.entries();
+        assert_eq!((shown.len(), shown[0].row.clone()), (8, Row::User("again 0".into())));
     }
 }

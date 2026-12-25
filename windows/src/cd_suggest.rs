@@ -68,7 +68,7 @@ fn split(path: &str) -> (&str, &str) {
 pub fn rank(typed: &str, style: Style, cwd: &str, folders: &[&[String]], visits: &HashMap<String, u32>) -> Vec<String> {
     let wanted = normalized(&unescaped(typed, style));
     let mut seen = HashSet::new();
-    let mut found: Vec<_> = folders.iter().copied().flatten().filter(|p| *p != cwd).filter_map(|path| {
+    let mut found: Vec<_> = folders.iter().copied().flatten().filter(|p| *p != cwd && can_type(p, style)).filter_map(|path| {
         let (parent, name) = split(path);
         let tier = tier(&normalized(name), &wanted)?;
         seen.insert(path).then(|| ((tier, parent != cwd, std::cmp::Reverse(visits.get(path).copied().unwrap_or(0)), path.matches(['/', '\\']).count()), path))
@@ -76,6 +76,17 @@ pub fn rank(typed: &str, style: Style, cwd: &str, folders: &[&[String]], visits:
     found.sort();
     let named = found.first().is_some_and(|f| f.0 .0 < 3);
     found.into_iter().filter(|f| !named || f.0 .0 < 3).take(LIMIT).map(|(_, path)| path.clone()).collect()
+}
+
+/// Whether the shell can be given this path as it is: cmd fills in `%NAME%` even in quotes.
+fn can_type(path: &str, style: Style) -> bool {
+    !path.contains(char::is_control) && !(style == Style::Cmd && path.contains(['%', '"']))
+}
+
+/// PowerShell ends a quoted text at curly quotes too.
+fn quoted(path: &str) -> String {
+    let doubled = path.chars().flat_map(|c| std::iter::repeat_n(c, if "'\u{2018}\u{2019}\u{201a}\u{201b}".contains(c) { 2 } else { 1 }));
+    format!("'{}'", doubled.collect::<String>())
 }
 
 fn tier(name: &str, wanted: &str) -> Option<u8> {
@@ -109,10 +120,10 @@ pub fn argument(path: &str, home: &str, cwd: &str, style: Style) -> String {
             out
         }),
         // Brackets are wildcards anywhere else, and ~ isn't home there.
-        Style::PowerShell if path.contains(['[', ']']) => format!("-LiteralPath '{}'", path.replace('\'', "''")),
+        Style::PowerShell if path.contains(['[', ']']) => format!("-LiteralPath {}", quoted(path)),
         Style::PowerShell => match short(path, home) {
             p if plain(&p) => p,
-            p => format!("'{}'", p.replace('\'', "''")),
+            p => quoted(&p),
         },
         Style::Cmd => {
             // cmd stays on its drive without /d.
@@ -136,7 +147,8 @@ impl Place {
     pub fn shown(&self, path: &Path) -> String {
         let text = path.to_string_lossy();
         match &self.distro {
-            Some(distro) => text.strip_prefix(&format!(r"\\wsl.localhost\{distro}")).unwrap_or(&text).replace('\\', "/"),
+            // The PC's own drives are read directly (`paths::from_wsl`).
+            Some(distro) => crate::paths::to_wsl_path(path).unwrap_or_else(|| text.strip_prefix(&format!(r"\\wsl.localhost\{distro}")).unwrap_or(&text).replace('\\', "/")),
             None => text.into_owned(),
         }
     }
@@ -243,6 +255,8 @@ mod tests {
         assert_eq!(rank("shop", Posix, "/h/b", &[&all, &all], &visits), ["/h/b/shop", "/h/w/c/Shop", "/h/shop", "/h/a/shop-api", "/h/my_shop"]);
         assert_eq!(rank("sp", Posix, "/h", &[&all[1..2]], &visits), ["/h/shop"], "letters in order when nothing has the word");
         assert_eq!(rank("my sh", Posix, "/h", &[&all], &visits), ["/h/my_shop"]);
+        let odd = ["C:\\shop %A%", "C:\\shop\nx"].map(String::from);
+        assert!(rank("shop", Cmd, "C:\\", &[&odd], &visits).is_empty(), "can't be typed as they are");
         assert!(rank("shop", Posix, "/h/shop", &[&all[1..2]], &visits).is_empty(), "not the folder you're in");
     }
 
@@ -252,7 +266,7 @@ mod tests {
         for (path, style, typed) in [
             ("C:\\Users\\me\\app", PowerShell, "~\\app"), ("C:\\Users\\me\\my app", PowerShell, "'~\\my app'"),
             ("C:\\Users\\me\\it's", PowerShell, "'~\\it''s'"), ("C:\\Users\\me\\[a]", PowerShell, "-LiteralPath 'C:\\Users\\me\\[a]'"),
-            ("C:\\Users\\meg", PowerShell, "C:\\Users\\meg"), ("C:\\Users\\me\\app", Cmd, "C:\\Users\\me\\app"), ("D:\\a & b", Cmd, "/d \"D:\\a & b\""),
+            ("C:\\Users\\me\\a’;b", PowerShell, "'~\\a’’;b'"), ("C:\\Users\\meg", PowerShell, "C:\\Users\\meg"), ("C:\\Users\\me\\app", Cmd, "C:\\Users\\me\\app"), ("D:\\a & b", Cmd, "/d \"D:\\a & b\""),
         ] {
             assert_eq!(argument(path, home, cwd, style), typed, "{path}");
         }
@@ -277,5 +291,6 @@ mod tests {
         assert_eq!((names(&here), names(&all)), (vec!["shop".into()], ["code", "shop", "src", "deep"].map(String::from).to_vec()));
         let wsl = Place { distro: Some("Ubuntu".into()), home: r"\\wsl.localhost\Ubuntu\home\me".into() };
         assert_eq!(wsl.shown(Path::new(r"\\wsl.localhost\Ubuntu\home\me\app")), "/home/me/app");
+        assert_eq!(wsl.shown(&wsl.read("/mnt/c/code").join("shop")).replace("//", "/"), "/mnt/c/code/shop");
     }
 }

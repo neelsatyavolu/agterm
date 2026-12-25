@@ -149,6 +149,11 @@ fn open_code_turn(id: String, message: &Value) -> Option<Turn> {
 /// The newest conversation this run started in its folder: a database each.
 pub fn antigravity(home: &Path, running: &Running, taken: &HashSet<String>) -> Option<Conversation> {
     let folder = home.join(".gemini").join("antigravity-cli").join("conversations");
+    // Told which one: it's that, even before anything is said in it.
+    let told = named(running).map(|id| (id.to_string(), folder.join(format!("{id}.db"))));
+    if let Some((id, path)) = told.filter(|(id, path)| !id.contains(['/', '\\']) && !taken.contains(id) && path.is_file()) {
+        return Some(Conversation { id, path });
+    }
     let since = UNIX_EPOCH + Duration::from_secs(running.start.saturating_sub(2));
     let again = resumed(running);
     let mut files: Vec<_> = std::fs::read_dir(folder).ok()?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "db")).filter_map(|path| {
