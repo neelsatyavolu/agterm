@@ -27,6 +27,11 @@ fn is_blank(c: char) -> bool {
     c.is_whitespace() || "\0│┃║|".contains(c)
 }
 
+/// Has text that isn't a placeholder.
+fn is_written(cells: &[(char, bool)]) -> bool {
+    cells.iter().any(|(c, dim)| !is_blank(*c) && !dim)
+}
+
 fn starts_with_rule(row: &Row) -> bool {
     row.iter().find(|(c, _)| !is_blank(*c)).is_some_and(|(c, _)| "─━╭┌".contains(*c))
 }
@@ -44,10 +49,28 @@ impl Screen {
             if !"❯›".contains(row[first].0) && !antigravity {
                 continue;
             }
-            let written = y != self.y || self.x > first + 2 || row[first + 1..].iter().any(|(c, dim)| !is_blank(*c) && !dim);
-            return if written { InputBox::Draft } else { InputBox::Empty };
+            if y != self.y || self.x > first + 2 || is_written(&row[first + 1..]) || self.is_written_below(y) {
+                return InputBox::Draft;
+            }
+            return InputBox::Empty;
         }
         InputBox::Unknown
+    }
+
+    /// A draft can start with an empty line and have the cursor on it: look on, to the box's bottom
+    /// line, or in Codex's box, which has none, to the first empty line.
+    fn is_written_below(&self, y: usize) -> bool {
+        let bordered = y > 0 && starts_with_rule(&self.rows[y - 1]);
+        for row in &self.rows[y + 1..] {
+            match row.iter().find(|(c, _)| !is_blank(*c)) {
+                None if bordered => {}
+                None => return false,
+                Some((c, _)) if "─━╭┌╰└".contains(*c) => return false,
+                Some(_) if is_written(row) => return true,
+                Some(_) => {}
+            }
+        }
+        false
     }
 
     /// The agent already holds a draft you put away yourself; putting another away could replace it.
@@ -102,6 +125,14 @@ pub mod tests {
         assert_eq!(read(&["› hello"], 2, 0), InputBox::Draft);
         assert_eq!(read(&["❯\u{a0}  "], 4, 0), InputBox::Draft);
         assert_eq!(read(&["❯", "  two"], 4, 1), InputBox::Draft);
+    }
+
+    #[test]
+    fn a_draft_under_an_empty_first_line() {
+        assert_eq!(read(&["────", "❯ ", "", "  unfinished", "────"], 2, 1), InputBox::Draft);
+        assert_eq!(read(&["", "› ", "  unfinished", "", "  ? for shortcuts"], 2, 1), InputBox::Draft);
+        assert_eq!(read(&["", "› ~Ask Codex", "", "  ? for shortcuts"], 2, 1), InputBox::Empty);
+        assert_eq!(read(&["  ╭───╮", "  │ ❯  │", "  ╰───╯", "  shift+tab mode"], 6, 1), InputBox::Empty);
     }
 
     #[test]

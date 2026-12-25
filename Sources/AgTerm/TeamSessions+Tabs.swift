@@ -32,7 +32,7 @@ extension TeamSessions {
             "app": "agterm", "system": "macOS", "computer": Host.current().localizedName ?? "this Mac",
             "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev",
             "features": Self.features, "signed_in_to_teams": TeamsAccount.shared.token != nil,
-            "paired_computers": MacPairings.all.map(\.name),
+            "paired_computers": MacPairings.names,
         ]
         if let tab = callerTab(params) { status["tab"] = describe(tab) }
         return status

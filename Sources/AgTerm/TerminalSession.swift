@@ -49,6 +49,11 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         didSet { if pinned != oldValue { onChange?() } }
     }
     private(set) var signals = StatusSignals()
+    /// The message being typed for you or another agent, and any waiting behind it (`AgentDelivery`).
+    var delivery: Task<AgentDelivery.Outcome, Never>?
+
+    /// A message from your phone counts as you typing here.
+    func typedFromPhone() { signals.lastInput = Date() }
     /// When each recent stretch of typing in this tab stopped (the newest 64): a Grok
     /// conversation made just after one is this tab's `/new`, not one started elsewhere.
     private(set) var typingStops: [Date] = []
@@ -188,10 +193,11 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         return formatter.string(from: Date())
     }
 
-    /// The visible screen as plain text, trailing blank rows dropped (for the phone remote).
+    /// The live screen as plain text, wherever you've scrolled to, trailing blank rows dropped.
     func screenText() -> String {
         let terminal = view.getTerminal()
-        var rows = (0..<terminal.rows).compactMap { terminal.getLine(row: $0)?.plainText() }
+        let top = terminal.buffer.screenTop
+        var rows = (top..<top + terminal.rows).compactMap { terminal.getScrollInvariantLine(row: $0)?.plainText() }
         while rows.last?.isEmpty == true { rows.removeLast() }
         return rows.joined(separator: "\n")
     }

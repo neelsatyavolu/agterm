@@ -173,6 +173,9 @@ final class HostedSession {
     var applicationCursor: Bool { terminal.applicationCursor }
     var bracketedPaste: Bool { terminal.bracketedPasteMode }
 
+    /// Whether you left something in this agent's input box.
+    func inputBox(agent: String) -> InputBox { InputBox.read(terminal, agent: agent) }
+
     /// What the pty has in the foreground, looked up on this machine.
     func foreground() -> ForegroundInfo {
         let group = ProcInfo.foregroundPid(ptyFd: masterFd) ?? pid

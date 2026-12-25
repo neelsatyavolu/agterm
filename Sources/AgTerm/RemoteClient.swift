@@ -293,6 +293,7 @@ final class RemoteClient: ObservableObject {
                 case .asking: "The agent is asking something. Answer it, then send this again."
                 case .writing: "There's a draft in that tab on your Mac that agterm can't put aside. Send or clear it first."
                 }
+                if problem == nil { tab.typedFromPhone() }
                 if let problem { self.send(["type": "error", "threadId": thread, "message": problem]) }
             }
             return

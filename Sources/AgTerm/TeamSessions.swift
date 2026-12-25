@@ -33,8 +33,6 @@ final class TeamSessions: ObservableObject {
     private var checkingInbox = false
     /// Bumped whenever sharing changes, so a reply that arrives after it was turned off is dropped.
     private var generation = 0
-    /// When each tab is free for the next teammate message, so two never type over each other.
-    private var nextTypingAt: [String: Date] = [:]
 
     // MARK: Lifecycle
 
@@ -198,21 +196,16 @@ final class TeamSessions: ObservableObject {
     /// What you were writing there stays (`AgentDelivery`).
     static let askingNote = "That agent is asking its user something, so the message wasn't delivered. Try again once they've answered."
     static let writingNote = "That agent's user is in the middle of writing to it, so the message wasn't delivered. Try again in a few minutes."
-    /// The longest one message takes to type, with your draft put away and brought back.
-    private static let typingTakes: TimeInterval = 3.5
 
     func deliver(_ text: String, to tab: TerminalSession, allowed: @escaping () -> Bool,
                  finish: @escaping (Result<String, Error>) -> Void) {
         tab.pollProcess()
         guard !tab.isCloud, let agent = tab.agentName else { return finish(.failure(Self.failure("That tab's agent has exited."))) }
-        let start = max(Date(), nextTypingAt[tab.tabID] ?? .distantPast)
-        nextTypingAt[tab.tabID] = start.addingTimeInterval(Self.typingTakes)
         let stillThere = { [weak self] () -> Bool in
             tab.pollProcess()
             return self != nil && tab.agentName == agent && allowed()
         }
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(max(0, start.timeIntervalSinceNow)))
             switch await AgentDelivery(tab: tab, agent: agent, stillThere: stillThere).send(text) {
             case .delivered: finish(.success("Delivered."))
             case .exited: finish(.failure(Self.failure("That tab's agent has exited.")))

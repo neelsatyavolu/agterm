@@ -60,6 +60,8 @@ final class TeamsAccount: ObservableObject {
     }
 
     private func readToken() -> String? {
+        // Self-tests don't use your sign-in, and a rebuilt app would stop at a keychain prompt.
+        guard ProcessInfo.processInfo.environment["AGTERM_SELFTEST"] == nil else { return nil }
         var query = keychainQuery()
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne

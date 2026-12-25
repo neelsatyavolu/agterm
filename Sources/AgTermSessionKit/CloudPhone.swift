@@ -241,10 +241,15 @@ final class CloudPhone {
         host.sessions().first { $0.tabID == tabID }
     }
 
-    /// As the Mac does: clear the line, type, wait, then Enter.
+    /// Clear the line, type, wait, then Enter; not into a draft you left in the agent's box, which
+    /// would go out with it.
     private func type(_ text: String, into thread: String) {
         guard let session = session(thread) else {
             return send(["type": "error", "threadId": thread, "message": "That agterm tab is closed."])
+        }
+        let asking = PermissionPrompt.isVisible(session.screenText().components(separatedBy: "\n"))
+        if !asking, let agent = session.status.agent, [.draft, .cutOff].contains(session.inputBox(agent: agent)) {
+            return send(["type": "error", "threadId": thread, "message": "There's a draft in that tab. Send or clear it on your Mac first."])
         }
         session.type(ChatInput.typing(text, bracketedPaste: session.bracketedPaste) ?? ChatInput.clearLine)
         queue.asyncAfter(deadline: .now() + 0.3) { [weak session] in session?.type("\r") }

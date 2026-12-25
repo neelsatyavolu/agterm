@@ -35,6 +35,13 @@ public enum InputBox: Equatable, Sendable {
     private static let borders: Set<Character> = ["│", "┃", "║", "|"]
     private static let rules: Set<Character> = ["─", "━", "╭", "┌"]
 
+    private static let bottoms: Set<Character> = ["╰", "└"]
+
+    /// Has text past column `column` that isn't a placeholder.
+    private static func isWritten(_ row: Row, after column: Int) -> Bool {
+        row.text.indices.contains { $0 > column && !isBlank(row.text[$0]) && !row.dim[$0] }
+    }
+
     private static func isBlank(_ c: Character) -> Bool { c.isWhitespace || c == "\0" || borders.contains(c) }
 
     private static func startsWithRule(_ row: Row) -> Bool {
@@ -50,8 +57,16 @@ public enum InputBox: Equatable, Sendable {
             if rules.contains(row.text[first]) { return index == y ? .unknown : .cutOff }
             guard marks.contains(row.text[first]) || row.text[first] == ">" && index > 0 && startsWithRule(rows[index - 1]) else { continue }
             guard index == y, x <= first + 2 else { return .draft }
-            let written = row.text.indices.contains { $0 > first && !isBlank(row.text[$0]) && !row.dim[$0] }
-            return written ? .draft : .empty
+            if isWritten(row, after: first) { return .draft }
+            // A draft can start with an empty line and have the cursor on it: look on, to the box's
+            // bottom line, or in Codex's box, which has none, to the first empty line.
+            let bordered = index > 0 && startsWithRule(rows[index - 1])
+            for below in rows[(index + 1)...] {
+                guard let start = below.text.firstIndex(where: { !isBlank($0) }) else { if bordered { continue } else { break } }
+                if rules.contains(below.text[start]) || bottoms.contains(below.text[start]) { break }
+                if isWritten(below, after: start - 1) { return .draft }
+            }
+            return .empty
         }
         return .unknown
     }

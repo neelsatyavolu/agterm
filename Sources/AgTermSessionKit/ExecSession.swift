@@ -9,6 +9,8 @@ final class ExecSession {
     private static let readSize = 64 * 1024
     private static let pauseAbove = 4 * 1024 * 1024
     private static let resumeAt = 1 * 1024 * 1024
+    /// Reads from one output before the queue's other work gets a turn.
+    private static let readsPerTurn = 16
     private static let inputPauseAbove = 1024 * 1024
     private static let inputResumeAt = 64 * 1024
 
@@ -106,7 +108,10 @@ final class ExecSession {
         // Everything there is, to the end: Linux reports a closed pipe only once, so stopping
         // after one read would leave the rest of the output and its end unseen.
         let drain = { [weak self] in
+            var reads = 0
             while let self, !self.suspended, !self.readers[index].isCancelled {
+                guard reads < Self.readsPerTurn else { return self.queue.async(execute: self.drains[index]) }
+                reads += 1
                 let count = Foundation.read(fd, buffer, Self.readSize)
                 if count > 0 {
                     self.send(wrap(Data(bytes: buffer, count: count)))

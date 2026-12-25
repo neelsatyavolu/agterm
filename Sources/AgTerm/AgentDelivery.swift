@@ -1,6 +1,6 @@
 import AgTermCore
+import AgTermSessionKit
 import Foundation
-import SwiftTerm
 
 /// Types a message into a tab's agent without touching what you were writing there: your keys
 /// wait, your draft is put away, the message is sent, then the draft and your keys come back.
@@ -26,7 +26,18 @@ struct AgentDelivery {
         (self.tab, self.agent, self.stillThere) = (tab, agent, stillThere)
     }
 
+    /// One at a time per tab: a second message waits for the first, and your draft, to be done.
     func send(_ text: String) async -> Outcome {
+        let before = tab.delivery
+        let mine = Task { @MainActor in
+            _ = await before?.value
+            return await sendNow(text)
+        }
+        tab.delivery = mine
+        return await mine.value
+    }
+
+    private func sendNow(_ text: String) async -> Outcome {
         guard stillThere() else { return .exited }
         // Enter would pick the highlighted answer, usually "Yes".
         guard !tab.isAsking else { return .asking }
@@ -95,25 +106,7 @@ struct AgentDelivery {
 }
 
 extension TerminalSession {
-    /// The live screen, wherever you've scrolled to.
-    private func inputRows() -> [InputBox.Row] {
-        let terminal = view.getTerminal()
-        let top = terminal.buffer.screenTop
-        // Antigravity's placeholder is grey, not dim like the others'.
-        let greyIsPlaceholder = agentName == "agy"
-        return (top..<top + terminal.rows).map { row in
-            guard let line = terminal.getScrollInvariantLine(row: row) else { return .init(text: [], dim: []) }
-            let cells = (0..<min(terminal.cols, line.count)).map { line[$0] }
-            return .init(text: cells.map { terminal.getCharacter(for: $0) }, dim: cells.map {
-                $0.attribute.style.contains(.dim) || greyIsPlaceholder && $0.attribute.fg == .ansi256(code: 8)
-            })
-        }
-    }
+    func inputBox() -> InputBox { InputBox.read(view.getTerminal(), agent: agentName) }
 
-    func inputBox() -> InputBox {
-        let cursor = view.getTerminal().getCursorLocation()
-        return InputBox.read(inputRows(), x: cursor.x, y: cursor.y)
-    }
-
-    func hasStash() -> Bool { InputBox.hasStash(inputRows()) }
+    func hasStash() -> Bool { InputBox.hasStash(InputBox.rows(view.getTerminal(), agent: agentName)) }
 }

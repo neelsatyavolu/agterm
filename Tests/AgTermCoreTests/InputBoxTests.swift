@@ -29,6 +29,17 @@ final class InputBoxTests: XCTestCase {
         XCTAssertEqual(read(["❯", "  two"], x: 4, y: 1), .draft)
     }
 
+    func testADraftUnderAnEmptyFirstLine() {
+        XCTAssertEqual(read(["────", "> ", "  unfinished", "────"], x: 2, y: 1), .draft)
+        XCTAssertEqual(read(["────", "❯ ", "", "  unfinished", "────"], x: 2, y: 1), .draft)
+        XCTAssertEqual(read(["  ╭───╮", "  │ ❯  │", "  │ x  │", "  ╰───╯"], x: 6, y: 1), .draft)
+        XCTAssertEqual(read(["", "› ", "  unfinished", "", "  ? for shortcuts"], x: 2, y: 1), .draft)
+        // What's under the box isn't in it.
+        XCTAssertEqual(read(["", "› ~Ask Codex", "", "  ? for shortcuts"], x: 2, y: 1), .empty)
+        XCTAssertEqual(read(["────", "❯ ", "────", "  ? for shortcuts"], x: 2, y: 1), .empty)
+        XCTAssertEqual(read(["  ╭───╮", "  │ ❯  │", "  ╰───╯", "  shift+tab mode"], x: 6, y: 1), .empty)
+    }
+
     func testAntigravitysBox() {
         XCTAssertEqual(read(["────────", "> ~Auto mode: edits", "────────"], x: 2, y: 1), .empty)
         XCTAssertEqual(read(["────────", "> one", "  two", "────────"], x: 5, y: 2), .draft)
