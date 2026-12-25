@@ -17,7 +17,7 @@ final class FDSourceTests: XCTestCase {
         for _ in 0..<24 { slots.signal() }
         let end = Date().addingTimeInterval(3)
         while Date() < end {
-            slots.wait()
+            guard slots.wait(timeout: .now() + 5) == .success else { return XCTFail("a hang-up went unseen") }
             var ours: Int32 = -1, theirs: Int32 = -1
             // A Mac is slow to make terminals, and hasn't the bug.
             #if canImport(Darwin)

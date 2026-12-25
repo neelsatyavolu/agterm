@@ -8,7 +8,7 @@ agterm is a macOS terminal for coding agents (SwiftPM, AppKit), plus agterm Remo
 | `Sources/AgTerm/` | The Mac app (AppKit, SwiftTerm) |
 | `Sources/AgTermCore/` | Logic shared with the iPhone app: no AppKit, no SwiftTerm imports |
 | `Sources/AgTermSessionKit/` | The session helper's server, socket code and entry point (shells live here, not in the app). The helper is the app's own executable run as `agterm --sessions-helper`, so it keeps agterm's code identity and privacy permissions; don't split it back into a separate binary |
-| `Sources/agterm-sessions/` | The sessions helper alone, built only on Linux, for cloud sessions (`docs/cloud-sessions-plan.md`). Keep `AgTermCore` and `AgTermSessionKit` building on Linux |
+| `Sources/agterm-sessions/` | The sessions helper alone, built only on Linux, for cloud sessions (`docs/cloud-sessions-plan.md`). Keep `AgTermCore` and `AgTermSessionKit` building on Linux, and watch descriptors with `FDSource`, never `DispatchSource`: libdispatch there crashes as they hang up |
 | `Vendor/SwiftTerm/` | SwiftTerm with local changes; edit in place, keep the comments explaining each change |
 | `Mobile/` | agterm Remote (iOS); see `Mobile/README.md` |
 | `Tests/AgTermCoreTests/` | XCTest for `AgTermCore` |

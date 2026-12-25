@@ -132,7 +132,11 @@ private final class Poller: @unchecked Sendable {
     private func wait() {
         let sources = lock.withLock { Array(watched.values) }
         var polls = [pollfd(fd: wakeOut, events: Int16(POLLIN), revents: 0)] + sources.map { pollfd(fd: $0.fd, events: $0.events, revents: 0) }
-        guard poll(&polls, nfds_t(polls.count), -1) > 0 else { return }
+        guard poll(&polls, nfds_t(polls.count), -1) > 0 else {
+            // More than the process may have open, or no memory: not worth a busy loop.
+            if errno != EINTR { usleep(50_000) }
+            return
+        }
         if polls[0].revents != 0 {
             lock.withLock {
                 var bytes = [UInt8](repeating: 0, count: 16)
