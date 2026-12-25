@@ -151,13 +151,14 @@ touches your tabs. Options:
 | `AGTERM_SELFTEST_PROFILES=powershell,cmd,wsl:Ubuntu-24.04` | Which tabs to open; a WSL distro only when named |
 | `AGTERM_SELFTEST_SIZE=1280x800` | Window size |
 | `AGTERM_MCP_CHECK=<scripts/mcp-check.mjs>` | Also calls the MCP server's tools against this window |
+| `AGTERM_CD_CHECK=1` | Types `cd sho` in a new tab and picks from the list; set `HOME` (`USERPROFILE`) to a folder with some projects in it |
 | `AGTERM_CHAT_FILE=agy:<file>` | Shows only that conversation in the Chat view, closed and open |
 | `AGTERM_PERSIST_CHECK` | Quits and reopens to check that tabs keep running (`ui/selftest_persist.rs`); set `AGTERM_STATE_DIR` too |
 | `AGTERM_CHAT_LIVE=<command>`, `AGTERM_CHAT_LIVE_DIR=<folder>` | Starts a real agent and sends it one message from the chat. It uses your account, and never sends while the agent is asking something |
 
 ## Not here yet (compared with the Mac app)
 
-- Cloud tabs, the phone app link, switching between several logins and folder suggestions while you type `cd`. The Usage window shows
+- Cloud tabs, the phone app link and switching between several logins. The Usage window shows
   Codex's plan limits but not Claude's.
 - In the Chat view: agl conversations.
 - No ligatures.

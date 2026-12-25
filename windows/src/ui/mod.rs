@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod commands;
+mod cd_list;
 pub mod changes;
 pub mod chat;
 mod chat_menu;

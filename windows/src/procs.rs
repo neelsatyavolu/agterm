@@ -54,11 +54,12 @@ pub fn descendants(procs: &[Proc], root: u32) -> Vec<(&Proc, usize)> {
     out
 }
 
-/// The agent in the tree under `shell`, if any, and the tree's pids.
-pub fn tab_processes(procs: &[Proc], shell: u32) -> TabProcesses {
+/// The agent in the tree under `shell`, if any, and the tree's pids. `folder` is where the shell
+/// says it is, when it does.
+pub fn tab_processes(procs: &[Proc], shell: u32, folder: Option<&str>) -> TabProcesses {
     let tree = descendants(procs, shell);
     let mut result = TabProcesses { pids: tree.iter().map(|(p, _)| p.pid).collect(), ..Default::default() };
-    result.cwd = tree.first().and_then(|(p, _)| p.cwd.clone());
+    result.cwd = folder.map(String::from).or_else(|| tree.first().and_then(|(p, _)| p.cwd.clone()));
     let found = tree.iter().filter(|(p, d)| *d > 0 && agents::agent_for_argv(&p.argv).is_some()).min_by_key(|(_, d)| *d);
     if let Some((first, _)) = found {
         let agent = agents::agent_for_argv(&first.argv);
@@ -168,7 +169,7 @@ mod tests {
             p(14, 13, &["codex.exe", "exec"], 8),
             p(20, 1, &["codex.exe"], 5),
         ];
-        let tab = tab_processes(&procs, 10);
+        let tab = tab_processes(&procs, 10, None);
         assert_eq!(tab.agent, Some("claude"));
         assert_eq!(tab.agent_pids, vec![11, 12]);
         assert_eq!(tab.pids, vec![10, 11, 12, 13, 14]);
@@ -178,15 +179,16 @@ mod tests {
     #[test]
     fn a_shell_alone_has_no_agent() {
         let procs = vec![p(10, 1, &["cmd.exe"], 5), p(11, 10, &["ping.exe"], 6)];
-        let tab = tab_processes(&procs, 10);
+        let tab = tab_processes(&procs, 10, None);
         assert_eq!(tab.agent, None);
         assert_eq!(tab.cwd.as_deref(), Some("C:\\p10"));
-        assert!(tab_processes(&procs, 99).pids.is_empty());
+        assert_eq!(tab_processes(&procs, 10, Some("D:\\app")).cwd.as_deref(), Some("D:\\app"), "PowerShell says where it is");
+        assert!(tab_processes(&procs, 99, None).pids.is_empty());
     }
 
     #[test]
     fn ignores_children_older_than_a_reused_parent_pid() {
         let procs = vec![p(10, 1, &["pwsh.exe"], 50), p(11, 10, &["claude.exe"], 6)];
-        assert_eq!(tab_processes(&procs, 10).agent, None);
+        assert_eq!(tab_processes(&procs, 10, None).agent, None);
     }
 }

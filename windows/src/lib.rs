@@ -12,6 +12,7 @@ pub mod tabs_api;
 pub mod awake;
 pub mod board;
 pub mod instance;
+pub mod cd_suggest;
 pub mod changes;
 pub mod chat;
 pub mod codex_usage;

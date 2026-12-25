@@ -53,6 +53,11 @@ pub fn wsl_profile(distro: &str) -> Profile {
     Profile { id: format!("wsl:{distro}"), name: distro.to_string(), kind: ProfileKind::Wsl { distro: distro.into() } }
 }
 
+/// PowerShell's `cd` doesn't move its process, so its prompt says where it is (`ProgramStatus::folder`),
+/// then shows your own prompt, with `$?` as your last command left it.
+const FOLLOW_FOLDER: &str = "if($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage'){$global:__agtermPrompt=$function:prompt;function global:prompt{$ok=$?;$at=$ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath;Write-Host -NoNewline ([char]27+']7501;folder='+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($at))+[char]7);if(!$ok){Write-Error ' ' -ErrorAction Ignore};& $global:__agtermPrompt}}";
+const POWERSHELL_ARGS: [&str; 4] = ["-NoLogo", "-NoExit", "-Command", FOLLOW_FOLDER];
+
 /// The Windows profiles, given whether pwsh is installed and the WSL distros.
 pub fn windows_profiles(pwsh: Option<String>, distros: &[String]) -> Vec<Profile> {
     let mut list = Vec::new();
@@ -62,8 +67,8 @@ pub fn windows_profiles(pwsh: Option<String>, distros: &[String]) -> Vec<Profile
         kind: ProfileKind::Native { program, args: args.iter().map(|s| s.to_string()).collect() },
     };
     match pwsh {
-        Some(path) => list.push(native("pwsh", "PowerShell", path, &["-NoLogo"])),
-        None => list.push(native("powershell", "Windows PowerShell", "powershell.exe".into(), &["-NoLogo"])),
+        Some(path) => list.push(native("pwsh", "PowerShell", path, &POWERSHELL_ARGS)),
+        None => list.push(native("powershell", "Windows PowerShell", "powershell.exe".into(), &POWERSHELL_ARGS)),
     }
     list.push(native("cmd", "Command Prompt", "cmd.exe".into(), &[]));
     list.extend(distros.iter().map(|d| wsl_profile(d)));

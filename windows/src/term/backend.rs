@@ -275,6 +275,17 @@ impl Terminal {
         self.term.lock().selection_to_string().filter(|s| !s.is_empty())
     }
 
+    /// The cursor's line up to the cursor; None in a full-screen program or while scrolled back.
+    pub fn before_cursor(&self) -> Option<String> {
+        let term = self.term.lock();
+        let grid = term.grid();
+        if term.mode().contains(TermMode::ALT_SCREEN) || grid.display_offset() != 0 {
+            return None;
+        }
+        let row = &grid[grid.cursor.point.line];
+        Some((0..grid.cursor.point.column.0).map(|c| &row[Column(c)]).filter(|c| !c.flags.contains(Flags::WIDE_CHAR_SPACER)).map(|c| c.c).collect())
+    }
+
     /// The screen's text, one string per line, for spotting prompts.
     pub fn screen_lines(&self) -> Vec<String> {
         screen_lines(&self.term.lock())

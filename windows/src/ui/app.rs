@@ -57,6 +57,7 @@ pub struct App {
     pub(crate) presses: Vec<egui::Event>,
     pressed_frames: usize,
     strip: tabbar::Strip,
+    pub(crate) cd_list: super::cd_list::CdList,
     pub(crate) changes: changes::Panel,
     /// Saved tabs that couldn't be opened, kept for the next launch: their shells may still be running.
     unopened: Vec<persist::SavedTab>,
@@ -116,6 +117,7 @@ impl App {
             drops: Default::default(),
             pressed_frames: 0,
             strip: tabbar::Strip::default(),
+            cd_list: Default::default(),
             changes: changes::Panel::default(),
             unopened: Vec::new(),
             handoff_problem: Arc::default(),
@@ -188,6 +190,7 @@ impl App {
         for (id, title, folder, status, need) in news {
             self.tell(&id, &title, folder, status, need);
         }
+        self.cd_list.visit(&self.tabs);
         *self.services.facts.watch.lock().unwrap() = self.tabs.iter().map(|t| facts::Watch {
             tab_id: t.id.clone(), agent: t.agent, cwd: t.cwd.clone(), distro: t.profile.wsl_distro().map(String::from),
             conversation: t.conversation.clone(), running: t.running.clone(), home: t.home.clone(), last_output: t.term.last_output,
@@ -197,7 +200,7 @@ impl App {
             .tabs
             .iter()
             .map(|t| Watch {
-                tab_id: t.id.clone(), shell_pid: t.term.pid, wsl_distro: t.profile.wsl_distro().map(String::from),
+                tab_id: t.id.clone(), shell_pid: t.term.pid, folder: t.term.program.lock().unwrap().folder().map(String::from), wsl_distro: t.profile.wsl_distro().map(String::from),
                 last_active: t.term.last_output.max(*t.term.last_input.lock().unwrap()),
             })
             .collect();
@@ -396,6 +399,9 @@ impl App {
                 let line = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 2.0));
                 ui.painter().rect_filled(line, 0.0, p.accent.color());
             }
+            if here && to_terminal {
+                self.cd_list.show(ctx, tab, out.caret, rect, p, &self.repaint);
+            }
             if let Some(search) = self.search.as_mut().filter(|_| here) {
                 closed_search = !search.show(ctx, p, rect, &tab.term);
             }
@@ -552,6 +558,9 @@ impl eframe::App for App {
         for tab in self.services.notifier.take_clicked() {
             self.select_id(&tab);
             self.come_forward = true;
+        }
+        if let Some(tab) = self.tabs.get(self.selected).filter(|_| self.typing_in_terminal()) {
+            self.cd_list.keys(ctx, tab);
         }
         let split = self.visible_split().is_some();
         for command in keys::handle(ctx, self.tabs.get(self.selected).map(|t| &t.term), self.typing_in_terminal() && !self.in_chat(), split) {

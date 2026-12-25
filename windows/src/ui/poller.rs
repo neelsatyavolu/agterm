@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 pub struct Watch {
     pub tab_id: String,
     pub shell_pid: u32,
+    /// Where the shell says it is.
+    pub folder: Option<String>,
     pub wsl_distro: Option<String>,
     /// When it last printed something or you typed in it.
     pub last_active: Option<Instant>,
@@ -58,6 +60,8 @@ pub struct Detected {
     pub pids: Vec<u32>,
     pub agent_pids: Vec<u32>,
     pub cwd: Option<String>,
+    /// Only the shell is running.
+    pub at_prompt: bool,
     pub conversation: Option<String>,
     pub busy: Option<bool>,
     pub branch: Option<String>,
@@ -98,7 +102,7 @@ impl Poller {
                     let (in_wsl, here): (Vec<&Watch>, Vec<&Watch>) = watch.iter().partition(|w| w.wsl_distro.is_some());
                     if native_look.due(&here, native_found.values().any(|d| d.busy == Some(true)), &NATIVE, Instant::now()) {
                         let all = snapshot.refresh();
-                        native_found = here.iter().map(|w| (w.tab_id.clone(), native(&all, w.shell_pid))).collect();
+                        native_found = here.iter().map(|w| (w.tab_id.clone(), native(&all, w))).collect();
                     }
                     found.extend(here.iter().filter_map(|w| Some((w.tab_id.clone(), native_found.get(&w.tab_id)?.clone()))));
                     let busy = wsl_found.values().any(|t| matches!(t.claude_session, Some((_, Some(true)))));
@@ -114,6 +118,7 @@ impl Poller {
                                 agent_pids: vec![],
                                 branch: t.cwd.as_deref().and_then(|c| gitinfo::branch(&readable_path(c, Some(distro)))),
                                 cwd: t.cwd,
+                                at_prompt: t.at_prompt,
                                 conversation: t.claude_session.as_ref().map(|s| s.0.clone()),
                                 busy: t.claude_session.and_then(|s| s.1),
                                 running: t.running,
@@ -134,8 +139,8 @@ impl Poller {
     }
 }
 
-fn native(all: &[procs::Proc], shell: u32) -> Detected {
-    let tab = procs::tab_processes(all, shell);
+fn native(all: &[procs::Proc], watch: &Watch) -> Detected {
+    let tab = procs::tab_processes(all, watch.shell_pid, watch.folder.as_deref());
     let home = claude::home();
     let session = if tab.agent == Some("claude") { claude::session_for(&home, &tab.agent_pids) } else { None };
     // Only a conversation with a transcript can be copied for ask_session.
@@ -145,6 +150,7 @@ fn native(all: &[procs::Proc], shell: u32) -> Detected {
         branch: tab.cwd.as_deref().and_then(|c| gitinfo::branch(std::path::Path::new(c))),
         running: tab.agent.is_some().then(|| Running { argv: tab.agent_argv, cwd: tab.cwd.clone().unwrap_or_default(), start: tab.agent_start, ..Running::default() }),
         cwd: tab.cwd,
+        at_prompt: tab.pids.len() == 1,
         pids: tab.pids,
         agent_pids: tab.agent_pids,
         conversation,
@@ -179,7 +185,7 @@ mod tests {
     fn quiet_tabs_are_looked_at_less() {
         let start = Instant::now();
         let at = |s: u64| start + Duration::from_secs(s);
-        let tab = |id: &str, active: u64| Watch { tab_id: id.into(), shell_pid: 1, wsl_distro: None, last_active: Some(at(active)) };
+        let tab = |id: &str, active: u64| Watch { tab_id: id.into(), shell_pid: 1, folder: None, wsl_distro: None, last_active: Some(at(active)) };
         let (mut look, a) = (Look::default(), tab("a", 0));
         assert!(!look.due(&[], false, &NATIVE, at(0)), "no tabs, nothing to look for");
         assert!(look.due(&[&a], false, &NATIVE, at(0)));

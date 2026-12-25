@@ -46,6 +46,8 @@ pub struct ViewOutput {
     pub copy: Option<String>,
     /// Right-click without one: paste.
     pub paste: bool,
+    /// Where the cursor is.
+    pub caret: Option<Rect>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -159,6 +161,7 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, t: &mut Terminal, p: &Palette, view: 
         let at = Pos2::new(origin.x + col as f32 * cell.x, origin.y + line as f32 * cell.y);
         let block = Rect::from_min_size(at, cell);
         let color = p.fg.color();
+        out.caret = Some(block);
         if focused {
             // Where Chinese, Japanese and Korean input windows open.
             ui.ctx().output_mut(|o| o.ime = Some(egui::output::IMEOutput { rect: block, cursor_rect: block }));

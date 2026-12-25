@@ -38,6 +38,8 @@ pub struct Tab {
     pub conversation: Option<String>,
     pub cwd: Option<String>,
     pub branch: Option<String>,
+    /// Only its shell is running.
+    pub at_prompt: bool,
     /// Claude Code's session file's word.
     busy: Option<bool>,
     pub pids: Vec<u32>,
@@ -105,6 +107,7 @@ impl Tab {
             conversation: None,
             cwd,
             branch: None,
+            at_prompt: false,
             busy: None,
             pids: Vec::new(),
             agent_pids: Vec::new(),
@@ -152,7 +155,7 @@ impl Tab {
         if let Some(d) = found {
             if d.agent != self.agent {
                 if d.agent.is_none() {
-                    *self.term.program.lock().unwrap() = Default::default();
+                    self.term.program.lock().unwrap().agent_ended();
                 }
                 let has_task = d.running.as_ref().is_some_and(|r| status::starts_with_prompt(&r.argv));
                 self.signals = Signals { last_seen: self.signals.last_seen, agent_started: d.agent.filter(|_| !has_task).map(|_| now), ..Signals::default() };
@@ -175,6 +178,7 @@ impl Tab {
                 self.cwd = d.cwd.clone();
             }
             self.branch = d.branch.clone();
+            self.at_prompt = d.at_prompt;
         }
         self.signals.focused = focused;
         if focused {

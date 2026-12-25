@@ -40,9 +40,24 @@ fn settings_page(app: &mut App, page: Page) {
     app.settings_page = page;
 }
 
+fn press(key: egui::Key) -> egui::Event {
+    egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }
+}
+
 fn scenes() -> VecDeque<Scene> {
     if std::env::var_os("AGTERM_CHAT_LIVE").is_some() {
         return VecDeque::from([("chat-live-ink", selftest_chat::ask_live as fn(&mut App, &egui::Context))]);
+    }
+    if std::env::var_os("AGTERM_CD_CHECK").is_some() {
+        return VecDeque::from([
+            ("cd-tab-ink", (|app, ctx| app.run(ctx, Command::NewTab)) as fn(&mut App, &egui::Context)),
+            ("cd-ink", |app, _| app.presses.push(egui::Event::Text("cd sho".into()))),
+            ("cd-paper", |app, _| app.settings.theme = ThemeId::Paper),
+            ("cd-chosen-paper", |app, _| app.presses.extend([press(egui::Key::ArrowDown), press(egui::Key::Tab)])),
+            ("cd-there-paper", |app, _| app.presses.push(press(egui::Key::Enter))),
+            ("cd-again-ink", |app, _| { app.settings.theme = ThemeId::Ink; app.presses.push(egui::Event::Text("cd s".into())); }),
+            ("cd-hidden-ink", |app, _| app.presses.push(press(egui::Key::Escape))),
+        ]);
     }
     if std::env::var_os("AGTERM_CHAT_FILE").is_some() {
         return VecDeque::from([

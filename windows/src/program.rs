@@ -101,6 +101,8 @@ pub struct ProgramStatus {
     updates: u64,
     /// The conversation's name: a report mid-turn without one keeps the last.
     title: Option<String>,
+    /// The folder the shell says it's in (`profiles::FOLLOW_FOLDER`).
+    folder: Option<String>,
 }
 
 const STATES: [(&str, State); 5] = [("idle", State::Idle), ("working", State::Working), ("done", State::Done), ("blocked", State::Blocked), ("error", State::Error)];
@@ -132,6 +134,13 @@ fn text(encoded: Option<&&str>, limit: usize) -> Result<Option<String>, ()> {
     Ok(Some(shown).filter(|t| !t.is_empty()))
 }
 
+/// `C:\…` or `/…`, not `\\server\share`, `//server/share` or a relative path.
+fn is_local(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    let on_drive = bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/');
+    on_drive || (path.starts_with('/') && !path.starts_with("//") && !path.starts_with("/\\"))
+}
+
 impl ProgramStatus {
     /// Takes in a report (what follows `7501;`). False when it's malformed and nothing changed.
     pub fn apply(&mut self, body: &[u8], now: Instant) -> bool {
@@ -140,6 +149,11 @@ impl ProgramStatus {
 
     fn take(&mut self, body: &[u8], now: Instant) -> Option<()> {
         let body = std::str::from_utf8(body).ok().filter(|b| b.len() <= MAX_BODY)?;
+        if let Some(encoded) = body.strip_prefix("folder=") {
+            // Anything printed can say this, so never a network share, which Windows would sign in to.
+            self.folder = text(Some(&encoded), MAX_BODY).ok()?.filter(|f| is_local(f));
+            return Some(());
+        }
         let mut pairs: HashMap<&str, &str> = HashMap::new();
         for (key, value) in body.split(':').filter_map(|p| p.split_once('=')).map(|(k, v)| (k.trim(), v.trim())) {
             if key.len() > 16 {
@@ -199,6 +213,15 @@ impl ProgramStatus {
         }
     }
 
+    /// Its agent has gone: only what the shell said still holds.
+    pub fn agent_ended(&mut self) {
+        *self = ProgramStatus { folder: self.folder.take(), ..Default::default() };
+    }
+
+    pub fn folder(&self) -> Option<&str> {
+        self.folder.as_deref()
+    }
+
     pub fn title(&self) -> Option<&str> {
         self.title.as_deref()
     }
@@ -208,6 +231,9 @@ impl ProgramStatus {
         let mut records: Vec<_> = self.records.iter().collect();
         records.sort_by_key(|(_, r)| r.order);
         let mut out = String::from("\x1b]7501;state=clear\x1b\\");
+        if let Some(folder) = &self.folder {
+            out += &format!("\x1b]7501;folder={}\x1b\\", base64::engine::general_purpose::STANDARD.encode(folder));
+        }
         for (id, r) in records {
             let state = STATES.iter().find(|(_, s)| *s == r.state).map_or("idle", |s| s.0);
             out += &format!("\x1b]7501;state={state}");
@@ -263,6 +289,23 @@ mod tests {
         assert_eq!(s.waiting(now).and_then(|r| r.message.as_deref()), Some("Run it?"));
         s.apply(b"state=idle", now);
         assert_eq!((s.busy(), s.title()), (Some(false), None));
+    }
+
+    #[test]
+    fn a_shell_says_its_folder() {
+        let now = Instant::now();
+        let folder = |path: &str| status(&[&format!("folder={}", b64(path))], now);
+        let mut s = folder("C:\\Users\\Zoë\\my app");
+        assert_eq!(s.folder(), Some("C:\\Users\\Zoë\\my app"));
+        s.apply(b"state=working", now);
+        s.agent_ended();
+        assert_eq!((s.busy(), s.folder().is_some()), (None, true));
+        let mut again = ProgramStatus::default();
+        Scanner::default().feed(&s.replay(), |b| { again.apply(b, now); });
+        assert_eq!(again.folder(), s.folder());
+        for elsewhere in ["\\\\server\\share", "//server/share", "/\\server", "app", "C:app"] {
+            assert_eq!(folder(elsewhere).folder(), None, "{elsewhere}");
+        }
     }
 
     #[test]

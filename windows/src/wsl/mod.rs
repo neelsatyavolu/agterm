@@ -56,6 +56,8 @@ pub struct WslTab {
     pub running: Option<Running>,
     /// The home folder, a Linux path.
     pub home: String,
+    /// The shell itself has the terminal.
+    pub at_prompt: bool,
 }
 
 struct Row {
@@ -102,7 +104,7 @@ fn summarize(rows: &[Row]) -> WslTab {
         d
     };
     let root = rows.iter().min_by_key(|r| depth(r.pid));
-    let mut tab = WslTab { cwd: root.map(|r| r.cwd.clone()).filter(|c| !c.is_empty()), ..Default::default() };
+    let mut tab = WslTab { cwd: root.map(|r| r.cwd.clone()).filter(|c| !c.is_empty()), at_prompt: root.is_some_and(|r| r.foreground), home: root.map(|r| r.home.clone()).unwrap_or_default(), ..Default::default() };
     let agent_rows: Vec<&Row> = rows.iter().filter(|r| agents::agent_for_argv(&r.argv).is_some()).collect();
     // The agent in the terminal's foreground is the tab's. An agent another one started in the
     // background (Claude running Codex) can end up re-parented above it once its parent exits, so
@@ -153,8 +155,8 @@ mod tests {
         assert_eq!(t1.cwd.as_deref(), Some("/home/me/repo"));
         assert_eq!(t1.claude_session, Some(("abcd1234-5678".into(), Some(true))));
         assert_eq!(t1.running.as_ref().map(|r| (r.start, r.argv.len())), Some((1766480000, 3)));
-        assert_eq!(t1.home, "/home/me");
-        assert_eq!(tabs["t2"], WslTab { cwd: Some("/tmp".into()), ..Default::default() });
+        assert_eq!((t1.home.as_str(), t1.at_prompt), ("/home/me", false));
+        assert_eq!(tabs["t2"], WslTab { cwd: Some("/tmp".into()), home: "/home/me".into(), at_prompt: true, ..Default::default() });
     }
 
     /// Seen on a real PC: Claude started Codex in the background, Codex's parent exited and it was
