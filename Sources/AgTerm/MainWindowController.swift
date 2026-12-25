@@ -262,10 +262,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
                 }
                 if session.agentUsage != nil { continue }
             }
-            let taken = Set(sessions.filter { $0 !== session }.compactMap(\.agentRecordID))
-            if let target = session.agentRecordTarget(taken: taken) {
-                transcripts.other(tabID: session.tabID, target) { [weak session] read in
-                    if let session, session.agentName == target.agent, session.agentRunningSince == target.since { session.updateAgentRecord(read) }
+            let others = sessions.filter { $0 !== session }
+            if var target = session.agentRecordTarget(taken: Set(others.compactMap(\.agentRecordID))) {
+                target.returns = session.agentReturns(since: target.since)
+                target.rivals = others.filter { $0.agentName == target.agent && $0.cwd == target.cwd }
+                    .compactMap { other in other.agentRunningSince.map(other.agentReturns) }
+                transcripts.other(tabID: session.tabID, target) { [weak self, weak session] read in
+                    guard let self, let session, session.agentName == target.agent, session.agentRunningSince == target.since else { return }
+                    // Another tab can have claimed it while this was reading.
+                    if self.sessions.contains(where: { $0 !== session && $0.agentRecordID != nil && $0.agentRecordID == read?.id }) { return }
+                    session.updateAgentRecord(read)
                 }
             }
             if let baseline = session.agentBaseline {

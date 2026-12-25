@@ -12,15 +12,15 @@ final class AgyUsageTests: XCTestCase {
 
     func testTokensModelAndCost() throws {
         var usage = AgyUsage()
-        usage.add(generation: 0, call("gemini-4-neon", input: 1_000_000, output: 100_000))
-        usage.add(generation: 1, call("gemini-4-neon", input: 0, output: 5, cached: 1_000_000))
+        usage.add(generation: 0, call("gemini-9-neon", input: 1_000_000, output: 100_000))
+        usage.add(generation: 1, call("gemini-9-neon", input: 0, output: 5, cached: 1_000_000))
         // The last call is read again once it's finished.
         XCTAssertEqual(usage.nextGeneration, 1)
-        usage.add(generation: 1, call("gemini-4-neon", input: 0, output: 100_000, cached: 1_000_000))
+        usage.add(generation: 1, call("gemini-9-neon", input: 0, output: 100_000, cached: 1_000_000))
         XCTAssertEqual(usage.tokens, 1_200_000)
-        XCTAssertEqual(usage.model, "gemini-4-neon")
-        XCTAssertEqual(ModelName.short("gemini-4-neon"), "Gemini 4 Neon")
-        let row = #"{"data":[{"id":"google/gemini-4-neon","pricing":{"prompt":"0.000003","completion":"0.000015","input_cache_read":"0.0000003"}}]}"#
+        XCTAssertEqual(usage.model, "gemini-9-neon")
+        XCTAssertEqual(ModelName.short("gemini-9-neon"), "Gemini 9 Neon")
+        let row = #"{"data":[{"id":"google/gemini-9-neon","pricing":{"prompt":"0.000003","completion":"0.000015","input_cache_read":"0.0000003"}}]}"#
         let prices = PriceCatalog(entries: try PriceCatalog.entries(fromOpenRouter: JSONValue.parse(row)?["data"]?.array ?? []), fetchedAt: Date())
         let cost = usage.cost(prices)
         XCTAssertEqual(cost.usd, 3 + 3 + 0.3, accuracy: 0.0001)

@@ -143,7 +143,7 @@ fn native(all: &[procs::Proc], shell: u32) -> Detected {
     Detected {
         agent: tab.agent,
         branch: tab.cwd.as_deref().and_then(|c| gitinfo::branch(std::path::Path::new(c))),
-        running: tab.agent.is_some().then(|| Running { argv: tab.agent_argv, cwd: tab.cwd.clone().unwrap_or_default(), start: tab.agent_start }),
+        running: tab.agent.is_some().then(|| Running { argv: tab.agent_argv, cwd: tab.cwd.clone().unwrap_or_default(), start: tab.agent_start, ..Running::default() }),
         cwd: tab.cwd,
         pids: tab.pids,
         agent_pids: tab.agent_pids,

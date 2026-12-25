@@ -191,6 +191,7 @@ impl App {
         *self.services.facts.watch.lock().unwrap() = self.tabs.iter().map(|t| facts::Watch {
             tab_id: t.id.clone(), agent: t.agent, cwd: t.cwd.clone(), distro: t.profile.wsl_distro().map(String::from),
             conversation: t.conversation.clone(), running: t.running.clone(), home: t.home.clone(), last_output: t.term.last_output,
+            returns: t.term.returns(),
         }).collect();
         *self.services.poller.watch.lock().unwrap() = self
             .tabs

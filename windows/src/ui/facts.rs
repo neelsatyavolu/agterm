@@ -2,9 +2,9 @@
 //! that has cost, and how many lines changed since its agent started.
 
 use crate::changes::{Baseline, Repo};
-use crate::conversations::{Finder, Running};
+use crate::conversations::{same_folder, Finder, Running};
 use crate::usage::{Meter, Usage};
-use crate::{claude, prices};
+use crate::{claude, prices, records};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -15,6 +15,9 @@ const EVERY: Duration = Duration::from_secs(2);
 const QUIET: Duration = Duration::from_secs(15);
 /// WSL's files are slow to reach from here, so its conversations are read this often.
 const WSL_EVERY: Duration = Duration::from_secs(8);
+
+/// Agents that keep their conversations in a database.
+const DATABASES: [&str; 3] = ["opencode", "kilo", "agy"];
 
 #[derive(Clone, Debug, Default)]
 pub struct Watch {
@@ -27,6 +30,8 @@ pub struct Watch {
     pub running: Option<Running>,
     pub home: PathBuf,
     pub last_output: Option<Instant>,
+    /// When Return was last pressed in it.
+    pub returns: Vec<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -96,7 +101,9 @@ impl FactFinder {
                 if let Some(state) = seen.get_mut(&w.tab_id) {
                     state.looked = Some(Instant::now());
                 }
-                if let Some((repo, start)) = &facts.start {
+                // Conversations say what their agent changed; git also sees other tabs' work.
+                let counted = matches!(agent, "claude" | "codex") || facts.usage.as_ref().is_some_and(|u| u.lines.is_some());
+                if let Some((repo, start)) = facts.start.as_ref().filter(|_| !counted) {
                     (facts.added, facts.removed) = repo.since(start);
                 }
             }
@@ -106,13 +113,29 @@ impl FactFinder {
                     state.read = Some(Instant::now());
                 }
                 let taken: HashSet<String> = found.values().chain(before.iter().filter(|(id, _)| **id != w.tab_id).map(|(_, f)| f)).filter_map(|f| f.conversation.clone()).collect();
-                let file = match (&w.conversation, &w.running) {
+                let running = w.running.as_ref().map(|mine| {
+                    let rivals = watch.iter().filter(|o| o.tab_id != w.tab_id && o.agent == w.agent && o.distro == w.distro);
+                    let rivals = rivals.filter_map(|o| o.running.as_ref().filter(|r| same_folder(&r.cwd, &mine.cwd)).map(|r| r.with_start(&o.returns)));
+                    Running { returns: mine.with_start(&w.returns), rivals: rivals.collect(), ..mine.clone() }
+                });
+                let file = match (&w.conversation, &running) {
                     (Some(id), _) if agent == "claude" => claude::transcript(&w.home, id).map(|p| (id.clone(), p)),
+                    // SQLite can't follow a database inside WSL while its agent writes.
+                    (_, Some(running)) if DATABASES.contains(&agent) => match agent {
+                        _ if w.distro.is_some() => None,
+                        "agy" => records::antigravity(&w.home, running, &taken),
+                        _ => records::open_code(agent, &w.home, running, &taken),
+                    }.map(|c| (c.id, c.path)),
                     (_, Some(running)) => conversations.find(agent, &w.home, running, &taken).map(|c| (c.id, c.path)),
                     _ => None,
                 };
                 if let Some((id, path)) = file {
-                    facts.usage = meter.read(agent, &path);
+                    let usage = if DATABASES.contains(&agent) { meter.stored(agent, &path, &id) } else { meter.read(agent, &path) };
+                    if let Some((added, removed)) = usage.as_ref().and_then(|u| u.lines) {
+                        (facts.added, facts.removed) = (added as usize, removed as usize);
+                    }
+                    // Busy for a moment: what it read last still holds.
+                    facts.usage = usage.or(facts.usage.take().filter(|_| facts.conversation.as_ref() == Some(&id)));
                     (facts.conversation, facts.path) = (Some(id), Some(path));
                 }
             }

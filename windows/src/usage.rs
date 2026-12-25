@@ -3,6 +3,8 @@
 use crate::prices::{self, Service};
 use crate::codex_usage::{Added, Counter};
 use crate::context;
+use crate::lines::{self, Lines};
+use crate::records;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -24,6 +26,8 @@ pub struct Usage {
     pub limits: Option<Value>,
     /// Tokens the latest request sent, and the size of the context window.
     pub context: Option<(u64, u64)>,
+    /// Lines added and removed, when the conversation says; when not, the tab counts them with git.
+    pub lines: Option<(u64, u64)>,
 }
 
 impl Usage {
@@ -42,7 +46,7 @@ impl Usage {
 
     fn add(&mut self, turn: &Turn) {
         self.tokens += turn.counts[0] + turn.counts[1];
-        match prices::cost(&turn.model, turn.counts, turn.service) {
+        match turn.usd.or_else(|| prices::cost(&turn.model, turn.counts, turn.service)) {
             Some(cost) => self.cost += cost,
             None => self.partial = true,
         }
@@ -60,6 +64,8 @@ pub struct Turn {
     /// Tokens: input, output, cache read, cache write, cache write kept an hour.
     pub counts: [u64; 5],
     pub service: Service,
+    /// What the agent says it cost.
+    pub usd: Option<f64>,
 }
 
 /// A conversation file's turns, for the Usage window.
@@ -88,13 +94,17 @@ struct Reader {
     folder: Option<String>,
     /// Codex: the speed it's set to.
     service: Service,
+    lines: Lines,
 }
 
 impl Reader {
     fn follow(&mut self, agent: &str, path: &Path) -> Option<()> {
         match agent {
-            "codex" => self.read(path, Reader::codex, &[b"token_count", b"token_usage_record", b"turn_context", b"session_meta", b"thread_settings"]),
-            _ => self.read(path, Reader::claude, &[b"\"usage\""]),
+            "codex" => self.read(path, Reader::codex, &[b"token_count", b"token_usage_record", b"turn_context", b"session_meta", b"thread_settings", b"patch_apply_end", b"FileChange"]),
+            "pi" => self.read(path, Reader::pi, &[b"\"usage\""]),
+            "gemini" => self.read(path, Reader::gemini, &[b"\"tokens\""]),
+            "kimi" => self.read(path, Reader::kimi, &[b"usage.record"]),
+            _ => self.read(path, Reader::claude, &[b"\"usage\"", b"tool_result"]),
         }
     }
 
@@ -129,6 +139,7 @@ impl Reader {
 
     fn claude(&mut self, line: &Value) {
         self.find_folder(&line["cwd"]);
+        self.lines.claude(line);
         let Some(message) = line.get("message").filter(|_| line["type"] == "assistant") else { return };
         let (Some(usage), Some(model)) = (message.get("usage"), message.get("model").and_then(Value::as_str)) else { return };
         if model.starts_with('<') {
@@ -151,7 +162,51 @@ impl Reader {
             searches: usage.pointer("/server_tool_use/web_search_requests").and_then(Value::as_u64).unwrap_or(0) as u32,
             unknown: false,
         };
-        self.replies.insert(id.clone(), Turn { id, at, model: model.into(), counts, service });
+        self.replies.insert(id.clone(), Turn { id, at, model: model.into(), counts, service, usd: None });
+    }
+
+    fn reply(&mut self, id: String, model: &Value, counts: [u64; 5], usd: Option<f64>) {
+        if counts.iter().sum::<u64>() == 0 {
+            return;
+        }
+        // A provider's name can come first: "kimi-code/kimi-for-coding".
+        let model = model.as_str().map(|m| m.rsplit('/').next().unwrap_or(m).to_string()).or(self.usage.model.take()).unwrap_or_default();
+        self.usage.model = Some(model.clone()).filter(|m| !m.is_empty());
+        self.replies.insert(id.clone(), Turn { id, model, counts, usd, ..Turn::default() });
+    }
+
+    fn pi(&mut self, line: &Value) {
+        let (message, usage) = (&line["message"], &line["message"]["usage"]);
+        if message["role"] != "assistant" {
+            return;
+        }
+        let counts = [count(usage, "input"), count(usage, "output"), count(usage, "cacheRead"), count(usage, "cacheWrite"), 0];
+        let usd = usage["cost"]["total"].as_f64().filter(|c| *c > 0.0);
+        self.reply(line["id"].as_str().unwrap_or_default().into(), &message["model"], counts, usd);
+    }
+
+    /// Gemini writes the whole conversation again when it changes an earlier message.
+    fn gemini(&mut self, line: &Value) {
+        for message in line.pointer("/$set/messages").and_then(Value::as_array).into_iter().flatten().chain([line]) {
+            let (Some(id), tokens) = (message["id"].as_str(), &message["tokens"]) else { continue };
+            if message["type"] != "gemini" {
+                continue;
+            }
+            // Its input includes what came from the cache, but not what its tools sent.
+            let cached = count(tokens, "cached");
+            let input = count(tokens, "input").saturating_sub(cached) + count(tokens, "tool");
+            self.reply(id.into(), &message["model"], [input, count(tokens, "output") + count(tokens, "thoughts"), cached, 0, 0], None);
+        }
+    }
+
+    fn kimi(&mut self, line: &Value) {
+        if line["type"] != "usage.record" {
+            return;
+        }
+        let u = &line["usage"];
+        // Records have no name, and its subagents' are in files of their own.
+        let id = format!("{} {} {}", line["time"], self.replies.len(), u);
+        self.reply(id, &line["model"], [count(u, "inputOther"), count(u, "output"), count(u, "inputCacheRead"), count(u, "inputCacheCreation"), 0], None);
     }
 
     fn find_folder(&mut self, cwd: &Value) {
@@ -175,6 +230,9 @@ impl Reader {
             self.service = Service { fast: matches!(tier, "fast" | "priority"), unknown: !matches!(tier, "" | "default" | "auto" | "standard" | "fast" | "priority"), ..Service::default() };
         }
         let at = line["timestamp"].as_str().and_then(crate::iso::parse).unwrap_or(0);
+        if !self.counter.is_copied(line, at) {
+            self.lines.codex(payload);
+        }
         if line["type"] == "token_usage_record" {
             let added = self.counter.record(payload, at);
             return self.codex_request(added, at);
@@ -201,7 +259,7 @@ impl Reader {
         let write = write.min(input - cached);
         // Several requests at once can't be told from one long prompt, which costs more.
         let service = Service { unknown: self.service.unknown || !added.one_request, ..self.service };
-        self.turns.push(Turn { id: added.id, at, model: self.usage.model.clone().unwrap_or_default(), counts: [input - cached - write, output, cached, write, 0], service });
+        self.turns.push(Turn { id: added.id, at, model: self.usage.model.clone().unwrap_or_default(), counts: [input - cached - write, output, cached, write, 0], service, usd: None });
     }
 }
 
@@ -227,8 +285,34 @@ fn grok(session: &Path) -> Option<Usage> {
         // Grok counts in ten-billionths of a dollar.
         cost: s["costUsdTicks"].as_f64().unwrap_or(0.0) / 1e10,
         context: (sent > 0 && window > 0).then_some((sent, window)),
+        // Grok has written a negative count, which reads as none.
+        lines: Some((count(&signals, "agentLinesAdded"), count(&signals, "agentLinesRemoved"))),
         ..Usage::default()
     })
+}
+
+/// Droid keeps totals only, so they're priced in small pieces: as one request that size they would
+/// get the higher price of a very long prompt.
+fn droid(conversation: &Path) -> Option<Usage> {
+    let v: Value = serde_json::from_slice(&std::fs::read(conversation.with_extension("settings.json")).ok()?).ok()?;
+    let (u, mut model) = (&v["tokenUsage"], v["model"].as_str().unwrap_or_default());
+    // One you set up yourself reads "custom:GLM-5.1-[My plan]-0".
+    if let Some(custom) = model.strip_prefix("custom:") {
+        model = custom.split("-[").next().unwrap_or(custom);
+    }
+    let all = [count(u, "inputTokens"), count(u, "outputTokens") + count(u, "thinkingTokens"), count(u, "cacheReadTokens"), count(u, "cacheCreationTokens"), 0];
+    let pieces = (all[0] + all[2] + all[3]) / 50_000 + 1;
+    let mut usage = Usage { model: Some(model.into()).filter(|m: &String| !m.is_empty()), ..Usage::default() };
+    if all.iter().sum::<u64>() > 0 {
+        (0..pieces).for_each(|i| usage.add(&Turn { model: model.into(), counts: all.map(|n| n / pieces + u64::from(i < n % pieces)), ..Turn::default() }));
+    }
+    Some(usage)
+}
+
+/// The size and date of a database and its log.
+fn stamp(database: &Path) -> Stamp {
+    let look = |p: PathBuf| std::fs::metadata(p).ok().and_then(|m| Some((m.len(), m.modified().ok()?)));
+    vec![look(database.into()), look(format!("{}-wal", database.display()).into())]
 }
 
 /// Every `.jsonl` under `folder`, at any depth.
@@ -248,15 +332,38 @@ fn find_conversations(folder: &Path, found: &mut Vec<PathBuf>) {
 #[derive(Default)]
 pub struct Meter {
     readers: HashMap<PathBuf, Reader>,
+    /// Turns read from a database, by it and the conversation, and its stamp then.
+    stored: HashMap<(PathBuf, String), (Stamp, Vec<Turn>)>,
 }
 
+type Stamp = Vec<Option<(u64, std::time::SystemTime)>>;
+
 impl Meter {
-    /// `path` is Claude's or Codex's conversation file, or Grok's session folder.
+    /// A conversation in a database: `id` is its name there.
+    pub fn stored(&mut self, agent: &str, path: &Path, id: &str) -> Option<Usage> {
+        let (key, now) = ((path.to_path_buf(), id.to_string()), stamp(path));
+        if self.stored.get(&key).is_none_or(|(then, _)| *then != now) {
+            let turns = if agent == "agy" { records::antigravity_turns(path) } else { records::open_code_turns(path, id) }?;
+            self.stored.insert(key.clone(), (now, turns));
+        }
+        let turns = &self.stored.get(&key)?.1;
+        let mut usage = Usage { model: turns.iter().rev().map(|t| t.model.clone()).find(|m| !m.is_empty()), ..Usage::default() };
+        turns.iter().for_each(|t| usage.add(t));
+        Some(usage)
+    }
+
+    /// `path` is the conversation's file, or Grok's or Kimi's session folder.
     pub fn read(&mut self, agent: &str, path: &Path) -> Option<Usage> {
         let mut files: Vec<PathBuf> = vec![path.into()];
         match agent {
             "grok" => return grok(path),
-            "codex" => {}
+            "codex" | "pi" | "gemini" => {}
+            "droid" => return droid(path),
+            "kimi" => {
+                let agents = std::fs::read_dir(path.join("agents")).ok()?;
+                files = agents.flatten().map(|e| e.path().join("wire.jsonl")).filter(|f| f.is_file()).collect();
+                files.sort();
+            }
             // Its subagents and workflow agents write their own files beside it.
             "claude" => find_conversations(&path.with_extension("").join("subagents"), &mut files),
             _ => return None,
@@ -280,6 +387,9 @@ impl Meter {
         replies.values().for_each(|turn| usage.add(turn));
         // Priced each time, as a new price list can arrive while the tab is open.
         files.iter().filter_map(|f| self.readers.get(f)).flat_map(|r| r.counter.billed(&r.turns)).for_each(|turn| usage.add(turn));
+        if matches!(agent, "claude" | "codex") {
+            usage.lines = Some(lines::total(files.iter().filter_map(|f| self.readers.get(f)).map(|r| &r.lines)));
+        }
         Some(usage)
     }
 
@@ -299,6 +409,7 @@ impl Meter {
     /// Lets go of conversations no open tab is in.
     pub fn keep(&mut self, open: &[PathBuf]) {
         self.readers.retain(|file, _| open.iter().any(|path| file == path || file.starts_with(path.with_extension(""))));
+        self.stored.retain(|(file, _), _| open.contains(file));
     }
 }
 
@@ -353,5 +464,59 @@ mod tests {
         std::fs::write(dir.path().join("usage.json"), r#"{"session":{"inputTokens":182260,"outputTokens":318,"cachedReadTokens":123648,"costUsdTicks":3619120000,"primaryModelId":"grok-4.7-build-fast"}}"#).unwrap();
         let usage = Meter::default().read("grok", dir.path()).unwrap();
         assert_eq!((usage.cost_text().as_deref(), usage.tokens), (Some("$0.36"), 58_930));
+    }
+
+    #[test]
+    fn reads_the_other_agents_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let read = |agent: &str, name: &str, text: String| {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+            Meter::default().read(agent, &path).unwrap()
+        };
+        let pi = |id: &str| json!({"id": id, "message": {"role": "assistant", "model": "grok-4.6", "usage": {"input": 100, "output": 10, "cacheRead": 640, "cost": {"total": 0.25}}}}).to_string() + "\n";
+        let usage = read("pi", "pi.jsonl", pi("a") + &pi("b") + &pi("b"));
+        assert_eq!((usage.tokens, usage.cost, usage.lines), (220, 0.5, None));
+
+        let message = json!({"id": "m", "type": "gemini", "model": "claude-opus-5", "tokens": {"input": 1000, "output": 10, "cached": 400, "thoughts": 5, "tool": 7}});
+        let usage = read("gemini", "g.jsonl", format!("{message}\n{}\n", json!({"$set": {"messages": [message]}})));
+        assert_eq!(usage.tokens, 622);
+        assert!((usage.cost - (607.0 * 5.0 + 15.0 * 25.0 + 400.0 * 0.5) / 1e6).abs() < 1e-9);
+
+        std::fs::write(dir.path().join("d.settings.json"), json!({"model": "gpt-6.2-sol", "tokenUsage": {"inputTokens": 1_000_001, "outputTokens": 1000, "cacheReadTokens": 2_000_000, "thinkingTokens": 500}}).to_string()).unwrap();
+        let usage = read("droid", "d.jsonl", String::new());
+        assert_eq!(usage.tokens, 1_001_501);
+        assert!((usage.cost - (1_000_001.0 * 2.0 + 1500.0 * 10.0 + 2_000_000.0 * 0.1) / 1e6).abs() < 1e-6, "not one long prompt");
+
+        let turn = json!({"type": "usage.record", "model": "kimi-code/kimi-for-coding", "usage": {"inputOther": 10, "output": 4, "inputCacheRead": 17}, "time": 1}).to_string() + "\n";
+        read("pi", "k/agents/main/wire.jsonl", turn.clone() + &turn);
+        let usage = Meter::default().read("kimi", &dir.path().join("k")).unwrap();
+        assert_eq!((usage.tokens, usage.model.as_deref(), usage.cost_text()), (28, Some("kimi-for-coding"), None));
+    }
+
+    /// Prints this computer's own figures, to compare with the Mac app's `AGTERM_RECORDS_CHECK`:
+    /// `AGTERM_RECORDS=<Claude session IDs, by commas> cargo test real_conversations -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn real_conversations() {
+        let (home, mut meter) = (crate::claude::home(), Meter::default());
+        for id in std::env::var("AGTERM_RECORDS").unwrap_or_default().split(',') {
+            let usage = crate::claude::transcript(&home, id).and_then(|p| meter.read("claude", &p)).unwrap_or_default();
+            let (added, removed) = usage.lines.unwrap_or_default();
+            println!("records: {id} {:.4} +{added} -{removed}", usage.cost);
+        }
+        let mut finder = crate::conversations::Finder::default();
+        for place in std::env::var("AGTERM_RECORDS_IN").unwrap_or_default().split(',').filter_map(|p| p.split_once(':')) {
+            let running = crate::conversations::Running { argv: vec![], cwd: place.1.into(), start: 2, ..crate::conversations::Running::default() };
+            let none = std::collections::HashSet::new();
+            let found = match place.0 {
+                "agy" => records::antigravity(&home, &running, &none),
+                "opencode" | "kilo" => records::open_code(place.0, &home, &running, &none),
+                _ => finder.find(place.0, &home, &running, &none),
+            };
+            let usage = found.as_ref().and_then(|c| if matches!(place.0, "agy" | "opencode" | "kilo") { meter.stored(place.0, &c.path, &c.id) } else { meter.read(place.0, &c.path) });
+            println!("records: {} {:?} {:?}", place.0, found.map(|c| c.id), usage.map(|u| (u.model, u.tokens, u.cost, u.partial)));
+        }
     }
 }

@@ -50,6 +50,9 @@
 - Fixed: Two Codex tabs in one folder showed the same title, cost and lines changed. A resumed Codex conversation, or one still running after agterm restarted, showed none.
 - Added: OpenCode, Kilo Code, Pi, Gemini CLI, Kimi Code and Droid tabs show their model, tokens and estimated cost. A model without a known price shows tokens only.
 - Fixed: Lines changed in Claude Code tabs come from the diffs Claude records. They now include files changed by shell commands and lines lost when a file is overwritten, and leave out failed edits and the unchanged lines around an edit.
+- Added: On Windows, Antigravity, OpenCode, Kilo Code, Pi, Gemini CLI, Kimi Code and Droid tabs show their model, tokens and estimated cost. Antigravity, OpenCode and Kilo Code inside WSL don't yet.
+- Added: Prices for Gemini 4 Carbon, Neon and Hydrogen, Gemini Helium and Gemini 3.5 Flash-Lite.
+- Fixed: On Windows, lines changed in Claude Code, Codex and Grok tabs come from what the agent recorded, so another tab's work in the same folder no longer counts.
 - Fixed: Two agents without their own line counts in one repository could stop each other's lines changed from updating.
 - Fixed: Quitting an agent and starting it again right away kept the old conversation's figures on the tab.
 - Fixed: Pressing Esc in an agent that kept working left its tab showing as idle.

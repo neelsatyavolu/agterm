@@ -26,6 +26,10 @@ struct LongPrompt: Equatable {
 enum PriceTable {
     private static let rows: [([String], Rates)] = [
         (["grok-4.7", "grok-4.6"], Rates(input: 2.0, output: 6.0, cacheRead: 0.50, cacheWrite: 2.0)),
+        (["gemini-4-carbon"], Rates(input: 4.0, output: 20.0, cacheRead: 0.2, cacheWrite: 4.0)),
+        (["gemini-4-neon"], Rates(input: 3.0, output: 15.0, cacheRead: 0.15, cacheWrite: 3.0)),
+        (["gemini-4-hydrogen", "gemini-helium"], Rates(input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 1.5)),
+        (["gemini-3.5-flash-lite"], Rates(input: 0.3, output: 2.5, cacheRead: 0.03, cacheWrite: 0.3)),
         (["grok-4.7-build-fast"], Rates(input: 4.0, output: 12.0, cacheRead: 1.0, cacheWrite: 4.0)),
         (["grok-4.5"], Rates(input: 2.0, output: 6.0, cacheRead: 0.30, cacheWrite: 2.0)),
         (["grok-build-0.1"], Rates(input: 1.0, output: 2.0, cacheRead: 0.20, cacheWrite: 1.0)),

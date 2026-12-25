@@ -630,6 +630,9 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         return AgentConversation.Target(agent: agentName, cwd: cwd, since: since, argv: foreground?.argv ?? [], title: parsedTitle.topic, taken: taken)
     }
 
+    /// Return presses in this tab, with the agent's own start: after a relaunch there may be no others.
+    func agentReturns(since: Date) -> [Date] { ([since] + view.returns).sorted() }
+
     func updateAgentRecord(_ read: (id: String, usage: AgentUsage)?) {
         guard let read else { return }
         agentRecordID = read.id

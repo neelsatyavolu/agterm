@@ -116,6 +116,11 @@ impl Terminal {
         self.link.writer()(bytes);
     }
 
+    /// When Return was last pressed in it, in seconds since the epoch.
+    pub fn returns(&self) -> Vec<u64> {
+        self.link.returns.lock().unwrap().clone()
+    }
+
     /// A handle other threads can type into this tab with.
     pub fn writer(&self) -> Arc<dyn Fn(Vec<u8>) + Send + Sync> {
         let writer = Mutex::new(self.link.writer());

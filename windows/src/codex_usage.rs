@@ -57,7 +57,7 @@ impl Counter {
         self.turn = payload["turn_id"].as_str().unwrap_or_default().into();
     }
 
-    fn is_copied(&self, line: &Value, at: i64) -> bool {
+    pub fn is_copied(&self, line: &Value, at: i64) -> bool {
         match (line["ordinal"].as_u64(), self.first_own) {
             (Some(ordinal), Some(own)) => ordinal < own,
             _ => self.created.is_some_and(|created| at != 0 && at < created),

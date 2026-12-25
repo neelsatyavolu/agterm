@@ -86,8 +86,16 @@ final class AgentTerminalView: TerminalView, TerminalViewDelegate {
         if !held.isEmpty, !discard { send(source: self, data: held[...]) }
     }
 
+    /// When Return last went to the program, oldest first (`AgentConversation.Target`).
+    private(set) var returns: [Date] = []
+
+    private func noteReturn(_ bytes: ArraySlice<UInt8>) {
+        if bytes.contains(13) { returns = returns.suffix(63) + [Date()] }
+    }
+
     /// Types for another agent while your keys are held. Not `onInput`: it isn't you typing.
     func sendPastHold(_ text: String) {
+        noteReturn(Array(text.utf8)[...])
         link?.write(Array(text.utf8)[...])
     }
 
@@ -97,6 +105,7 @@ final class AgentTerminalView: TerminalView, TerminalViewDelegate {
             return
         }
         onInput?(Array(data))
+        noteReturn(data)
         link?.write(data)
     }
 

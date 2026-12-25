@@ -56,6 +56,22 @@ final class AgentTallyTests: XCTestCase {
 }
 
 final class AgentConversationTests: XCTestCase {
+    /// Two tabs of one agent in one folder: Return in a tab starts its conversation.
+    func testSharedFolderGoesByWhereReturnWasPressed() {
+        func at(_ s: Double) -> Date { Date(timeIntervalSince1970: 1_000_000 + s) }
+        func made(_ id: String, _ s: Double) -> AgentConversation { AgentConversation(id: id, created: at(s), changed: at(99), files: []) }
+        func pick(_ all: [AgentConversation], _ mine: [Double], _ other: [Double]) -> String? {
+            var target = AgentConversation.Target(agent: "pi", cwd: "/r", since: at(0))
+            (target.returns, target.rivals) = (mine.map(at), [other.map(at)])
+            return AgentConversation.pick(from: all, for: target)?.id
+        }
+        let first = [made("b", 20)], both = first + [made("a", 30)]
+        XCTAssertNil(pick(first, [0, 30], [0, 20]))
+        XCTAssertEqual(pick(first, [0, 20], [0, 30]), "b")
+        XCTAssertEqual(pick(both, [0, 30], [0, 20]), "a")
+        XCTAssertEqual(pick(both, [0, 20], [0, 30]), "b")
+    }
+
     private let start = Date(timeIntervalSince1970: 1_000_000)
 
     private func made(_ id: String, _ created: Double, changed: Double? = nil, title: String = "") -> AgentConversation {

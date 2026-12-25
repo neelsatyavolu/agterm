@@ -3,7 +3,7 @@
 use super::{connect, read_frame, server::Server, write_frame, Reply, Request, Shell, Size, EXITED, INPUT, OUTPUT, RESIZE};
 use crate::paths;
 use std::sync::mpsc::{channel, sync_channel, Receiver, RecvError, RecvTimeoutError, Sender, SyncSender};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const START_TIMEOUT: Duration = Duration::from_secs(6);
@@ -85,6 +85,8 @@ pub struct Link {
     pub existing: bool,
     pub size: Size,
     to_shell: Sender<ToShell>,
+    /// When Return last went to the shell, in seconds since the epoch, oldest first.
+    pub returns: Arc<Mutex<Vec<u64>>>,
 }
 
 impl Link {
@@ -109,7 +111,7 @@ impl Link {
                 }
             }
         });
-        Ok((Link { helper, id: id.into(), pid: opened.pid, existing: opened.existing, size, to_shell }, received))
+        Ok((Link { helper, id: id.into(), pid: opened.pid, existing: opened.existing, size, to_shell, returns: Arc::default() }, received))
     }
 
     pub fn resize(&self, size: Size) {
@@ -117,8 +119,16 @@ impl Link {
     }
 
     pub fn writer(&self) -> impl Fn(Vec<u8>) + Clone + Send + 'static {
-        let to_shell = self.to_shell.clone();
-        move |bytes| drop(to_shell.send(ToShell::Input(bytes)))
+        let (to_shell, returns) = (self.to_shell.clone(), self.returns.clone());
+        move |bytes: Vec<u8>| {
+            if bytes.contains(&b'\r') {
+                let mut returns = returns.lock().unwrap();
+                let extra = returns.len().saturating_sub(63);
+                returns.drain(..extra);
+                returns.push(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()));
+            }
+            drop(to_shell.send(ToShell::Input(bytes)))
+        }
     }
 
     /// Ends the shell and what runs in it, off the UI thread.
