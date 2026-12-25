@@ -1,3 +1,4 @@
+#if DEBUG
 import AgTermCore
 import AppKit
 
@@ -92,3 +93,4 @@ extension SelfTest {
     }
     """#
 }
+#endif
