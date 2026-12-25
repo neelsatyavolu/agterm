@@ -80,7 +80,13 @@ extension SelfTest {
             }
             print("records: \(shown == ["$1.25 · 12k tokens", "$2.25 · 12k tokens"] ? "ok" : "FAIL") each tab shows its own cost", shown, tabs.map { $0.agentName ?? "-" })
             try? await Task.sleep(for: .seconds(1))
-            if let window = controller.window { snapshot(window, outDir + "/records.png") }
+            let theme = Preferences.shared.appearance.themeID
+            for id in ["ink", "paper"] {
+                Preferences.shared.update { $0.themeID = id }
+                try? await Task.sleep(for: .milliseconds(500))
+                if let window = controller.window { snapshot(window, outDir + "/records-\(id).png") }
+            }
+            Preferences.shared.update { $0.themeID = theme }
             try? files.removeItem(atPath: sessions)
             controller.toggleTabsOnLeft()
             exit(0)
