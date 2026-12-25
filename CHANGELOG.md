@@ -58,6 +58,7 @@
 - Fixed: A Codex tab waiting for your approval shows what Codex wants to run, and its title no longer flickers.
 - Fixed: Messages sent from your phone to a cloud tab while your Mac is offline leave a draft in that tab alone.
 - Fixed: Two messages arriving at once are typed one after the other, and a question is noticed while you're scrolled up.
+- Changed: On Windows, output in tabs you're not looking at no longer redraws the window, so busy agents in the background use less power.
 
 ## 1.5.1 — 2026-12-20
 - Fixed: agterm for Windows showed a WSL tab running Claude Code as Codex when Claude had started Codex in the background. A tab now shows the agent in its terminal's foreground, so other computers see it as Claude and can ask it questions.

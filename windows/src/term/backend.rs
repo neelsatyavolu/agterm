@@ -12,6 +12,7 @@ use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{test::TermSize, Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color, NamedColor, Processor, StdSyncHandler};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -22,12 +23,43 @@ pub const SCROLLBACK: usize = 10_000;
 pub struct Proxy {
     events: Sender<Event>,
     repaint: Arc<dyn Fn() + Send + Sync>,
+    seen: Arc<Seen>,
+}
+
+/// What the thread that draws the output shares with the window.
+struct Seen {
+    /// A tab that isn't on screen doesn't redraw the window with each of its spinner's steps: the
+    /// window looks at every tab twice a second anyway.
+    on_screen: AtomicBool,
+    last_output: Mutex<Option<Instant>>,
+}
+
+impl Proxy {
+    fn new(events: Sender<Event>, repaint: Arc<dyn Fn() + Send + Sync>) -> Proxy {
+        Proxy { events, repaint, seen: Arc::new(Seen { on_screen: AtomicBool::new(true), last_output: Mutex::default() }) }
+    }
+
+    fn output(&self) {
+        *self.seen.last_output.lock().unwrap() = Some(Instant::now());
+        self.redraw();
+    }
+
+    fn redraw(&self) {
+        if self.seen.on_screen.load(Ordering::Relaxed) {
+            (self.repaint)();
+        }
+    }
 }
 
 impl EventListener for Proxy {
     fn send_event(&self, event: Event) {
+        let urgent = matches!(event, Event::Exit | Event::Bell | Event::ClipboardStore(..));
         let _ = self.events.send(event);
-        (self.repaint)();
+        if urgent {
+            (self.repaint)();
+        } else {
+            self.redraw();
+        }
     }
 }
 
@@ -48,6 +80,7 @@ pub struct Terminal {
     /// What the program says it's doing (OSC 7501).
     pub program: Arc<Mutex<ProgramStatus>>,
     pub exited: bool,
+    seen: Arc<Seen>,
     pub last_output: Option<Instant>,
     /// When you (or a peer's message) last typed into it, and when it was last resized: output
     /// right after either is an echo or a redraw, not work.
@@ -67,14 +100,15 @@ impl Terminal {
         let (link, from_shell) = Link::open(client::helper()?, id, shell, first)?;
         let (cols, lines, cell) = (link.size.cols as usize, link.size.lines as usize, (link.size.width, link.size.height));
         let (tx, rx) = channel();
-        let proxy = Proxy { events: tx, repaint };
+        let proxy = Proxy::new(tx, repaint);
+        let seen = proxy.seen.clone();
         let config = Config { scrolling_history: SCROLLBACK, ..Config::default() };
         let term = Arc::new(FairMutex::new(Term::new(config, &TermSize::new(cols, lines), proxy.clone())));
         let shown = term.clone();
         let program = Arc::new(Mutex::new(ProgramStatus::default()));
         let said = program.clone();
         std::thread::spawn(move || show_output(&shown, &proxy, &from_shell, &said));
-        Ok(Terminal { term, pid: link.pid, resumed: link.existing, link, events: rx, title: None, program, exited: false, last_output: None, last_input: Arc::default(), held: Arc::default(), last_resize: None, cols, lines, cell })
+        Ok(Terminal { term, pid: link.pid, resumed: link.existing, link, events: rx, title: None, program, exited: false, seen, last_output: None, last_input: Arc::default(), held: Arc::default(), last_resize: None, cols, lines, cell })
     }
 
     /// Writes bytes to the program, as if typed.
@@ -132,13 +166,18 @@ impl Terminal {
         }
     }
 
+    /// Whether the window shows this tab, and so redraws as soon as it prints something.
+    pub fn set_on_screen(&self, on: bool) {
+        self.seen.on_screen.store(on, Ordering::Relaxed);
+    }
+
     /// Handles the emulator's events; returns what the app must act on.
     pub fn drain(&mut self) -> Vec<Happening> {
         let mut out = Vec::new();
+        self.last_output = *self.seen.last_output.lock().unwrap();
         while let Ok(event) = self.events.try_recv() {
             // The helper's own terminal answers what programs ask, so this one doesn't.
             match event {
-                Event::Wakeup => self.last_output = Some(Instant::now()),
                 Event::Title(title) => self.title = Some(title),
                 Event::ResetTitle => self.title = None,
                 Event::Bell => out.push(Happening::Bell),
@@ -279,7 +318,7 @@ fn show_output(term: &FairMutex<Term<Proxy>>, proxy: &Proxy, from_shell: &Receiv
             Ok(None) => parser.stop_sync(&mut *term.lock()),
             Ok(Some(FromShell::Exited)) | Err(_) => return proxy.send_event(Event::Exit),
         }
-        proxy.send_event(Event::Wakeup);
+        proxy.output();
     }
 }
 
@@ -321,6 +360,25 @@ pub fn recent_text<T>(term: &Term<T>, count: usize) -> String {
 mod tests {
     use super::*;
     use alacritty_terminal::event::VoidListener;
+
+    #[test]
+    fn a_hidden_tab_redraws_the_window_only_for_what_cant_wait() {
+        let (events, received) = channel();
+        let redraws = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = redraws.clone();
+        let proxy = Proxy::new(events, Arc::new(move || _ = count.fetch_add(1, Ordering::Relaxed)));
+        proxy.output();
+        assert_eq!(redraws.load(Ordering::Relaxed), 1);
+        proxy.seen.on_screen.store(false, Ordering::Relaxed);
+        *proxy.seen.last_output.lock().unwrap() = None;
+        proxy.output();
+        proxy.send_event(Event::Title("⠋ Fix login".into()));
+        assert_eq!(redraws.load(Ordering::Relaxed), 1);
+        assert!(proxy.seen.last_output.lock().unwrap().is_some());
+        proxy.send_event(Event::Exit);
+        assert_eq!(redraws.load(Ordering::Relaxed), 2);
+        assert_eq!(received.try_iter().count(), 2);
+    }
 
     #[test]
     fn finds_the_address_under_the_mouse() {

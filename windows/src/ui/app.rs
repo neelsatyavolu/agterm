@@ -350,6 +350,9 @@ impl App {
         };
         let split = self.visible_split().cloned();
         let (rects, dividers) = split.as_ref().map(|s| s.layout(area)).unwrap_or_else(|| (vec![(selected.clone(), area)], Vec::new()));
+        for tab in &self.tabs {
+            tab.term.set_on_screen(rects.iter().any(|(id, _)| *id == tab.id));
+        }
         let mut focus = None;
         let mut closed_search = false;
         for (id, rect) in rects {
