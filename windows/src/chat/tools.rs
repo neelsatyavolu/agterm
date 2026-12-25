@@ -6,7 +6,7 @@ use serde_json::Value;
 
 /// What's kept of a result or a diff: more is never useful in a chat.
 const MAX_OUTPUT: usize = 20_000;
-const MAX_DIFF: usize = 400;
+pub const MAX_DIFF: usize = 400;
 
 pub fn cut(text: &str) -> String {
     match text.char_indices().nth(MAX_OUTPUT) {

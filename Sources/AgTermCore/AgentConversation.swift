@@ -42,7 +42,7 @@ public struct AgentConversation: Equatable, Sendable {
         }
     }
 
-    private static let resumeFlags: Set<String> = ["-c", "--continue", "-r", "--resume", "resume", "-s", "-S", "--session", "--fork"]
+    private static let resumeFlags: Set<String> = ["--conversation", "-c", "--continue", "-r", "--resume", "resume", "-s", "-S", "--session", "--fork"]
 
     /// The one the tab's title names, the newest this run started, or, for a run that resumed one,
     /// that one. Nil when none fits: no figures are better than another conversation's.

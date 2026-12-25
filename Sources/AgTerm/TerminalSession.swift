@@ -231,7 +231,17 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         return AgentResume.commandLine(argv: info.argv, claudeSessionID: info.claudeSessionID, prompt: prompt)
             ?? codexResume(argv: info.argv, sessionID: codexID, prompt: prompt)
             ?? aglResume(argv: info.argv)
-            ?? agentName.flatMap { AgentResume.continueCommandLine(agent: $0, argv: info.argv) }
+            ?? agentName.flatMap { AgentResume.continueCommandLine(agent: $0, argv: info.argv, conversation: resumableConversation) }
+    }
+
+    /// The conversation another agent (not Claude, Codex or agl) is in, when agterm knows.
+    private var resumableConversation: String? {
+        guard !isCloud else { return nil }
+        switch agentName {
+        case "agy": return foregroundGroup.flatMap(AgyConversations.open)?.deletingPathExtension().lastPathComponent
+        case "grok": return agentConversationID
+        default: return agentRecordID
+        }
     }
 
     /// `agl --resume <id>` for the session this tab's agl is writing (named in `~/.agl/run/<pid>.json`).

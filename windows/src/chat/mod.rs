@@ -2,6 +2,7 @@
 //! `read` follows the agent's conversation file; `fold` groups it into turns as the Mac app does
 //! (`Sources/AgTermCore/Chat/ChatTurns.swift`).
 
+mod agy;
 mod builtins;
 pub mod claude;
 pub mod commands;
@@ -15,7 +16,7 @@ pub mod tools;
 use crate::changes::diff::{Kind, Line};
 
 /// Agents whose conversations can be shown.
-pub const AGENTS: [&str; 3] = ["claude", "codex", "grok"];
+pub const AGENTS: [&str; 4] = ["claude", "codex", "grok", "agy"];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Status {

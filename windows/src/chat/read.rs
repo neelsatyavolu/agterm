@@ -1,6 +1,6 @@
 //! Follows a conversation file as the agent appends to it.
 
-use super::{claude, codex, grok, tools, Entry, Row, Status, Step};
+use super::{agy, claude, codex, grok, tools, Entry, Row, Status, Step};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -23,11 +23,23 @@ pub struct Feed {
     pub(super) cwd: String,
     /// Tool calls waiting for their results: the call's id and its entries.
     open: HashMap<String, Vec<usize>>,
+    steps: agy::Steps,
 }
 
 impl Feed {
-    /// Reads what's new. `path` is Claude's or Codex's file, or Grok's session folder.
+    /// Reads what's new. `path` is Claude's or Codex's file, Grok's session folder or
+    /// Antigravity's database.
     pub fn read(&mut self, agent: &str, path: &Path, cwd: &str) -> Option<()> {
+        if agent == "agy" {
+            if path != self.path {
+                *self = Feed { path: path.into(), version: self.version + 1, ..Feed::default() };
+            }
+            if self.steps.read(path, cwd)? {
+                self.entries = self.steps.entries();
+                self.version += 1;
+            }
+            return Some(());
+        }
         let path = if agent == "grok" { path.join("chat_history.jsonl") } else { path.to_path_buf() };
         let mut file = std::fs::File::open(&path).ok()?;
         let length = file.metadata().ok()?.len();

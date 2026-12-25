@@ -100,7 +100,7 @@ fn grok_meta(dir: &Path) -> Option<Meta> {
     Some(Meta { id: text("/info/id")?, cwd: text("/info/cwd")?, created: crate::iso::parse(&text("/created_at")?)? as u64 })
 }
 
-const RESUME: [&str; 9] = ["-c", "--continue", "-r", "--resume", "resume", "-s", "-S", "--session", "--fork"];
+const RESUME: [&str; 10] = ["--conversation", "-c", "--continue", "-r", "--resume", "resume", "-s", "-S", "--session", "--fork"];
 
 /// The conversation, or part of its ID, that it was told to go on with.
 pub fn named(running: &Running) -> Option<&str> {

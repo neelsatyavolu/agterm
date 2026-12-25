@@ -9,9 +9,38 @@ pub fn list(agent: &str) -> Commands {
         "claude" => CLAUDE,
         "codex" => CODEX,
         "grok" => GROK,
+        "agy" => AGY,
         _ => &[],
     }
 }
+
+const AGY: Commands = &[
+    ("add-dir", "Add a working directory"),
+    ("agents", "Manage subagents"),
+    ("compact", "Summarize the conversation to free up context"),
+    ("config", "Open the config panel"),
+    ("context", "Show context usage"),
+    ("copy", "Copy the last response"),
+    ("diff", "Show the changes made in this conversation"),
+    ("effort", "Set the reasoning effort"),
+    ("fork", "Fork the conversation"),
+    ("help", "Show help and available commands"),
+    ("hooks", "Manage hooks"),
+    ("logout", "Sign out"),
+    ("mcp", "Manage MCP servers"),
+    ("model", "Switch the model"),
+    ("permissions", "Manage tool permissions"),
+    ("plan", "Plan before making changes"),
+    ("plugin", "Manage plugins"),
+    ("quota", "Show your quota"),
+    ("resume", "Resume a conversation"),
+    ("rewind", "Rewind the conversation to an earlier step"),
+    ("settings", "Open settings"),
+    ("skills", "List available skills"),
+    ("tasks", "List background tasks"),
+    ("title", "Rename the conversation"),
+    ("usage", "Show usage"),
+];
 
 const CLAUDE: Commands = &[
     ("add-dir", "Add a new working directory"),

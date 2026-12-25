@@ -65,6 +65,17 @@ pub fn show(app: &mut App, theme: ThemeId, open: bool, start: bool) {
     app.tabs[0].chat = Some(Box::new(chat));
 }
 
+/// Shows the conversation named by AGTERM_CHAT_FILE, "<agent>:<file>".
+pub fn show_file(app: &mut App, theme: ThemeId) {
+    let named = std::env::var("AGTERM_CHAT_FILE").unwrap_or_default();
+    let Some((agent, path)) = named.split_once(':') else { return };
+    app.settings.theme = theme;
+    app.selected = 0;
+    let mut chat = Chat::default();
+    chat.fixture = Some((agent.into(), path.into()));
+    app.tabs[0].chat = Some(Box::new(chat));
+}
+
 const SAID: &str = "sent from the chat";
 
 /// Types a message into a tab's chat and presses Enter.

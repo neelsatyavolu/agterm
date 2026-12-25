@@ -44,6 +44,12 @@ fn scenes() -> VecDeque<Scene> {
     if std::env::var_os("AGTERM_CHAT_LIVE").is_some() {
         return VecDeque::from([("chat-live-ink", selftest_chat::ask_live as fn(&mut App, &egui::Context))]);
     }
+    if std::env::var_os("AGTERM_CHAT_FILE").is_some() {
+        return VecDeque::from([
+            ("chat-file-ink", (|app, _| selftest_chat::show_file(app, ThemeId::Ink)) as fn(&mut App, &egui::Context)),
+            ("chat-file-open-paper", |app, _| { selftest_chat::show_file(app, ThemeId::Paper); app.tabs[0].chat.iter_mut().for_each(|c| { c.open_all(); c.to_start = true; }); }),
+        ]);
+    }
     VecDeque::from([
         ("tab-1-paper", (|app, _| { app.selected = 0; app.settings.theme = ThemeId::Paper; }) as fn(&mut App, &egui::Context)),
         ("composing-paper", |app, _| app.presses.push(egui::Event::Ime(egui::ImeEvent::Preedit("nihongo にほんご 中文 한국어".into())))),

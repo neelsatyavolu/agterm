@@ -123,6 +123,13 @@ final class SavedWorkspaceTests: XCTestCase {
         XCTAssertEqual(AgentResume.continueCommandLine(agent: "gemini", argv: ["node", "/x/gemini"]), "command gemini --resume latest")
         XCTAssertEqual(AgentResume.continueCommandLine(agent: "goose", argv: ["goose", "session"]), "command goose session --resume")
         // One-shot runs and agents with no way back aren't rerun; Claude and Codex resume exactly instead.
+        let id = "88c7a21e-1e90-4c0b-a30c-9c38262848d2"
+        func known(_ agent: String, _ conversation: String) -> String? { AgentResume.continueCommandLine(agent: agent, argv: [agent], conversation: conversation) }
+        XCTAssertEqual(known("agy", id), "command agy --conversation " + id)
+        XCTAssertEqual(known("opencode", "ses_1a2B3c"), "command opencode --session ses_1a2B3c")
+        XCTAssertEqual(known("pi", "2026-12-25T10-00-00-000Z_" + id), "command pi --session " + id)
+        XCTAssertEqual(known("gemini", id), "command gemini --resume latest")
+        XCTAssertEqual(known("agy", "x; rm -rf /"), "command agy --continue")
         XCTAssertNil(AgentResume.continueCommandLine(agent: "grok", argv: ["grok", "-p", "hi"]))
         XCTAssertNil(AgentResume.continueCommandLine(agent: "qodo", argv: ["qodo"]))
         XCTAssertNil(AgentResume.continueCommandLine(agent: "claude", argv: ["claude"]))

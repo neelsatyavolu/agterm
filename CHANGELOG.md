@@ -76,6 +76,8 @@
 - Changed: On Windows, output in tabs you're not looking at no longer redraws the window, so busy agents in the background use less power.
 - Fixed: Antigravity's edits count in the lines changed again, from the diff it records, and show as diffs in the Chat view. Its newer edit tool wasn't recognized.
 - Fixed: Two tabs running the same agent in folders with similar names, or started seconds apart, don't show each other's cost.
+- Fixed: Antigravity, Grok, OpenCode, Kilo Code, Pi, Kimi and Droid tabs reopen their own conversation. Two tabs with the same agent in one folder used to reopen the same one.
+- Added: On Windows, the Chat view shows Antigravity conversations.
 - Fixed: The Pi, Cline and Kimi logos show in light themes.
 - Added: On Windows, OpenCode, Kilo Code and Antigravity tabs in WSL show their cost, and Antigravity tabs show the lines it changed.
 

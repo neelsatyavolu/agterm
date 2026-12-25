@@ -212,16 +212,39 @@ pub fn antigravity_turns(database: &Path) -> Option<Vec<Turn>> {
     }).collect())
 }
 
+pub struct AntigravityStep {
+    pub index: i64,
+    pub kind: i64,
+    pub status: i64,
+    pub payload: Vec<u8>,
+}
+
+impl AntigravityStep {
+    pub fn is_settled(&self) -> bool {
+        is_settled(self.status)
+    }
+}
+
+/// Done, cleared, canceled, failed or interrupted: it won't change any more.
+fn is_settled(status: i64) -> bool {
+    matches!(status, 3..=7 | 12)
+}
+
+pub fn antigravity_steps(database: &Path, from: i64) -> Option<Vec<AntigravityStep>> {
+    let sql = "SELECT idx, step_type, status, step_payload FROM steps WHERE idx >= ?1 ORDER BY idx";
+    rows(&open(database)?, sql, [from], |r| Ok(AntigravityStep { index: r.get(0)?, kind: r.get(1)?, status: r.get(2)?, payload: r.get::<_, Option<Vec<u8>>>(3)?.unwrap_or_default() }))
+}
+
 /// The steps from `from` on: each one's number, whether it can still change, and the lines it
 /// changed. An edit records the file with every line marked (1 added, 2 removed, 3 unchanged).
 pub fn antigravity_edits(database: &Path, from: i64) -> Option<Vec<(i64, bool, Change)>> {
     // Messages (14) and replies (15) can be long, and change no files.
     let sql = "SELECT idx, status, CASE WHEN step_type IN (14, 15) OR status != 3 THEN x'' ELSE step_payload END FROM steps WHERE idx >= ?1 ORDER BY idx";
     let all = rows(&open(database)?, sql, [from], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, Vec<u8>>(2)?)))?;
-    Some(all.into_iter().map(|(index, status, step)| (index, !matches!(status, 3..=7 | 12), edited(&step).unwrap_or_default())).collect())
+    Some(all.into_iter().map(|(index, status, step)| (index, !is_settled(status), edited(&step).unwrap_or_default())).collect())
 }
 
-fn nested<'a>(data: &'a [u8], path: &[u64]) -> Option<&'a [u8]> {
+pub(crate) fn nested<'a>(data: &'a [u8], path: &[u64]) -> Option<&'a [u8]> {
     path.iter().try_fold(data, |data, at| match field(data, *at) { Some(Field::Bytes(inner)) => Some(inner), _ => None })
 }
 
@@ -254,7 +277,7 @@ fn asked(call: &[u8]) -> Option<Change> {
     }
 }
 
-enum Field<'a> {
+pub(crate) enum Field<'a> {
     Int(u64),
     Bytes(&'a [u8]),
 }
@@ -273,7 +296,7 @@ fn varint(data: &mut &[u8]) -> Option<u64> {
 }
 
 /// Every field in a protobuf message, with its number; None when it isn't one.
-fn fields(mut data: &[u8]) -> Option<Vec<(u64, Field<'_>)>> {
+pub(crate) fn fields(mut data: &[u8]) -> Option<Vec<(u64, Field<'_>)>> {
     let mut found = Vec::new();
     while !data.is_empty() {
         let key = varint(&mut data)?;
@@ -293,12 +316,12 @@ fn fields(mut data: &[u8]) -> Option<Vec<(u64, Field<'_>)>> {
 }
 
 /// The last field numbered `wanted`.
-fn field(data: &[u8], wanted: u64) -> Option<Field<'_>> {
+pub(crate) fn field(data: &[u8], wanted: u64) -> Option<Field<'_>> {
     fields(data)?.into_iter().rev().find(|(number, _)| *number == wanted).map(|(_, value)| value)
 }
 
 /// Every message in the field numbered `wanted`.
-fn parts(data: &[u8], wanted: u64) -> Vec<&[u8]> {
+pub(crate) fn parts(data: &[u8], wanted: u64) -> Vec<&[u8]> {
     fields(data).unwrap_or_default().into_iter().filter(|(number, _)| *number == wanted)
         .filter_map(|(_, value)| match value { Field::Bytes(bytes) => Some(bytes), Field::Int(_) => None }).collect()
 }

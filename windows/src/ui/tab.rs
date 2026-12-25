@@ -308,6 +308,12 @@ pub fn resume_line(saved: &SavedTab) -> Option<String> {
         "claude" => Some(format!("claude --resume {id}")),
         "codex" => Some(format!("codex resume {id}")),
         "grok" => Some(format!("grok --resume {id}")),
+        "agy" => Some(format!("agy --conversation {id}")),
+        "opencode" => Some(format!("opencode --session {id}")),
+        "kilo" => Some(format!("kilo --session {id}")),
+        "pi" => Some(format!("pi --session {id}")),
+        "kimi" => Some(format!("kimi --session {id}")),
+        "droid" => Some(format!("droid --resume {id}")),
         _ => None,
     }
 }
