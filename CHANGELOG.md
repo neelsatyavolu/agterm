@@ -32,12 +32,14 @@
 - Fixed: Long messages between agents no longer arrive split into pieces.
 - Fixed: Messages to Codex no longer wait in its box for you to press Return. It happened with long messages, and with ones ending in a `$skill` or `@file`.
 - Fixed: A message from another agent no longer sends or erases what you're writing in a Claude Code, Codex or Grok tab. Your draft is put away, the message goes on its own, and the draft comes back with anything you typed meanwhile. If agterm can't put a draft away safely, the message isn't sent and the other agent is told to try again.
-- Fixed: Costs in Teams, Usage and tabs cover Claude Opus 5.6, Claude Sonnet 5.6 and GPT-6.3 Astra, and GPT-5.6 Sol is counted at its current price. Usage already recorded is priced again when prices change.
+- Fixed: Costs in Teams, Usage and tabs cover Claude Opus 5.6, Claude Sonnet 5.6 and GPT-6.3 Astra, and GPT-5.6 Sol is counted at its current price. When prices change, recorded usage is priced again (for older hours sent to Teams before this version, the first time only the last 28 days).
 - Fixed: Costs count fast mode, US-only Claude requests, Claude's web searches, and the higher price of very long prompts for models agterm learns about between updates.
 - Fixed: Past days in Teams no longer shrink when Claude Code deletes conversations older than 30 days.
 - Fixed: Starting OpenCode, or another agent that doesn't report what it's doing, in a tab you then left could notify you that it had finished.
 - Fixed: The terminal's automatic answers to a program's questions no longer count as you typing, which could make a tab look busy.
 - Changed: agterm for Windows does less in the background while your tabs are quiet, most of all with WSL tabs open.
+- Fixed: Two messages sent quickly from your phone to a cloud tab both arrive.
+- Fixed: An Antigravity tab's cost could miss a call that finished after a later one.
 - Fixed: OpenCode tabs say NEEDS YOU, and what for, when OpenCode asks for permission or asks a question.
 - Fixed: A model that got its price after a conversation began stayed unpriced in that conversation.
 - Fixed: On Windows, Codex costs match the Mac's: forked conversations don't count their parent's requests, and requests reported together aren't billed as one long prompt.

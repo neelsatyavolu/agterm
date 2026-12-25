@@ -29,16 +29,24 @@ public struct AgyUsage: Equatable, Sendable {
     /// Your first message, for the tab's title until Antigravity names the conversation.
     public private(set) var firstPrompt: String?
 
-    /// Where to read each table from next: the last call can still change, and so can any step
-    /// from the first unsettled one on.
-    public private(set) var nextGeneration = 0
+    /// Calls seen without counts, among the last few: they can finish after a later one.
+    private var uncounted: Set<Int> = []
+    private static let lookBack = 8
+
+    /// Where to read each table from next: the last call can still change, and so can any call
+    /// without counts, and any step from the first unsettled one on.
+    public var nextGeneration: Int { min(uncounted.min() ?? lastGeneration, lastGeneration) }
+    private var lastGeneration = 0
     public private(set) var nextStep = 0
 
     public init() {}
 
     public mutating func add(generation index: Int, _ data: Data) {
         generations[index] = Generation(data)
-        nextGeneration = max(nextGeneration, index)
+        lastGeneration = max(lastGeneration, index)
+        if generations[index] == nil { uncounted.insert(index) } else { uncounted.remove(index) }
+        // One that failed never gets counts; it mustn't have the rest read again forever.
+        uncounted = uncounted.filter { $0 > lastGeneration - Self.lookBack }
     }
 
     public mutating func add(steps: [AgyStep]) {

@@ -61,6 +61,8 @@ final class CloudPhoneTests: XCTestCase {
         XCTAssertEqual(threads.first?["provider"] as? String, "Terminal")
 
         relay.send(["type": "message.send", "threadId": "tab-1", "text": "echo phone-$((6*7))", "requestId": "r1"])
+        // Right after it, before the first has had its Enter.
+        relay.send(["type": "message.send", "threadId": "tab-1", "text": "echo second-$((6*8))"])
         let accepted = try relay.next(timeout: 5) { $0["type"] as? String == "message.accepted" }
         XCTAssertEqual(accepted["requestId"] as? String, "r1")
 
@@ -68,7 +70,8 @@ final class CloudPhoneTests: XCTestCase {
         let screen = try relay.next(timeout: 10) { message in
             guard message["threadId"] as? String == "screen:tab-1",
                   let lines = (message["screen"] as? [String: Any])?["lines"] as? [[[String: Any]]] else { return false }
-            return lines.contains { $0.compactMap { $0["t"] as? String }.joined().contains("phone-42") }
+            let shown = lines.map { $0.compactMap { $0["t"] as? String }.joined() }
+            return shown.contains { $0.contains("phone-42") } && shown.contains { $0.contains("second-48") }
         }
         XCTAssertEqual((screen["screen"] as? [String: Any])?["theme"] as? String, "ink")
 

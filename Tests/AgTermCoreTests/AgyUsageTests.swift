@@ -28,6 +28,20 @@ final class AgyUsageTests: XCTestCase {
         XCTAssertTrue(usage.cost(.builtIn).incomplete)
     }
 
+    /// Two calls at once: the first can get its counts after the second.
+    func testACallThatFinishesLateIsReadAgain() {
+        var usage = AgyUsage()
+        usage.add(generation: 5, Data())
+        usage.add(generation: 6, call("gemini-4-neon", input: 10, output: 1))
+        XCTAssertEqual(usage.nextGeneration, 5)
+        usage.add(generation: 5, call("gemini-4-neon", input: 20, output: 2))
+        XCTAssertEqual(usage.nextGeneration, 6)
+        XCTAssertEqual(usage.tokens, 33)
+        usage.add(generation: 7, Data())
+        usage.add(generation: 15, call("gemini-4-neon", input: 1, output: 1))
+        XCTAssertEqual(usage.nextGeneration, 15, "a failed call isn't waited for forever")
+    }
+
     func testACallWithoutCountsYetAndGarbage() {
         var usage = AgyUsage()
         usage.add(generation: 3, Data([0xFF, 0x01, 0x02]))
