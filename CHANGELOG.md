@@ -77,6 +77,7 @@
 - Fixed: Antigravity's edits count in the lines changed again, from the diff it records, and show as diffs in the Chat view. Its newer edit tool wasn't recognized.
 - Fixed: Two tabs running the same agent in folders with similar names, or started seconds apart, don't show each other's cost.
 - Fixed: Antigravity, Grok, OpenCode, Kilo Code, Pi, Kimi and Droid tabs reopen their own conversation. Two tabs with the same agent in one folder used to reopen the same one.
+- Fixed: Lines changed in OpenCode, Kilo Code, Pi and Droid tabs come from the edits those agents record, so another tab's work in the same folder no longer counts.
 - Added: On Windows, the Chat view shows Antigravity conversations.
 - Added: On Windows, folder suggestions while you type `cd`: Tab picks one, the arrow keys move, Esc hides them.
 - Fixed: On Windows, PowerShell tabs follow you when you `cd`. The folder, branch, changes panel and new tabs used to stay on the folder the tab started in.

@@ -16,7 +16,13 @@ public struct AgentTally: Equatable, Sendable {
     /// The latest call's model.
     public private(set) var model: String?
 
+    private var edits = RecordedEdits()
+
     public init() {}
+
+    /// Lines its edits changed, for agents that record them (not Gemini CLI and Kimi Code).
+    public var lines: LineChange { edits.total }
+    public static func recordsLines(_ agent: String) -> Bool { ["opencode", "kilo", "pi", "droid"].contains(agent) }
 
     public var tokens: Int { calls.values.reduce(0) { $0 + $1.spec.pureInput + $1.spec.pureOutput } }
 
@@ -50,10 +56,14 @@ public struct AgentTally: Equatable, Sendable {
         guard let v = JSONValue.parse(line) else { return }
         switch agent {
         case "pi":
-            guard let message = v["message"], message["role"]?.string == "assistant" else { return }
+            guard let message = v["message"] else { return }
+            edits.pi(message)
+            guard message["role"]?.string == "assistant" else { return }
             add(v["id"]?.string ?? "\(calls.count)", message["model"]?.string,
                 Self.spec(message["usage"], input: "input", output: ["output"], read: "cacheRead", write: "cacheWrite"),
                 usd: message.pointer("/usage/cost/total")?.number)
+        case "droid":
+            if let message = v["message"] { edits.droid(message) }
         case "gemini":
             gemini(v)
             // Gemini writes the whole conversation again when it changes an earlier message.
@@ -87,9 +97,15 @@ public struct AgentTally: Equatable, Sendable {
         add(id, v["modelID"]?.string, spec, usd: v["cost"]?.number)
     }
 
+    /// One of its edits: what it says it added and removed, or a new file's text.
+    public mutating func add(openCodeEdit id: String, added: Int, removed: Int, written: String?) {
+        edits.set(id, written.map { LineChange(added: TeamsTools.lineCount($0)) } ?? LineChange(added: added, removed: removed))
+    }
+
     /// Droid's `<session>.settings.json`: totals only. Priced in small pieces, as one request that
     /// size would get the higher price of a very long prompt.
-    public init(droid settings: String) {
+    public mutating func set(droid settings: String) {
+        calls = [:]
         guard let v = JSONValue.parse(settings) else { return }
         let all = Self.spec(v["tokenUsage"], input: "inputTokens", output: ["outputTokens", "thinkingTokens"],
                             read: "cacheReadTokens", write: "cacheCreationTokens")

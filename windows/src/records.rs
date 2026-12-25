@@ -2,6 +2,7 @@
 //! model, tokens and cost, the same as the Mac app's `AgentRecords`, `AgentTally` and `AgyUsage`.
 //! SQLite can't follow a WSL distribution's while its agent writes, so those are read from a copy.
 
+use crate::changes::diff::count_lines;
 use crate::conversations::{named, resumed, same_folder, Conversation, Running};
 use crate::lines::{self, Change};
 use crate::usage::{count, stamp, Stamp, Turn};
@@ -129,6 +130,26 @@ pub fn open_code_turns(database: &Path, session: &str) -> Option<Vec<Turn>> {
                SELECT id, data FROM message WHERE session_id IN (SELECT id FROM family) AND json_extract(data, '$.role') = 'assistant' ORDER BY time_created, id";
     let all = rows(&open(database)?, sql, [session], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
     Some(all.into_iter().filter_map(|(id, data)| open_code_turn(id, &serde_json::from_str(&data).ok()?)).collect())
+}
+
+/// An edit's ID, when it was last written, and what it changed.
+pub type Edit = (String, i64, Change);
+
+/// The edits in a conversation and its subagents' written since `since` (milliseconds). A new
+/// file's says nothing but its text.
+pub fn open_code_edits(database: &Path, session: &str, since: i64) -> Option<Vec<Edit>> {
+    let sql = "WITH RECURSIVE family(id) AS (SELECT ?1 UNION SELECT s.id FROM session s JOIN family f ON s.parent_id = f.id) \
+               SELECT id, time_updated, \
+               COALESCE(json_extract(data, '$.state.metadata.filediff.additions'), 0) + COALESCE((SELECT SUM(COALESCE(json_extract(e.value, '$.additions'), json_extract(e.value, '$.filediff.additions'))) FROM json_each(COALESCE(json_extract(data, '$.state.metadata.files'), json_extract(data, '$.state.metadata.results'), '[]')) e), 0), \
+               COALESCE(json_extract(data, '$.state.metadata.filediff.deletions'), 0) + COALESCE((SELECT SUM(COALESCE(json_extract(e.value, '$.deletions'), json_extract(e.value, '$.filediff.deletions'))) FROM json_each(COALESCE(json_extract(data, '$.state.metadata.files'), json_extract(data, '$.state.metadata.results'), '[]')) e), 0), \
+               CASE WHEN json_extract(data, '$.tool') = 'write' AND json_extract(data, '$.state.metadata.filediff') IS NULL THEN json_extract(data, '$.state.input.content') END \
+               FROM part WHERE session_id IN (SELECT id FROM family) AND time_updated >= ?2 \
+               AND json_extract(data, '$.type') = 'tool' AND json_extract(data, '$.state.status') = 'completed' \
+               AND json_extract(data, '$.tool') IN ('edit', 'multiedit', 'write', 'apply_patch', 'patch')";
+    rows(&open(database)?, sql, (session, since), |r| {
+        let written = r.get::<_, Option<String>>(4)?.map(|text| (count_lines(text.as_bytes()) as u64, 0));
+        Ok((r.get(0)?, r.get(1)?, written.unwrap_or((r.get::<_, u32>(2)?.into(), r.get::<_, u32>(3)?.into()))))
+    })
 }
 
 fn open_code_turn(id: String, message: &Value) -> Option<Turn> {
@@ -348,6 +369,7 @@ mod tests {
         let db = Connection::open(&path).unwrap();
         db.execute_batch("CREATE TABLE session (id TEXT, parent_id TEXT, directory TEXT, time_created INT, time_updated INT);
             CREATE TABLE message (id TEXT, session_id TEXT, time_created INT, data TEXT);
+            CREATE TABLE part (id TEXT, session_id TEXT, time_updated INT, data TEXT);
             INSERT INTO session VALUES ('old', NULL, '/r', 1000, 900000), ('a', NULL, '/r', 500000, 600000), ('sub', 'a', '/r', 510000, 700000), ('b', NULL, '/other', 500000, 800000);").unwrap();
         let say = |id: &str, session: &str, data: Value| db.execute("INSERT INTO message VALUES (?1, ?2, 1, ?3)", [id, session, &data.to_string()]).unwrap();
         say("1", "a", json!({"role": "user"}));
@@ -364,6 +386,22 @@ mod tests {
         assert_eq!(open_code("opencode", home.path(), &running(&["opencode", "-c"], "/r", 800), &none).unwrap().id, "old");
         let turns = open_code_turns(&found.path, "a").unwrap();
         assert_eq!(turns.iter().map(|t| (t.counts[0], t.counts[1], t.usd)).collect::<Vec<_>>(), [(100, 10, Some(0.5)), (1000, 300, None)]);
+
+        let edit = |id: &str, session: &str, at: i64, tool: &str, status: &str, metadata: Value| {
+            let data = json!({"type": "tool", "tool": tool, "state": {"status": status, "input": {"content": "one\ntwo\n"}, "metadata": metadata}}).to_string();
+            db.execute("INSERT INTO part VALUES (?1, ?2, ?3, ?4)", (id, session, at, data)).unwrap();
+        };
+        let counts = json!({"additions": 3, "deletions": 1});
+        edit("p1", "a", 10, "edit", "completed", json!({"filediff": counts}));
+        edit("p2", "a", 20, "edit", "error", json!({"filediff": counts}));
+        edit("p3", "sub", 30, "apply_patch", "completed", json!({"files": [counts, {"additions": 4, "deletions": 0}]}));
+        edit("p4", "a", 40, "multiedit", "completed", json!({"results": [{"filediff": counts}]}));
+        edit("p5", "a", 50, "write", "completed", json!({"exists": false}));
+        edit("p6", "a", 60, "read", "completed", json!({}));
+        edit("p7", "b", 60, "edit", "completed", json!({"filediff": counts}));
+        let edits = |since| open_code_edits(&found.path, "a", since).unwrap().into_iter().map(|(id, _, change)| (id, change)).collect::<HashMap<_, _>>();
+        assert_eq!(edits(0), HashMap::from([("p1", (3, 1)), ("p3", (7, 1)), ("p4", (3, 1)), ("p5", (2, 0))].map(|(id, c)| (id.to_string(), c))));
+        assert_eq!(edits(40).len(), 2);
     }
 
     #[test]

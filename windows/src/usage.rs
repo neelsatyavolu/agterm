@@ -101,7 +101,8 @@ impl Reader {
     fn follow(&mut self, agent: &str, path: &Path) -> Option<()> {
         match agent {
             "codex" => self.read(path, Reader::codex, &[b"token_count", b"token_usage_record", b"turn_context", b"session_meta", b"thread_settings", b"patch_apply_end", b"FileChange"]),
-            "pi" => self.read(path, Reader::pi, &[b"\"usage\""]),
+            "pi" => self.read(path, Reader::pi, &[b"\"usage\"", b"toolResult", b"toolCall"]),
+            "droid" => self.read(path, |r, line| r.lines.droid(&line["message"]), &[b"tool_result", b"\"Create\""]),
             "gemini" => self.read(path, Reader::gemini, &[b"\"tokens\""]),
             "kimi" => self.read(path, Reader::kimi, &[b"usage.record"]),
             _ => self.read(path, Reader::claude, &[b"\"usage\"", b"tool_result"]),
@@ -177,6 +178,7 @@ impl Reader {
 
     fn pi(&mut self, line: &Value) {
         let (message, usage) = (&line["message"], &line["message"]["usage"]);
+        self.lines.pi(message);
         if message["role"] != "assistant" {
             return;
         }
@@ -340,8 +342,9 @@ pub struct Meter {
 struct Stored {
     stamp: Stamp,
     turns: Vec<Turn>,
-    /// Antigravity's steps that changed files, and the first one that could still change.
-    edits: HashMap<i64, Change>,
+    /// Its edits, and where to read on: Antigravity's first step that could still change, or when
+    /// OpenCode's latest edit was written.
+    edits: HashMap<String, Change>,
     next: i64,
 }
 
@@ -358,17 +361,21 @@ impl Meter {
                 let steps = records::antigravity_edits(path, stored.next)?;
                 stored.next = steps.iter().find(|(_, open, _)| *open).or(steps.last()).map_or(stored.next, |(index, open, _)| index + i64::from(!open));
                 for (index, _, change) in steps {
-                    stored.edits.insert(index, change);
+                    stored.edits.insert(index.to_string(), change);
                 }
             } else {
                 stored.turns = records::open_code_turns(path, id)?;
+                for (edit, at, change) in records::open_code_edits(path, id, stored.next).unwrap_or_default() {
+                    stored.next = stored.next.max(at);
+                    stored.edits.insert(edit, change);
+                }
             }
             stored.stamp = now;
         }
         let turns = &stored.turns;
         let mut usage = Usage { model: turns.iter().rev().map(|t| t.model.clone()).find(|m| !m.is_empty()), ..Usage::default() };
         turns.iter().for_each(|t| usage.add(t));
-        usage.lines = (agent == "agy").then(|| lines::sum(stored.edits.values().copied()));
+        usage.lines = Some(lines::sum(stored.edits.values().copied()));
         Some(usage)
     }
 
@@ -378,7 +385,11 @@ impl Meter {
         match agent {
             "grok" => return grok(path),
             "codex" | "pi" | "gemini" => {}
-            "droid" => return droid(path),
+            "droid" => {
+                let reader = self.readers.entry(path.into()).or_default();
+                reader.follow(agent, path)?;
+                return droid(path).map(|usage| Usage { lines: Some(lines::total([&reader.lines].into_iter())), ..usage });
+            }
             "kimi" => {
                 let agents = std::fs::read_dir(path.join("agents")).ok()?;
                 files = agents.flatten().map(|e| e.path().join("wire.jsonl")).filter(|f| f.is_file()).collect();
@@ -407,7 +418,7 @@ impl Meter {
         replies.values().for_each(|turn| usage.add(turn));
         // Priced each time, as a new price list can arrive while the tab is open.
         files.iter().filter_map(|f| self.readers.get(f)).flat_map(|r| r.counter.billed(&r.turns)).for_each(|turn| usage.add(turn));
-        if matches!(agent, "claude" | "codex") {
+        if matches!(agent, "claude" | "codex" | "pi") {
             usage.lines = Some(lines::total(files.iter().filter_map(|f| self.readers.get(f)).map(|r| &r.lines)));
         }
         Some(usage)
@@ -497,8 +508,11 @@ mod tests {
             Meter::default().read(agent, &path).unwrap()
         };
         let pi = |id: &str| json!({"id": id, "message": {"role": "assistant", "model": "grok-4.6", "usage": {"input": 100, "output": 10, "cacheRead": 640, "cost": {"total": 0.25}}}}).to_string() + "\n";
-        let usage = read("pi", "pi.jsonl", pi("a") + &pi("b") + &pi("b"));
-        assert_eq!((usage.tokens, usage.cost, usage.lines), (220, 0.5, None));
+        let edit = json!({"message": {"role": "toolResult", "toolCallId": "e", "isError": false, "details": {"patch": "--- /a\n+++ /a\n@@ -1,3 +1,3 @@\n same\n-old\n--- was a rule\n+new\n"}}}).to_string() + "\n";
+        let write = |id: &str, failed: bool| json!({"message": {"role": "assistant", "content": [{"type": "toolCall", "id": id, "name": "write", "arguments": {"content": "a\nb\n"}}]}}).to_string() + "\n"
+            + &json!({"message": {"role": "toolResult", "toolCallId": id, "isError": failed}}).to_string() + "\n";
+        let usage = read("pi", "pi.jsonl", pi("a") + &pi("b") + &pi("b") + &edit + &write("w", false) + &write("x", true));
+        assert_eq!((usage.tokens, usage.cost, usage.lines), (220, 0.5, Some((3, 2))));
 
         let message = json!({"id": "m", "type": "gemini", "model": "claude-opus-5", "tokens": {"input": 1000, "output": 10, "cached": 400, "thoughts": 5, "tool": 7}});
         let usage = read("gemini", "g.jsonl", format!("{message}\n{}\n", json!({"$set": {"messages": [message]}})));
@@ -506,8 +520,11 @@ mod tests {
         assert!((usage.cost - (607.0 * 5.0 + 15.0 * 25.0 + 400.0 * 0.5) / 1e6).abs() < 1e-9);
 
         std::fs::write(dir.path().join("d.settings.json"), json!({"model": "gpt-6.2-sol", "tokenUsage": {"inputTokens": 1_000_001, "outputTokens": 1000, "cacheReadTokens": 2_000_000, "thinkingTokens": 500}}).to_string()).unwrap();
-        let usage = read("droid", "d.jsonl", String::new());
-        assert_eq!(usage.tokens, 1_001_501);
+        let result = |id: &str, failed: bool, content: String| json!({"message": {"content": [{"type": "tool_result", "tool_use_id": id, "is_error": failed, "content": content}]}}).to_string() + "\n";
+        let created = json!({"message": {"content": [{"type": "tool_use", "id": "c", "name": "Create", "input": {"content": "a\nb"}}]}}).to_string() + "\n";
+        let shown = json!({"diffLines": [{"type": "unchanged"}, {"type": "removed"}, {"type": "added"}, {"type": "added"}]}).to_string();
+        let usage = read("droid", "d.jsonl", created + &result("c", false, "File created successfully".into()) + &result("e", false, shown) + &result("f", true, "no".into()));
+        assert_eq!((usage.tokens, usage.lines), (1_001_501, Some((4, 1))));
         assert!((usage.cost - (1_000_001.0 * 2.0 + 1500.0 * 10.0 + 2_000_000.0 * 0.1) / 1e6).abs() < 1e-6, "not one long prompt");
 
         let turn = json!({"type": "usage.record", "model": "kimi-code/kimi-for-coding", "usage": {"inputOther": 10, "output": 4, "inputCacheRead": 17}, "time": 1}).to_string() + "\n";

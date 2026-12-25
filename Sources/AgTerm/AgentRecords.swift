@@ -12,33 +12,37 @@ final class AgentRecords {
     private let home: URL
     /// The folder a conversation's first line names, by file: two folders can share a name on disk.
     private var folders: [URL: String] = [:]
-    private var reads: [String: (tally: AgentTally, offsets: [URL: UInt64], since: Int)] = [:]
+    private var reads: [String: (tally: AgentTally, offsets: [URL: UInt64], since: Int, edited: Int)] = [:]
 
     init(home: URL = URL(fileURLWithPath: NSHomeDirectory())) { self.home = home }
 
     func read(_ target: AgentConversation.Target) -> (id: String, tally: AgentTally)? {
         guard let conversation = AgentConversation.pick(from: conversations(target), for: target) else { return nil }
         let key = target.agent + ":" + conversation.id
-        var read = reads[key] ?? (AgentTally(), [:], 0)
+        var read = reads[key] ?? (AgentTally(), [:], 0, 0)
         switch target.agent {
         case "opencode", "kilo":
             guard let rows = Self.messages(conversation.files[0], session: conversation.id, since: read.since) else { return nil }
             rows.forEach { read.tally.add(openCode: $0.id, $0.data) }
             read.since = rows.map(\.changed).max() ?? read.since
-        case "droid":
-            guard let text = try? String(contentsOf: conversation.files[0].deletingPathExtension().appendingPathExtension("settings.json"), encoding: .utf8)
-            else { return nil }
-            read.tally = AgentTally(droid: text)
+            let edits = Self.edits(conversation.files[0], session: conversation.id, since: read.edited) ?? []
+            edits.forEach { read.tally.add(openCodeEdit: $0.id, added: $0.added, removed: $0.removed, written: $0.written) }
+            read.edited = edits.map(\.changed).max() ?? read.edited
         default:
             let sizes = conversation.files.map { ($0, TranscriptFile.attributes($0.path)?[.size] as? UInt64) }
             // One that got shorter was written anew.
-            if sizes.contains(where: { file, size in size.map { $0 < read.offsets[file] ?? 0 } ?? false }) { read = (AgentTally(), [:], 0) }
+            if sizes.contains(where: { file, size in size.map { $0 < read.offsets[file] ?? 0 } ?? false }) { read = (AgentTally(), [:], 0, 0) }
             for (file, size) in sizes {
                 let offset = read.offsets[file] ?? 0
                 guard let size, size > offset else { continue }
                 var tally = read.tally
                 guard let end = TranscriptFile.read(file.path, from: offset, line: { tally.feed($0, agent: target.agent) }) else { continue }
                 (read.tally, read.offsets[file]) = (tally, end)
+            }
+            if target.agent == "droid" {
+                guard let text = try? String(contentsOf: conversation.files[0].deletingPathExtension().appendingPathExtension("settings.json"), encoding: .utf8)
+                else { return nil }
+                read.tally.set(droid: text)
             }
         }
         reads[key] = read
@@ -128,6 +132,24 @@ final class AgentRecords {
             AND json_extract(data, '$.role') = 'assistant' ORDER BY time_created, id
             """
         return AgyConversations.query(database, sql, bind: [session, since]) { (text($0, 0), text($0, 1), Int(sqlite3_column_int64($0, 2))) }
+    }
+
+    /// The edits in the same conversations; a new file's says nothing but its text.
+    private static func edits(_ database: URL, session: String, since: Int) -> [(id: String, changed: Int, added: Int, removed: Int, written: String?)]? {
+        let sql = """
+            WITH RECURSIVE family(id) AS (SELECT ? UNION SELECT s.id FROM session s JOIN family f ON s.parent_id = f.id)
+            SELECT id, time_updated,
+                COALESCE(json_extract(data, '$.state.metadata.filediff.additions'), 0) + COALESCE((SELECT SUM(COALESCE(json_extract(e.value, '$.additions'), json_extract(e.value, '$.filediff.additions'))) FROM json_each(COALESCE(json_extract(data, '$.state.metadata.files'), json_extract(data, '$.state.metadata.results'), '[]')) e), 0),
+                COALESCE(json_extract(data, '$.state.metadata.filediff.deletions'), 0) + COALESCE((SELECT SUM(COALESCE(json_extract(e.value, '$.deletions'), json_extract(e.value, '$.filediff.deletions'))) FROM json_each(COALESCE(json_extract(data, '$.state.metadata.files'), json_extract(data, '$.state.metadata.results'), '[]')) e), 0),
+                CASE WHEN json_extract(data, '$.tool') = 'write' AND json_extract(data, '$.state.metadata.filediff') IS NULL THEN json_extract(data, '$.state.input.content') END
+            FROM part WHERE session_id IN (SELECT id FROM family) AND time_updated >= ?
+            AND json_extract(data, '$.type') = 'tool' AND json_extract(data, '$.state.status') = 'completed'
+            AND json_extract(data, '$.tool') IN ('edit', 'multiedit', 'write', 'apply_patch', 'patch')
+            """
+        return AgyConversations.query(database, sql, bind: [session, since]) { row in
+            func int(_ column: Int32) -> Int { Int(sqlite3_column_int64(row, column)) }
+            return (text(row, 0), int(1), int(2), int(3), sqlite3_column_type(row, 4) == SQLITE_NULL ? nil : text(row, 4))
+        }
     }
 
     private static func text(_ row: OpaquePointer?, _ column: Int32) -> String {

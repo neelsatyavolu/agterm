@@ -93,6 +93,45 @@ impl Lines {
         }
     }
 
+    /// Pi records a patch with each edit; for a new file, only that it went well.
+    pub fn pi(&mut self, message: &Value) {
+        for block in list(&message["content"]).filter(|b| b["type"] == "toolCall" && b["name"] == "write") {
+            self.ask(&block["id"], &block["arguments"]["content"]);
+        }
+        if message["role"] == "toolResult" {
+            let patch = message["details"]["patch"].as_str().map(|p| signs(p.lines().skip_while(|l| !l.starts_with("@@"))));
+            self.settle(&message["toolCallId"], message["isError"] == true, patch);
+        }
+    }
+
+    /// Droid records every line it showed, marked.
+    pub fn droid(&mut self, message: &Value) {
+        for block in list(&message["content"]) {
+            if block["type"] == "tool_use" && block["name"] == "Create" {
+                self.ask(&block["id"], &block["input"]["content"]);
+            } else if block["type"] == "tool_result" {
+                let text = block["content"].as_str().filter(|t| t.contains("diffLines"));
+                let shown = text.and_then(|t| serde_json::from_str::<Value>(t).ok()).filter(|v| v["diffLines"].is_array());
+                let marks = |v: &Value| sum(list(&v["diffLines"]).map(|l| ((l["type"] == "added") as u64, (l["type"] == "removed") as u64)));
+                self.settle(&block["tool_use_id"], block["is_error"] == true, shown.as_ref().map(marks));
+            }
+        }
+    }
+
+    fn ask(&mut self, id: &Value, content: &Value) {
+        if let Some(id) = id.as_str() {
+            self.asked.insert(id.into(), (count(content), 0));
+        }
+    }
+
+    fn settle(&mut self, id: &Value, failed: bool, change: Option<Change>) {
+        let Some(id) = id.as_str() else { return };
+        let request = self.asked.remove(id);
+        if let Some(change) = change.or(request).filter(|_| !failed) {
+            self.changes.insert(id.into(), change);
+        }
+    }
+
     /// Codex records a patch as a `FileChange` item, and once as `patch_apply_end`.
     pub fn codex(&mut self, payload: &Value) {
         let item = &payload["item"];

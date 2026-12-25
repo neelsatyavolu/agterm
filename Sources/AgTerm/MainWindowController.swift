@@ -274,10 +274,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
                     session.updateAgentRecord(read)
                 }
             }
+            // It says what it changed; git also sees other tabs' work.
+            if let usage = session.agentUsage, usage.countsLines { continue }
             if let baseline = session.agentBaseline {
                 // On the same schedule as its folder's git status.
                 guard asked.contains(session.cwd) else { continue }
-                git.agentDiff(baseline, tabID: session.tabID) { [weak session] diff in session?.updateAgentDiff(diff) }
+                git.agentDiff(baseline, tabID: session.tabID) { [weak session] diff in
+                    if session?.agentUsage?.countsLines != true { session?.updateAgentDiff(diff) }
+                }
             }
         }
     }

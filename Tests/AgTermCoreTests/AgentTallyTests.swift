@@ -8,6 +8,34 @@ final class AgentTallyTests: XCTestCase {
         return tally
     }
 
+    private func droid(_ settings: String) -> AgentTally {
+        var tally = AgentTally()
+        tally.set(droid: settings)
+        return tally
+    }
+
+    func testCountsTheLinesEachAgentRecords() {
+        let pi = read("pi",
+            #"{"message":{"role":"assistant","content":[{"type":"toolCall","id":"w","name":"write","arguments":{"content":"a\nb\n"}},{"type":"toolCall","id":"x","name":"write","arguments":{"content":"a"}}]}}"#,
+            #"{"message":{"role":"toolResult","toolCallId":"e","isError":false,"details":{"patch":"--- /a\n+++ /a\n@@ -1,3 +1,3 @@\n same\n-old\n--- was a rule\n+new\n"}}}"#,
+            #"{"message":{"role":"toolResult","toolCallId":"w","isError":false}}"#, #"{"message":{"role":"toolResult","toolCallId":"x","isError":true}}"#)
+        XCTAssertEqual(pi.lines, LineChange(added: 3, removed: 2))
+
+        var tally = read("droid",
+            #"{"message":{"role":"assistant","content":[{"type":"tool_use","id":"c","name":"Create","input":{"content":"a\nb"}}]}}"#,
+            #"{"message":{"content":[{"type":"tool_result","tool_use_id":"c","is_error":false,"content":"File created successfully"}]}}"#,
+            #"{"message":{"content":[{"type":"tool_result","tool_use_id":"e","is_error":false,"content":"{\"diffLines\":[{\"type\":\"unchanged\"},{\"type\":\"removed\"},{\"type\":\"added\"},{\"type\":\"added\"}]}"}]}}"#,
+            #"{"message":{"content":[{"type":"tool_result","tool_use_id":"f","is_error":true,"content":"no diffLines"}]}}"#)
+        tally.set(droid: #"{"model":"x","tokenUsage":{"inputTokens":5}}"#)
+        XCTAssertEqual(tally.lines, LineChange(added: 4, removed: 1))
+
+        tally = AgentTally()
+        tally.add(openCodeEdit: "a", added: 1, removed: 1, written: nil)
+        tally.add(openCodeEdit: "a", added: 3, removed: 2, written: nil)
+        tally.add(openCodeEdit: "b", added: 0, removed: 0, written: "one\ntwo\n")
+        XCTAssertEqual(tally.lines, LineChange(added: 5, removed: 2))
+    }
+
     func testPiSaysWhatEachReplyCost() {
         let reply = #"{"type":"message","id":"a","message":{"role":"assistant","model":"grok-4.6","usage":{"input":100,"output":10,"cacheRead":640,"cacheWrite":0,"cost":{"total":0.25}}}}"#
         let tally = read("pi", #"{"type":"message","id":"u","message":{"role":"user"}}"#, reply, reply.replacingOccurrences(of: #""id":"a""#, with: #""id":"b""#))
@@ -47,11 +75,11 @@ final class AgentTallyTests: XCTestCase {
     }
 
     func testDroidTotalsArentPricedAsOneLongPrompt() {
-        let tally = AgentTally(droid: #"{"model":"gpt-6.2-sol","tokenUsage":{"inputTokens":1000001,"outputTokens":1000,"cacheCreationTokens":0,"cacheReadTokens":2000000,"thinkingTokens":500}}"#)
+        let tally = droid(#"{"model":"gpt-6.2-sol","tokenUsage":{"inputTokens":1000001,"outputTokens":1000,"cacheCreationTokens":0,"cacheReadTokens":2000000,"thinkingTokens":500}}"#)
         XCTAssertEqual(tally.tokens, 1_001_501)
         let list: Double = 2.000002 + 0.015 + 0.2 // input, output, cache reads
         XCTAssertEqual(tally.cost(.builtIn).usd, list, accuracy: 1e-6)
-        let custom = AgentTally(droid: #"{"model":"custom:GLM-5.1-[Z.AI-Coding-Plan]---Anthropic-0","tokenUsage":{"inputTokens":5,"outputTokens":1}}"#)
+        let custom = droid(#"{"model":"custom:GLM-5.1-[Z.AI-Coding-Plan]---Anthropic-0","tokenUsage":{"inputTokens":5,"outputTokens":1}}"#)
         XCTAssertEqual(custom.model, "GLM-5.1")
     }
 }
