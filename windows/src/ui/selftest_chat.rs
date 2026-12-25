@@ -86,7 +86,7 @@ pub fn send_to(app: &mut App, ctx: &egui::Context, tab: usize, text: &str) {
     ctx.request_repaint();
 }
 
-fn press(key: egui::Key) -> egui::Event {
+pub fn press(key: egui::Key) -> egui::Event {
     egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }
 }
 

@@ -148,7 +148,7 @@ touches your tabs. Options:
 
 | Variable | Does |
 |----------|------|
-| `AGTERM_SELFTEST_PROFILES=powershell,cmd,wsl:Ubuntu-24.04` | Which tabs to open; a WSL distro only when named |
+| `AGTERM_SELFTEST_PROFILES=powershell,cmd,wsl:Ubuntu-24.04` | Which tabs to open; a WSL distro only when named. The scenes need two (`shell,shell` on macOS) |
 | `AGTERM_SELFTEST_SIZE=1280x800` | Window size |
 | `AGTERM_MCP_CHECK=<scripts/mcp-check.mjs>` | Also calls the MCP server's tools against this window |
 | `AGTERM_CD_CHECK=1` | Types `cd sho` in a new tab and picks from the list; set `HOME` (`USERPROFILE`) to a folder with some projects in it |

@@ -80,7 +80,8 @@ pub fn rank(typed: &str, style: Style, cwd: &str, folders: &[&[String]], visits:
 
 /// Whether the shell can be given this path as it is: cmd fills in `%NAME%` even in quotes.
 fn can_type(path: &str, style: Style) -> bool {
-    !path.contains(char::is_control) && !(style == Style::Cmd && path.contains(['%', '"']))
+    let special = style == Style::Cmd && path.contains(['%', '"']);
+    !special && !path.contains(char::is_control)
 }
 
 /// PowerShell ends a quoted text at curly quotes too.
@@ -168,10 +169,12 @@ struct Listed {
     reading: bool,
 }
 
+type Lists = HashMap<(Place, Option<String>), Listed>;
+
 /// The folders under each home and in each folder asked about.
 #[derive(Clone, Default)]
 pub struct FolderIndex {
-    lists: Arc<Mutex<HashMap<(Place, Option<String>), Listed>>>,
+    lists: Arc<Mutex<Lists>>,
 }
 
 impl FolderIndex {
