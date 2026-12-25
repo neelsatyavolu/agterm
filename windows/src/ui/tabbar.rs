@@ -66,11 +66,11 @@ pub fn status_color(p: &Palette, status: Status) -> Option<Color32> {
     }
 }
 
-fn label_font() -> FontId {
+pub(super) fn label_font() -> FontId {
     FontId::new(10.5, FontFamily::Name("mono-bold".into()))
 }
 
-fn meta_font() -> FontId {
+pub(super) fn meta_font() -> FontId {
     FontId::new(11.0, FontFamily::Name("mono".into()))
 }
 
@@ -174,7 +174,12 @@ pub(super) fn draw_tab(ui: &mut Ui, shown: &Shown, i: usize, tab: &Tab, rect: Re
         let title = fit(ui, &tab.title(), &title_font(), title_width);
         painter.text(title_pos, Align2::LEFT_TOP, title, title_font(), if on_screen { p.fg.color() } else { p.fg2() });
     }
-    second_line(ui, &painter, tab, Pos2::new(text_left, rect.top() + 29.0), rect.right() - 10.0, p);
+    let below = Pos2::new(text_left, rect.top() + 29.0);
+    if shown.on_left && tab.agent.is_some() {
+        super::sidebar::agent_lines(ui, &painter, tab, below, rect.right() - 12.0, p);
+    } else {
+        second_line(ui, &painter, tab, below, rect.right() - 10.0, p);
+    }
     if closable && !editing && close_button(ui, &tab.id, rect, p) {
         return actions.push(Action::Close(i));
     }
@@ -190,9 +195,11 @@ pub(super) fn draw_tab(ui: &mut Ui, shown: &Shown, i: usize, tab: &Tab, rect: Re
         // Trades places once the pointer is over the next tab.
         if let Some(at) = response.interact_pointer_pos() {
             let (at, start, end) = if shown.on_left { (at.y, rect.top(), rect.bottom()) } else { (at.x, rect.left(), rect.right()) };
-            if at < start && i > 0 {
+            // In the column a neighbor can be taller: wait until the pointer would be on this tab after the trade.
+            let extent = |t: &Tab| if shown.on_left { super::sidebar::row_height(t) } else { rect.width() };
+            if i > 0 && at < start && at <= start - extent(&shown.tabs[i - 1]) + (end - start) {
                 actions.push(Action::Move(i, i - 1));
-            } else if at > end && i + 1 < shown.tabs.len() {
+            } else if i + 1 < shown.tabs.len() && at > end && at >= start + extent(&shown.tabs[i + 1]) {
                 actions.push(Action::Move(i, i + 1));
             }
         }

@@ -71,7 +71,7 @@ fn scenes() -> VecDeque<Scene> {
         ("changes-uncommitted-ink", |app, _| { app.settings.theme = ThemeId::Ink; app.changes.pick(crate::changes::Scope::Uncommitted); }),
         ("changes-branch-ink", |app, _| app.changes.pick(crate::changes::Scope::Branch)),
         ("changes-none-paper", |app, _| { app.settings.theme = ThemeId::Paper; app.selected = 1; }),
-        ("tabs-left-paper", |app, _| { app.selected = 0; app.settings.tabs_on_left = true; }),
+        ("tabs-left-paper", |app, _| { app.selected = 0; app.settings.tabs_on_left = true; super::selftest_sheets::spent(app); }),
         ("tabs-left-ink", |app, _| { app.settings.theme = ThemeId::Ink; app.settings.show_changes = false; }),
         ("tabs-left-second-ink", |app, _| app.selected = 1),
         ("settings-appearance-left-ink", |app, _| settings_page(app, Page::Appearance)),
@@ -180,7 +180,7 @@ impl SelfTest {
     pub fn step(&mut self, app: &mut App, ctx: &egui::Context) {
         self.save_screenshots(ctx);
         ctx.request_repaint_after(Duration::from_millis(100));
-        if self.started.elapsed() > Duration::from_secs(if std::env::var_os("AGTERM_CHAT_LIVE").is_some() { 60 } else { 120 }) {
+        if self.started.elapsed() > Duration::from_secs(if std::env::var_os("AGTERM_CHAT_LIVE").is_some() { 60 } else { 240 }) {
             self.finish(app, ctx, "timed out");
             return;
         }

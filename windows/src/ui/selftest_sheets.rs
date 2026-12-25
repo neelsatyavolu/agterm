@@ -37,3 +37,12 @@ pub fn report() -> Report {
     report.limits = Some(limits);
     report
 }
+
+/// Gives the stand-in agents a model and a cost, which the sidebar shows.
+pub fn spent(app: &super::app::App) {
+    let mut found = app.services.facts.found.lock().unwrap();
+    for (tab, (model, cost)) in app.tabs.iter().filter(|t| t.agent.is_some()).zip([("claude-opus-5-6", 1.24), ("gpt-6.1-sol", 0.31)]) {
+        let usage = crate::usage::Usage { model: Some(model.into()), tokens: 38_000, cost, ..Default::default() };
+        found.entry(tab.id.clone()).or_default().usage = Some(usage);
+    }
+}

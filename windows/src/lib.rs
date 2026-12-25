@@ -38,6 +38,7 @@ pub mod fuzzy;
 pub mod launch;
 pub mod mcp;
 pub mod memory;
+pub mod model_name;
 pub mod node;
 pub mod notify;
 pub mod panes;

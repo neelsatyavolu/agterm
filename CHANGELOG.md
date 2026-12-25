@@ -18,7 +18,7 @@
 - Added: On Windows, worktree tabs (Ctrl+Shift+N): a new branch in its own folder with the agent you pick and, if you like, its first task. Remove them from the command palette.
 - Added: On Windows, Ctrl+Shift+K writes a shell command from your description.
 - Added: On Windows, Settings → Agents can start each agent without permission prompts. Off by default.
-- Added: On Windows, tabs can go down the left side: Settings → Appearance.
+- Added: On Windows, tabs can go down the left side: Settings → Appearance. Each agent there shows its model, its question while it waits for you, its folder and branch, the lines it changed and its cost.
 - Added: On Windows, closing a tab asks first when an agent or program is still running in it.
 - Added: On Windows, Settings → General can keep the PC awake while agents work.
 - Added: On Windows, Cursor Agent gets agterm's MCP server.
