@@ -42,6 +42,10 @@
 - Fixed: Two Codex tabs in one folder showed the same title, cost and lines changed. A resumed Codex conversation, or one still running after agterm restarted, showed none.
 - Fixed: Quitting an agent and starting it again right away kept the old conversation's figures on the tab.
 - Fixed: Pressing Esc in an agent that kept working left its tab showing as idle.
+- Fixed: agterm reads conversations with many screenshots about ten times faster and in a small fraction of the memory. A very long one could take gigabytes.
+- Changed: agterm does less work while agents run: it looks at a tab's screen, Codex's folders and your Teams sign-in only when they may have changed.
+- Fixed: Removing a worktree stops if a file you hadn't committed changed again after you confirmed.
+- Fixed: Commit no longer includes files with unresolved merge conflicts.
 
 ## 1.5.1 — 2026-12-20
 - Fixed: agterm for Windows showed a WSL tab running Claude Code as Codex when Claude had started Codex in the background. A tab now shows the agent in its terminal's foreground, so other computers see it as Claude and can ask it questions.

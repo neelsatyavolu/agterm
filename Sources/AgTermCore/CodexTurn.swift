@@ -9,7 +9,7 @@ public enum CodexTurn {
 
     /// True in a turn, false between turns, nil when `tail` has no turn event.
     public static func busy(tail: String) -> Bool? {
-        for line in tail.split(separator: "\n").reversed() where line.contains("\"event_msg\"") {
+        for line in tail.split(separator: "\n").reversed() where line.containsBytes("\"event_msg\"") {
             guard let data = line.data(using: .utf8),
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   object["type"] as? String == "event_msg",

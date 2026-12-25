@@ -60,7 +60,7 @@ final class HelperBundleTests: XCTestCase {
         let first = try XCTUnwrap(copy(build: "1.1.0"))
         // A system binary copied elsewhere is killed at launch, so build a sleeper of our own.
         let source = root.appendingPathComponent("sleeper.c")
-        try Data("#include <unistd.h>\nint main(void) { sleep(30); return 0; }\n".utf8).write(to: source)
+        try Data("#include <unistd.h>\nint main(int argc, char **argv) { if (argc > 2) write(1, \"r\", 1); sleep(30); return 0; }\n".utf8).write(to: source)
         let clang = Process()
         clang.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
         clang.arguments = ["clang", "-o", first.path, source.path]
@@ -102,11 +102,13 @@ final class HelperBundleTests: XCTestCase {
         try buildSleeper(at: binary)
         let sleeper = Process()
         sleeper.executableURL = binary
-        sleeper.arguments = ["30"]
+        sleeper.arguments = ["30", "say when running"]
+        let output = Pipe()
+        sleeper.standardOutput = output
         try sleeper.run()
         defer { sleeper.terminate() }
-        // Let it finish loading before its file goes.
-        Thread.sleep(forTimeInterval: 0.3)
+        // It has to finish loading before its file goes, which can take a while on a busy Mac.
+        XCTAssertEqual(try output.fileHandleForReading.read(upToCount: 1)?.count, 1)
         try FileManager.default.removeItem(at: folder)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try buildSleeper(at: binary)
@@ -116,7 +118,7 @@ final class HelperBundleTests: XCTestCase {
 
     private func buildSleeper(at binary: URL) throws {
         let source = root.appendingPathComponent("sleeper.c")
-        try Data("#include <unistd.h>\nint main(void) { sleep(30); return 0; }\n".utf8).write(to: source)
+        try Data("#include <unistd.h>\nint main(int argc, char **argv) { if (argc > 2) write(1, \"r\", 1); sleep(30); return 0; }\n".utf8).write(to: source)
         let clang = Process()
         clang.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
         clang.arguments = ["clang", "-o", binary.path, source.path]

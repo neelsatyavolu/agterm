@@ -62,6 +62,23 @@ final class TranscriptFileTests: XCTestCase {
         XCTAssertNil(TranscriptFile.attributes(dir.appendingPathComponent("none").path))
     }
 
+    /// Screenshots are most of a long transcript; everything around them has to survive.
+    func testEmbeddedFilesAreCutAndTheRestIsUntouched() throws {
+        let image = String(repeating: "iVBORw0KGgo+/", count: 2000) + "=="
+        let prose = String(repeating: "a long reply, with \\\"quotes\\\" and\\nlines ", count: 400)
+        let numbers = "[" + (0..<3000).map(String.init).joined(separator: ",") + "]"
+        try write(#"{"a":"é","data":"\#(image)","text":"\#(prose)","n":\#(numbers),"file":{"b":"\#(image)"},"z":true}"# + "\n" + prose + "\n")
+        var lines: [String] = []
+        XCTAssertNotNil(TranscriptFile.read(url.path, from: 0, chunkSize: 1000) { lines.append($0) })
+        let v = try XCTUnwrap(JSONValue.parse(lines[0]))
+        XCTAssertEqual(v["data"]?.string, String(image.prefix(64) + image.suffix(64)))
+        XCTAssertEqual(v.pointer("/file/b"), v["data"])
+        XCTAssertEqual(v["text"]?.string?.count, prose.replacingOccurrences(of: "\\\"", with: "'").replacingOccurrences(of: "\\n", with: "'").count)
+        XCTAssertEqual(v["n"]?.array?.count, 3000)
+        XCTAssertEqual([v["a"]?.string, v["z"]?.bool.map(String.init)], ["é", "true"])
+        XCTAssertEqual(lines[1], prose)
+    }
+
     func testMissingFileIsNil() {
         XCTAssertNil(TranscriptFile.read(url.path, from: 0) { _ in })
     }

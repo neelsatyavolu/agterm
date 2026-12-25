@@ -145,6 +145,10 @@ enum GitActions {
     /// Stages everything and commits; nil on success. Nothing left to commit (an earlier attempt
     /// already did) counts as done.
     private static func commit(_ message: String, root: String) -> GitFailure? {
+        // Staging a file marks its conflict resolved, markers and all.
+        let conflicts = GitRunner.git(["ls-files", "-u"], in: root)
+        guard conflicts.ok else { return conflicts.failure }
+        guard conflicts.trimmed.isEmpty else { return "Some files still have merge conflicts. Resolve and stage them first." }
         let added = GitRunner.git(["add", "-A"], in: root)
         guard added.ok else { return added.failure }
         if GitRunner.git(["diff", "--cached", "--quiet"], in: root).ok { return nil }

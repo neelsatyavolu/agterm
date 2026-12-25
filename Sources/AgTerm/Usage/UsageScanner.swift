@@ -211,7 +211,7 @@ final class UsageScanner {
                 let end = base.distance(to: UnsafeRawPointer(newline))
                 let length = end - start
                 if needle.map({ memmem(base + start, length, $0, $0.count) != nil }) ?? true {
-                    parser.feed(String(decoding: UnsafeRawBufferPointer(start: base + start, count: length), as: UTF8.self))
+                    parser.feed(TranscriptFile.text(UnsafeRawBufferPointer(start: base + start, count: length)))
                 }
                 start = end + 1
             }

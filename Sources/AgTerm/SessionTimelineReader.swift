@@ -63,7 +63,7 @@ final class SessionTimelineReader {
         }
     }
 
-    /// Feeds the bytes added to `file` since the last read; starts over if it got shorter.
+    /// Feeds the lines added to `file` since the last read; starts over if it got shorter.
     private func tail<P: SessionTimelineFeed>(_ file: URL, _ make: () -> P) -> P? {
         // Not URL.resourceValues: it caches on the URL.
         guard let size = TranscriptFile.attributes(file.path)?[.size] as? UInt64 else { return nil }
@@ -75,10 +75,8 @@ final class SessionTimelineReader {
             offset = known.offset
             feed = previous
         }
-        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
-        defer { try? handle.close() }
-        guard (try? handle.seek(toOffset: offset)) != nil, let chunk = try? handle.readToEnd() else { return nil }
-        offset += UInt64(feed.feed(chunk: chunk))
+        guard let end = TranscriptFile.read(file.path, from: offset, line: { feed.feed($0) }) else { return nil }
+        offset = end
         tails[file.path] = (offset, feed)
         return feed
     }

@@ -13,7 +13,7 @@ public struct SessionTimelineCodex: SessionTimelineFeed {
     public init() {}
 
     public mutating func feed(_ line: String) {
-        guard line.contains("\"event_msg\"") || line.contains("\"role\":\"user\""),
+        guard line.containsBytes("\"event_msg\"") || line.containsBytes("\"role\":\"user\""),
               let v = JSONValue.parse(line), let payload = v["payload"] else { return }
         let ts = v["timestamp"]?.string.map(parseLogTimestamp)
         switch (v["type"]?.string, payload["type"]?.string) {

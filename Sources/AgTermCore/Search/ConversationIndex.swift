@@ -106,22 +106,12 @@ public final class ConversationIndex {
 
     /// Calls `body` with each complete line from `offset` on; returns where the last one ends.
     static func readLines(_ path: String, from offset: Int64, _ body: (Data) -> Void) -> Int64 {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return offset }
-        defer { try? handle.close() }
-        do { try handle.seek(toOffset: UInt64(offset)) } catch { return offset }
-        var consumed = offset
-        var buffer = Data()
-        while let chunk = try? handle.read(upToCount: 1 << 20), !chunk.isEmpty {
-            buffer.append(chunk)
-            var start = buffer.startIndex
-            while let newline = buffer[start...].firstIndex(of: 0x0A) {
-                if newline > start { body(buffer[start..<newline]) }
-                start = newline + 1
-            }
-            consumed += Int64(start - buffer.startIndex)
-            buffer = Data(buffer[start...])
+        let read = TranscriptFile.readBytes(path, from: UInt64(max(offset, 0)), chunkSize: 1 << 20) { line in
+            guard let base = line.baseAddress, !line.isEmpty else { return }
+            // Nothing `body` keeps points into the line: it copies out the text it wants.
+            body(Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: base), count: line.count, deallocator: .none))
         }
-        return consumed
+        return Int64(read.end)
     }
 
     // MARK: Finding transcripts

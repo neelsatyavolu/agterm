@@ -263,14 +263,27 @@ final class TranscriptDiff {
             let day = calendar.date(byAdding: .day, value: offset, to: start) ?? start
             let parts = calendar.dateComponents([.year, .month, .day], from: day)
             let dir = home.appendingPathComponent(String(format: "sessions/%04d/%02d/%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0))
-            for file in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.creationDateKey])) ?? []
-            where file.pathExtension == "jsonl" {
-                guard let created = (try? file.resourceValues(forKeys: [.creationDateKey]))?.creationDate else { continue }
-                found.append((file, created))
-            }
+            found += rollouts(in: dir)
         }
         return found
     }
+
+    /// A day's rollouts, listed again only when its folder has changed: they're asked for every
+    /// few seconds, for up to a month of days.
+    private static func rollouts(in dir: URL) -> [(URL, Date)] {
+        guard let modified = TranscriptFile.attributes(dir.path)?[.modificationDate] as? Date else { return [] }
+        listingLock.lock()
+        defer { listingLock.unlock() }
+        if let known = listings[dir.path], known.modified == modified { return known.files }
+        let files = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.creationDateKey])) ?? [])
+            .filter { $0.pathExtension == "jsonl" }
+            .compactMap { file in (try? file.resourceValues(forKeys: [.creationDateKey]))?.creationDate.map { (file, $0) } }
+        listings[dir.path] = (modified, files)
+        return files
+    }
+
+    nonisolated(unsafe) private static var listings: [String: (modified: Date, files: [(URL, Date)])] = [:]
+    private static let listingLock = NSLock()
 
     /// What a rollout's header says: started by agterm, in the tab's folder, and the session it
     /// works for when it is a subagent's or auto-review thread.
