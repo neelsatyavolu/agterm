@@ -46,6 +46,9 @@
 - Changed: agterm does less work while agents run: it looks at a tab's screen, Codex's folders and your Teams sign-in only when they may have changed.
 - Fixed: Removing a worktree stops if a file you hadn't committed changed again after you confirmed.
 - Fixed: Commit no longer includes files with unresolved merge conflicts.
+- Fixed: After `/new` in Codex, the tab drops the old conversation's title and cost.
+- Fixed: Costs and lines of Codex subagents count for conversations that are more than a month old or run past midnight.
+- Added: On Windows, a tab shows the status of an agent running over SSH, when that agent reports it.
 
 ## 1.5.1 — 2026-12-20
 - Fixed: agterm for Windows showed a WSL tab running Claude Code as Codex when Claude had started Codex in the background. A tab now shows the agent in its terminal's foreground, so other computers see it as Claude and can ask it questions.

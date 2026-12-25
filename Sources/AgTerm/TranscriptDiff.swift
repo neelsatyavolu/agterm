@@ -247,8 +247,11 @@ final class TranscriptDiff {
     /// from the day the agent started through today.
     static func codexHelpers(of root: URL, since start: Date) -> [URL] {
         let id = CodexTranscript.sessionID(fromPath: root.path)
-        let days = (Calendar.current.dateComponents([.day], from: start, to: Date()).day ?? 0) + 1
-        return codexRollouts(since: start, days: min(max(days, 1), 31))
+        // Whole days, so one that began last night reaches today; the latest month of a longer one.
+        let calendar = Calendar.current, today = calendar.startOfDay(for: Date())
+        let days = (calendar.dateComponents([.day], from: calendar.startOfDay(for: start), to: today).day ?? 0) + 1
+        let from = days > 31 ? calendar.date(byAdding: .day, value: -30, to: today) ?? start : start
+        return codexRollouts(since: from, days: min(max(days, 1), 31))
             .filter { file, _ in file != root && header(file, cwd: "").map { $0.agterm && $0.owner == id } == true }
             .map(\.0).sorted { $0.path < $1.path }
     }

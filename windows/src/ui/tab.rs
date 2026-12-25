@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 
 /// How long a new shell is quiet before its first command is typed.
 const PROMPT_SETTLED: Duration = Duration::from_millis(400);
+/// How far behind the poller can be.
+const REPORT_GRACE: Duration = Duration::from_secs(4);
 
 pub struct Tab {
     pub id: String,
@@ -122,7 +124,7 @@ impl Tab {
             return name.clone();
         }
         // Antigravity names its conversation this way and sets no window title.
-        if let Some(title) = self.agent.and_then(|_| self.term.program.lock().unwrap().title().map(String::from)) {
+        if let Some(title) = self.term.program.lock().unwrap().title().map(String::from) {
             return title;
         }
         let set = self.term.title.as_deref().map(clean_title).filter(|t| !t.is_empty());
@@ -149,6 +151,12 @@ impl Tab {
                     *self.term.program.lock().unwrap() = Default::default();
                 }
                 self.signals = Signals { last_seen: self.signals.last_seen, ..Signals::default() };
+            }
+            // Only the shell is left. The poller's look can be older than a program that just started.
+            if d.agent.is_none() && d.pids.len() <= 1 {
+                if let Some(then) = now.checked_sub(REPORT_GRACE) {
+                    self.term.program.lock().unwrap().forget(then);
+                }
             }
             self.agent = d.agent;
             self.running = d.running.clone();
@@ -178,18 +186,20 @@ impl Tab {
         } else if !settled || self.looked.0 != self.term.last_output || self.looked.0.is_none() {
             self.looked = (self.term.last_output, prompt::is_visible(&self.term.screen_lines()));
         }
-        {
+        // An agent over SSH can't be seen in this PC's processes, but its reports get here.
+        let reports = {
             let program = self.term.program.lock().unwrap();
-            let waiting = program.waiting(now).filter(|_| self.agent.is_some());
+            let waiting = program.waiting(now);
             self.need = waiting.and_then(|r| r.message.clone());
             self.signals.needs_answer = self.looked.1 || waiting.is_some();
             // The session file first: Claude stays busy while its subagents run.
             self.signals.agent_busy = self.busy.or_else(|| program.busy());
-        }
+            waiting.is_some() || program.busy().is_some()
+        };
         if status::is_working(&self.signals, now) {
             self.signals.last_working = Some(now);
         }
-        self.status = if self.agent.is_some() { status::status(&self.signals, now) } else { Status::Idle };
+        self.status = if self.agent.is_some() || reports { status::status(&self.signals, now) } else { Status::Idle };
     }
 
     pub fn info(&self) -> TabInfo {

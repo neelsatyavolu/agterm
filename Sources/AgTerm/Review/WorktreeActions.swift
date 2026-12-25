@@ -104,13 +104,18 @@ enum WorktreeActions {
         guard status.ok else { return .failure(status.failure) }
         let head = GitRunner.git(["rev-parse", "HEAD"], in: top)
         let diff = GitRunner.git(["diff", "HEAD", "--binary", "--no-ext-diff"], in: top)
-        guard diff.ok else { return .failure(diff.failure) }
-        let new = GitRunner.git(["ls-files", "--others", "--exclude-standard", "-z"], in: top).out.split(separator: "\0").map { file in
-            let attributes = try? FileManager.default.attributesOfItem(atPath: top + "/" + file)
-            let modified = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970
-            return "\(file) \(attributes?[.size] ?? "") \(modified ?? 0)"
+        // What's staged can differ from both HEAD and the file.
+        let staged = GitRunner.git(["diff", "--cached", "--binary", "--no-ext-diff"], in: top)
+        let untracked = GitRunner.git(["ls-files", "--others", "--exclude-standard", "-z"], in: top)
+        for output in [head, diff, staged, untracked] where !output.ok { return .failure(output.failure) }
+        let new = untracked.out.split(separator: "\0").map { file in
+            var info = stat()
+            // The change time moves with every write or replacement, even one that keeps the date.
+            guard lstat(top + "/" + file, &info) == 0 else { return "\(file) gone" }
+            return "\(file) \(info.st_ino) \(info.st_size) \(info.st_ctimespec.tv_sec).\(info.st_ctimespec.tv_nsec)"
         }
-        return .success((status.out.split(separator: "\n").count, ([head.out, status.out, diff.out] + new).joined(separator: "\n")))
+        let seen = [head.out, status.out, diff.out, staged.out] + new
+        return .success((status.out.split(separator: "\n").count, seen.joined(separator: "\n")))
     }
 
     /// Removes the worktree you confirmed. Stops, removing nothing, if it gained changes since you

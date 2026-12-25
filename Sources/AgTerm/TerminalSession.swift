@@ -477,10 +477,24 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         let interval: TimeInterval = loginRecorded?.hasPrefix("\(pid)|") == true ? 10 : 5
         if let last = codexRolloutCheckedAt, now.timeIntervalSince(last) < interval { return }
         codexRolloutCheckedAt = now
-        guard let rollout = codexRollout else { return }
+        let rollout = codexRollout
+        // Twice in a row, so one look that fails doesn't blank the tab: /new has let go of the old
+        // conversation, and the next has no file until its first message.
+        codexRolloutMisses = rollout == nil ? codexRolloutMisses + 1 : 0
+        if let old = codexRolloutPath, rollout.map({ $0 != old }) ?? (codexRolloutMisses > 1) {
+            codexRolloutPath = nil
+            codexTurn = nil
+            transcriptTitle = nil
+            agentUsage = nil
+            agentDiff = nil
+            onChange?()
+        }
+        guard let rollout else { return }
         codexRolloutPath = rollout
         recordLogin(.codex, pid: pid, sessionID: ((rollout as NSString).lastPathComponent as NSString).deletingPathExtension)
     }
+
+    private var codexRolloutMisses = 0
 
     private func updateCommandRunning(_ running: Bool) {
         guard running != signals.commandRunning else { return }
@@ -567,6 +581,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         claudeSessionID = nil
         codexRolloutCheckedAt = nil
         codexRolloutPath = nil
+        codexRolloutMisses = 0
         codexTurn = nil
         transcriptTitle = nil
         agentBaseline = nil

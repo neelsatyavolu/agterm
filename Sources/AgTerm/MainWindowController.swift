@@ -235,9 +235,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
             if session.agentName == "codex" {
                 // Its own rollout: another Codex can be running in the same folder. None before its first message.
                 guard let rollout = session.codexRolloutPath else { continue }
-                transcripts.codex(rollout: rollout) { [weak session] usage in session?.updateAgentUsage(usage ?? AgentUsage()) }
+                transcripts.codex(rollout: rollout) { [weak session] usage in
+                    // /new may have moved on while it was being read.
+                    if let session, session.codexRolloutPath == rollout { session.updateAgentUsage(usage ?? AgentUsage()) }
+                }
                 if session.needsTranscriptTitle {
-                    transcripts.codexTitle(rollout: rollout) { [weak session] title in session?.updateTranscriptTitle(title) }
+                    transcripts.codexTitle(rollout: rollout) { [weak session] title in
+                        if let session, session.codexRolloutPath == rollout { session.updateTranscriptTitle(title) }
+                    }
                 }
                 continue
             }

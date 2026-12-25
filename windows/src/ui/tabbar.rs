@@ -156,7 +156,7 @@ pub(super) fn draw_tab(ui: &mut Ui, shown: &Shown, i: usize, tab: &Tab, rect: Re
     }
     let left = rect.left() + 14.0;
     let dot = Pos2::new(left + 4.0, rect.top() + 17.5);
-    match status_color(p, tab.status).filter(|_| tab.agent.is_some()) {
+    match status_color(p, tab.status).filter(|_| tab.agent.is_some() || tab.status != Status::Idle) {
         Some(c) => painter.circle_filled(dot, 4.0, c),
         None => painter.circle_stroke(dot, 3.5, Stroke::new(1.2, p.fg3())),
     };
@@ -203,11 +203,13 @@ pub(super) fn draw_tab(ui: &mut Ui, shown: &Shown, i: usize, tab: &Tab, rect: Re
 /// Status, agent, lines it changed, folder, branch and cost.
 fn second_line(ui: &Ui, painter: &egui::Painter, tab: &Tab, at: Pos2, right: f32, p: &Palette) {
     let mut x = at.x;
-    if let Some(agent) = tab.agent {
+    if tab.agent.is_some() || tab.status != Status::Idle {
         let label = tab.status.label().to_uppercase();
         let color = status_color(p, tab.status).unwrap_or_else(|| p.fg3());
         x = painter.text(Pos2::new(x, at.y), Align2::LEFT_TOP, label, label_font(), color).right() + 7.0;
-        x = painter.text(Pos2::new(x, at.y), Align2::LEFT_TOP, agent, meta_font(), p.fg2()).right() + 7.0;
+        if let Some(agent) = tab.agent {
+            x = painter.text(Pos2::new(x, at.y), Align2::LEFT_TOP, agent, meta_font(), p.fg2()).right() + 7.0;
+        }
         if let Some(need) = tab.need.as_ref().filter(|_| tab.status == Status::NeedsYou) {
             let need = fit(ui, need, &meta_font(), (right - x).max(0.0));
             painter.text(Pos2::new(x, at.y), Align2::LEFT_TOP, need, meta_font(), p.fg2());

@@ -91,6 +91,7 @@ pub struct Record {
     pub title: Option<String>,
     pub message: Option<String>,
     since: Instant,
+    updated: Instant,
     order: u64,
 }
 
@@ -164,7 +165,7 @@ impl ProgramStatus {
             let since = self.records.get(&id).filter(|r| r.state == state && r.kind == kind).map_or(now, |r| r.since);
             self.updates += 1;
             let app = pairs.get("app").filter(|a| is_segment(a)).map(|a| a.to_string());
-            self.records.insert(id, Record { state, kind, app, title, message, since, order: self.updates });
+            self.records.insert(id, Record { state, kind, app, title, message, since, updated: now, order: self.updates });
             if self.records.len() > MAX_RECORDS {
                 let oldest = self.records.iter().min_by_key(|(_, r)| r.order).map(|(k, _)| k.clone());
                 oldest.map(|k| self.records.remove(&k));
@@ -188,6 +189,14 @@ impl ProgramStatus {
     pub fn busy(&self) -> Option<bool> {
         let said = self.records.contains_key("") || self.records.values().any(|r| r.state != State::Blocked);
         said.then(|| self.records.values().any(|r| r.state == State::Working))
+    }
+
+    /// The shell has the terminal back, so whatever reported before `then` is gone.
+    pub fn forget(&mut self, then: Instant) {
+        self.records.retain(|_, r| r.updated > then);
+        if self.records.is_empty() {
+            self.title = None;
+        }
     }
 
     pub fn title(&self) -> Option<&str> {
@@ -262,6 +271,18 @@ mod tests {
         let s = status(&["state=blocked:kind=auth"], now);
         assert!(s.waiting(now + Duration::from_secs(3)).is_none());
         assert!(s.waiting(now + Duration::from_secs(6)).is_some());
+    }
+
+    #[test]
+    fn a_program_that_is_gone_is_forgotten() {
+        let start = Instant::now();
+        let mut s = status(&[&format!("state=blocked:id=a:title={}", b64("x")), &format!("state=working:title={}", b64("Old"))], start);
+        s.apply(b"state=idle:id=new", start + Duration::from_secs(5));
+        s.forget(start + Duration::from_secs(2));
+        assert!(s.waiting(start + Duration::from_secs(9)).is_none());
+        assert_eq!(s.records.len(), 1);
+        s.forget(start + Duration::from_secs(5));
+        assert_eq!((s.busy(), s.title()), (None, None));
     }
 
     #[test]

@@ -109,7 +109,14 @@ extension SelfTest {
                                 stopped = FileManager.default.fileExists(atPath: readme)
                             }
                         }
-                        _ = GitRunner.git(["checkout", "-q", "--", "README.md"], in: tree.path)
+                        // The same file on disk, with something else staged.
+                        if let removal = WorktreeActions.removal(tree.path) {
+                            try? "staged\n".write(toFile: readme, atomically: true, encoding: .utf8)
+                            _ = GitRunner.git(["add", "README.md"], in: tree.path)
+                            try? "two\n".write(toFile: readme, atomically: true, encoding: .utf8)
+                            if case .success = WorktreeActions.remove(removal, deleteBranch: false) { stopped = false }
+                        }
+                        _ = GitRunner.git(["checkout", "-q", "HEAD", "--", "README.md"], in: tree.path)
                         if let removal = WorktreeActions.removal(tree.path) {
                             removed = (try? WorktreeActions.remove(removal, deleteBranch: true).get()) != nil
                                 && !FileManager.default.fileExists(atPath: tree.path)
