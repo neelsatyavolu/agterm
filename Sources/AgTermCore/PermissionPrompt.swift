@@ -29,7 +29,8 @@ public enum PermissionPrompt {
     public static func isVisible(_ lines: [String]) -> Bool {
         let tail = lines.map { $0.trimmingCharacters(in: borders) }.filter { !$0.isEmpty }.suffix(window)
         // A list without numbers says how to answer it on its last line ("enter to confirm · esc to …").
-        if tail.suffix(3).contains(where: { ["enter to confirm", "enter to select", openCodeHint].contains(where: $0.lowercased().contains) }) { return true }
+        if tail.suffix(3).contains(where: { ["enter to confirm", "enter to select"].contains(where: $0.lowercased().contains) }) { return true }
+        if openCodeBox(lines) != nil { return true }
         // The highlighted answer is the last cursor line: Claude Code echoes a sent message with a ❯
         // ("❯ 1. do this"), and its empty input box (a bare ❯) sits below that echo, never below a prompt.
         let lastCursor = tail.last { $0.first.map(cursors.contains) ?? false }
@@ -48,22 +49,30 @@ public enum PermissionPrompt {
     /// The end of OpenCode's keys for a choice: "⇆ select  enter confirm", "↑↓ select  enter submit".
     private static let openCodeHint = "select  enter "
 
+    /// The lines above OpenCode's keys when its box is what the screen ends with. Its input box is gone
+    /// then, so the same words in an answer aren't taken for one.
+    private static func openCodeBox(_ lines: [String]) -> ArraySlice<String>? {
+        let shown = lines.map { $0.trimmingCharacters(in: borders) }
+        guard let hint = shown.lastIndex(where: { !$0.isEmpty }), shown[hint].contains(openCodeHint) else { return nil }
+        let box = shown[..<hint]
+        return shown[hint].hasSuffix("esc dismiss") || box.contains { $0.hasPrefix("△ ") } ? box : nil
+    }
+
     /// OpenCode's command or action it wants to take, or its question.
     private static func openCodeAsks(_ lines: [String]) -> String? {
-        let shown = lines.map { $0.trimmingCharacters(in: borders) }
-        guard let hint = shown.lastIndex(where: { $0.contains(openCodeHint) }) else { return nil }
-        if let title = shown[..<hint].lastIndex(where: { $0.hasPrefix("△ ") }) {
-            let box = shown[(title + 1)..<hint]
+        guard let shown = openCodeBox(lines) else { return nil }
+        if let title = shown.lastIndex(where: { $0.hasPrefix("△ ") }) {
+            let box = shown[(title + 1)...]
             if let command = box.first(where: { $0.hasPrefix("$ ") }) { return "Run " + command.dropFirst(2) }
             // "← Access external directory /tmp", after its icon.
             return box.first { !$0.isEmpty }.map { String($0.drop { !$0.isLetter }) }
         }
-        return shown[..<hint].lastIndex { choice($0)?.key == "1" }.flatMap { heading(above: $0, in: shown, from: 0) }
+        return shown.lastIndex { choice($0)?.key == "1" }.flatMap { heading(above: $0, in: Array(shown), from: 0) }
     }
 
     /// What the agent asks, in one line for its tab: the command it wants to run, else the question.
     public static func summary(_ lines: [String]) -> String? {
-        if isVisible(lines), let asked = openCodeAsks(lines) { return asked }
+        if let asked = openCodeAsks(lines) { return asked }
         guard let prompt = read(lines) else { return nil }
         let shown = lines.map { $0.trimmingCharacters(in: borders) }
         if let asked = shown.lastIndex(where: { $0.hasPrefix("Would you like to run") }),
@@ -75,7 +84,8 @@ public enum PermissionPrompt {
 
     /// The question and its numbered answers, for the phone to show as buttons. Nil without a prompt.
     public static func read(_ lines: [String]) -> PromptInfo? {
-        guard isVisible(lines) else { return nil }
+        // Which answer OpenCode has highlighted shows only in color, so it gets no buttons.
+        guard isVisible(lines), openCodeBox(lines) == nil else { return nil }
         let trimmed = lines.map { $0.trimmingCharacters(in: borders) }
         // Where each tail line sits in `trimmed`, which keeps the blank lines between paragraphs.
         let rows = Array(trimmed.indices.filter { !trimmed[$0].isEmpty }.suffix(window))

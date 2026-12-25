@@ -54,8 +54,11 @@ pub fn is_visible(lines: &[String]) -> bool {
     let all: Vec<&str> = lines.iter().map(|l| trim_borders(l)).filter(|l| !l.is_empty()).collect();
     let tail = &all[all.len().saturating_sub(WINDOW)..];
     // A list without numbers says how to answer it on its last line ("enter to confirm · esc to …").
-    let confirms = |l: &&&str| l.to_lowercase().contains("enter to confirm") || l.to_lowercase().contains("enter to select") || l.contains(OPENCODE_HINT);
+    let confirms = |l: &&&str| l.to_lowercase().contains("enter to confirm") || l.to_lowercase().contains("enter to select");
     if tail.iter().rev().take(3).any(|l| confirms(&l)) {
+        return true;
+    }
+    if opencode_box(lines).is_some() {
         return true;
     }
     // The highlighted answer is the last cursor line: Claude Code echoes a sent message with a ❯,
@@ -78,10 +81,19 @@ pub fn is_visible(lines: &[String]) -> bool {
     })
 }
 
+/// The lines above OpenCode's keys when its box is what the screen ends with. Its input box is gone
+/// then, so the same words in an answer aren't taken for one.
+fn opencode_box(lines: &[String]) -> Option<Vec<&str>> {
+    let mut shown: Vec<&str> = lines.iter().map(|l| trim_borders(l)).collect();
+    shown.truncate(shown.iter().rposition(|l| !l.is_empty())? + 1);
+    let hint = shown.pop()?;
+    let known = hint.ends_with("esc dismiss") || shown.iter().any(|l| l.starts_with("△ "));
+    (hint.contains(OPENCODE_HINT) && known).then_some(shown)
+}
+
 /// OpenCode's command or action it wants to take, or its question.
 fn opencode_asks(lines: &[String]) -> Option<String> {
-    let shown: Vec<&str> = lines.iter().map(|l| trim_borders(l)).collect();
-    let above = &shown[..shown.iter().rposition(|l| l.contains(OPENCODE_HINT))?];
+    let above = opencode_box(lines)?;
     if let Some(title) = above.iter().rposition(|l| l.starts_with("△ ")) {
         let mut said = above[title + 1..].iter().filter(|l| !l.is_empty());
         let action = said.clone().next().map(|l| l.trim_start_matches(|c: char| !c.is_alphabetic()).to_string());
@@ -95,7 +107,7 @@ fn opencode_asks(lines: &[String]) -> Option<String> {
 
 /// What the agent asks, in one line for its tab: the command it wants to run, else the question.
 pub fn summary(lines: &[String]) -> Option<String> {
-    if let Some(asked) = is_visible(lines).then(|| opencode_asks(lines)).flatten() {
+    if let Some(asked) = opencode_asks(lines) {
         return Some(asked);
     }
     let question = read(lines)?.question?;
@@ -155,7 +167,8 @@ fn is_rule(line: &str) -> bool {
 
 /// The question and its answers, for the chat to show as buttons. None without a prompt.
 pub fn read(lines: &[String]) -> Option<Prompt> {
-    if !is_visible(lines) {
+    // Which answer OpenCode has highlighted shows only in color, so it gets no buttons.
+    if !is_visible(lines) || opencode_box(lines).is_some() {
         return None;
     }
     let all: Vec<&str> = lines.iter().map(|l| trim_borders(l)).filter(|l| !l.is_empty()).collect();
@@ -221,6 +234,10 @@ mod tests {
         assert_eq!(read(&question).as_deref(), Some("Tea or coffee?"));
         let idle = ["  ┃  △ Permission required", "  ┃  $ touch notes", "     ▣  Build · Mock", "  ┃", "  ┃", "  ┃  Build · Mock Mock", "  ╹▀▀▀▀▀▀▀▀", "   ~/shop                       tab agents  ctrl+p commands"];
         assert_eq!(read(&idle), None);
+        assert!(!is_visible(&lines("  In the menu: ↑↓ select  enter open\n❯")), "an answer about keys");
+        assert!(!is_visible(&lines("  Its keys are:\n  ↑↓ select  enter open")));
+        let older: Vec<String> = ["❯ 1. Yes", "  2. No"].iter().chain(&question).map(|l| l.to_string()).collect();
+        assert!(super::read(&older).is_none(), "answers of an older question");
     }
 
     #[test]

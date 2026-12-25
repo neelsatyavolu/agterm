@@ -154,7 +154,8 @@ impl Tab {
                 if d.agent.is_none() {
                     *self.term.program.lock().unwrap() = Default::default();
                 }
-                self.signals = Signals { last_seen: self.signals.last_seen, agent_started: d.agent.map(|_| now), ..Signals::default() };
+                let has_task = d.running.as_ref().is_some_and(|r| status::starts_with_prompt(&r.argv));
+                self.signals = Signals { last_seen: self.signals.last_seen, agent_started: d.agent.filter(|_| !has_task).map(|_| now), ..Signals::default() };
             }
             // Only the shell is left. The poller's look can be older than a program that just started.
             if d.agent.is_none() && d.pids.len() <= 1 {

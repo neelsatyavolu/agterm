@@ -36,6 +36,16 @@ fn within(t: Option<Instant>, now: Instant, window: Duration) -> bool {
     t.is_some_and(|t| now.saturating_duration_since(t) < window)
 }
 
+/// Whether the agent was started with something to do, as in `opencode --prompt "Fix the login"`: its
+/// first screen is work then.
+pub fn starts_with_prompt(argv: &[String]) -> bool {
+    argv.iter().skip(1).any(|arg| {
+        // Words, not a path, an option or JSON.
+        let words = arg.contains(char::is_whitespace) && arg.starts_with(char::is_alphabetic) && arg.chars().nth(1) != Some(':');
+        words || ["-i", "-p", "--prompt", "--prompt-interactive"].contains(&arg.as_str()) || arg.starts_with("--prompt=")
+    })
+}
+
 pub fn is_working(s: &Signals, now: Instant) -> bool {
     if s.needs_answer {
         return false;
@@ -76,6 +86,13 @@ pub fn status(s: &Signals, now: Instant) -> Status {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agents_started_with_a_task() {
+        let with = |argv: &[&str]| starts_with_prompt(&argv.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+        assert!(with(&["opencode", "--prompt", "hi"]) && with(&["agy", "-i", "hi"]) && with(&["cursor-agent", "Fix the login"]));
+        assert!(!with(&["opencode"]) && !with(&["node", "C:\\Program Files\\x.js", "{\"a b\":1}", ""]) && !with(&["node", "/My Tools/x.js"]));
+    }
 
     #[test]
     fn an_agents_first_screen_is_not_work() {

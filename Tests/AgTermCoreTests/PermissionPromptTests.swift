@@ -59,6 +59,9 @@ final class PermissionPromptTests: XCTestCase {
         XCTAssertEqual(PermissionPrompt.summary(question), "Tea or coffee?")
         let idle = ["  ┃  △ Permission required", "  ┃  $ touch notes", "     ▣  Build · Mock", "  ┃", "  ┃", "  ┃  Build · Mock Mock", "  ╹▀▀▀▀▀▀▀▀", "   ~/shop                       tab agents  ctrl+p commands"]
         XCTAssertFalse(PermissionPrompt.isVisible(idle))
+        XCTAssertFalse(PermissionPrompt.isVisible(["  In the menu: ↑↓ select  enter open", "❯"]), "an answer about keys")
+        XCTAssertFalse(PermissionPrompt.isVisible(["  Its keys are:", "  ↑↓ select  enter open"]))
+        XCTAssertNil(PermissionPrompt.read(["❯ 1. Yes", "  2. No"] + question), "answers of an older question")
         XCTAssertEqual(TitleParser.parse("OC | Fix login bug"), ParsedTitle(topic: "Fix login bug", activity: .unknown))
     }
 

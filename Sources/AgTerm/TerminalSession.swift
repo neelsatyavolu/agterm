@@ -597,7 +597,9 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
     private func updateAgent(_ agent: String?, pid: pid_t) {
         // The same agent quit and started again between two looks is a new run.
         guard agent != agentName || agent != nil && pid != agentPid else { return }
-        signals.agentStarted = agent == nil ? nil : Date()
+        signals.agentStarted = agent == nil || StatusRules.startsWithPrompt(foreground?.argv ?? []) ? nil : Date()
+        // What it printed before agterm saw it start was its first screen, not work that has ended.
+        if agent != nil { signals.lastWorking = nil }
         if agent == nil { signals.agentEnded = Date() }
         agentName = agent
         agentPid = pid

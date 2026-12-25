@@ -90,6 +90,15 @@ final class InterruptTests: XCTestCase {
         XCTAssertTrue(StatusRules.isWorking(s, now: start.addingTimeInterval(9)))
     }
 
+    func testAgentsStartedWithATask() {
+        for argv in [["opencode", "--prompt", "hi"], ["agy", "-i", "hi"], ["cursor-agent", "Fix the login"]] {
+            XCTAssertTrue(StatusRules.startsWithPrompt(argv), "\(argv)")
+        }
+        for argv in [["opencode"], ["/My Tools/opencode", "--continue"], ["node", "/Application Support/x.js", "{\"a b\":1}", ""], ["node", "C:\\Program Files\\x.js"]] {
+            XCTAssertFalse(StatusRules.startsWithPrompt(argv), "\(argv)")
+        }
+    }
+
     func testTheTerminalsAnswersAreNotTyping() {
         let replies = ["\u{1B}[?62;22c", "\u{1B}[12;1R", "\u{1B}[?2026;2$y", "\u{1B}[?0u", "\u{1B}[4;600;800t", "\u{1B}[I", "\u{1B}[?997;1n",
                        "\u{1B}]11;rgb:0e0e/0e0e/0d0d\u{07}", "\u{1B}]11;rgb:0/0/0\u{1B}\\\u{1B}[1;1R", "\u{1B}P>|agterm\u{1B}\\", "\u{1B}_Gi=1;OK\u{1B}\\"]

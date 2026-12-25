@@ -100,6 +100,16 @@ public enum StatusRules {
         return .idle
     }
 
+    /// Whether the agent was started with something to do, as in `opencode --prompt "Fix the login"`:
+    /// its first screen is work then.
+    public static func startsWithPrompt(_ argv: [String]) -> Bool {
+        argv.dropFirst().contains { arg in
+            ["-i", "-p", "--prompt", "--prompt-interactive"].contains(arg) || arg.hasPrefix("--prompt=")
+                // Words, not a path, an option or JSON.
+                || arg.contains(where: \.isWhitespace) && arg.first!.isLetter && arg.dropFirst().first != ":"
+        }
+    }
+
     /// Whether these bytes are only the terminal answering a program's questions (cursor position, colors,
     /// features) or telling it about focus. They travel the way keystrokes do, but nobody typed them.
     public static func isReply(_ bytes: [UInt8]) -> Bool {
