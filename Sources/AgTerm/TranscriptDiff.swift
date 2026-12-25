@@ -80,8 +80,9 @@ final class TranscriptDiff {
         }
     }
 
-    /// Antigravity: the conversation the agent in `group` has open, read on from the last poll.
-    func agy(group: pid_t, completion: @escaping (AgentUsage?) -> Void) {
+    /// Antigravity: the conversation the agent in `group` has open, read on from the last poll, and
+    /// its first message.
+    func agy(group: pid_t, completion: @escaping ((usage: AgentUsage, title: String?)?) -> Void) {
         run(key: "agy:\(group)", completion: completion) {
             guard let file = AgyConversations.open(group: group) else { return nil }
             let stamp = AgyConversations.stamp(file)
@@ -99,7 +100,7 @@ final class TranscriptDiff {
             result.model = read.usage.model
             result.tokens = read.usage.tokens
             (result.costUSD, result.costIncomplete) = (cost.usd, cost.incomplete)
-            return result
+            return (result, read.usage.firstPrompt)
         }
     }
 

@@ -26,6 +26,9 @@ public struct AgyUsage: Equatable, Sendable {
     private var edits: [Int: Lines] = [:]
     private struct Lines: Equatable, Sendable { var added: Int; var removed: Int }
 
+    /// Your first message, for the tab's title until Antigravity names the conversation.
+    public private(set) var firstPrompt: String?
+
     /// Where to read each table from next: the last call can still change, and so can any step
     /// from the first unsettled one on.
     public private(set) var nextGeneration = 0
@@ -40,7 +43,9 @@ public struct AgyUsage: Equatable, Sendable {
 
     public mutating func add(steps: [AgyStep]) {
         for step in steps {
-            let done = AgyTimeline.entries([step]).filter { $0.kind == "tool" && $0.status == "ok" }
+            let entries = AgyTimeline.entries([step])
+            if firstPrompt == nil { firstPrompt = entries.first { $0.kind == "user" }?.text.flatMap(ConversationParser.promptTitle) }
+            let done = entries.filter { $0.kind == "tool" && $0.status == "ok" }
             let lines = Lines(added: done.reduce(0) { $0 + ($1.additions ?? 0) }, removed: done.reduce(0) { $0 + ($1.deletions ?? 0) })
             edits[step.index] = lines == Lines(added: 0, removed: 0) ? nil : lines
         }

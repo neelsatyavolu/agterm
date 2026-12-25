@@ -601,6 +601,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         switch agentName {
         case "claude": ClaudeSessionTitle.isGeneric(parsedTitle.topic)
         case "codex": CodexSessionTitle.isGeneric(parsedTitle.topic, cwd: cwd)
+        case "agy": parsedTitle.topic.isEmpty
         default: false
         }
     }

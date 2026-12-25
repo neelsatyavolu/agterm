@@ -248,8 +248,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
             }
             // Until its first message Antigravity has no conversation, and the git diff shows.
             if session.agentName == "agy", !session.isCloud, let group = session.foregroundGroup {
-                transcripts.agy(group: group) { [weak session] usage in
-                    if let usage { session?.updateAgentUsage(usage) }
+                transcripts.agy(group: group) { [weak session] read in
+                    guard let read, let session, session.agentName == "agy" else { return }
+                    session.updateAgentUsage(read.usage)
+                    session.updateTranscriptTitle(read.title)
                 }
                 if session.agentUsage != nil { continue }
             }

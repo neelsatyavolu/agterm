@@ -40,6 +40,7 @@ final class AgyUsageTests: XCTestCase {
         let edit = Proto.call("1", "write_to_file", #"{"TargetFile":"/a","CodeContent":"x\ny\nz"}"#)
         var usage = AgyUsage()
         usage.add(steps: [Proto.user(0, "hi"), Proto.reply(1, calls: [edit]), Proto.run(2, edit, status: 2)])
+        XCTAssertEqual(usage.firstPrompt, "hi")
         XCTAssertEqual(usage.added, 0)
         XCTAssertEqual(usage.nextStep, 2, "the running step is read again")
         usage.add(steps: [Proto.run(2, edit, output: "ok")])
