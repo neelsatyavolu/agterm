@@ -11,11 +11,16 @@ pub const OUTPUT_WINDOW: Duration = Duration::from_secs(3);
 /// Output this soon after a keystroke or resize is echo or a redraw, not work.
 pub const ECHO_WINDOW: Duration = Duration::from_millis(500);
 
+/// Output until this long after an agent started is its first screen, not work, unless you've typed to it.
+pub const START_WINDOW: Duration = Duration::from_secs(8);
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Signals {
     pub last_output: Option<Instant>,
     pub last_input: Option<Instant>,
     pub last_resize: Option<Instant>,
+    /// When its agent was first seen running.
+    pub agent_started: Option<Instant>,
     /// Last time the tab was judged to be working.
     pub last_working: Option<Instant>,
     /// Last time the tab was on screen.
@@ -39,6 +44,9 @@ pub fn is_working(s: &Signals, now: Instant) -> bool {
         return busy;
     }
     let Some(out) = s.last_output.filter(|_| within(s.last_output, now, OUTPUT_WINDOW)) else { return false };
+    if s.agent_started.is_some_and(|start| out <= start + START_WINDOW && s.last_input.is_none_or(|input| input <= start)) {
+        return false;
+    }
     let echo = |t: Option<Instant>| t.is_some_and(|t| out >= t && out.duration_since(t) < ECHO_WINDOW);
     // Output only right after your keystrokes or a resize is echo or a redraw.
     if echo(s.last_input) || echo(s.last_resize) {
@@ -68,6 +76,18 @@ pub fn status(s: &Signals, now: Instant) -> Status {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agents_first_screen_is_not_work() {
+        let start = Instant::now();
+        let at = |s: u64| Some(start + Duration::from_secs(s));
+        let mut s = Signals { agent_started: Some(start), last_output: at(3), ..Default::default() };
+        assert!(!is_working(&s, start + Duration::from_secs(3)));
+        s.last_input = at(1);
+        assert!(is_working(&s, start + Duration::from_secs(3)), "your message is work at once");
+        (s.last_input, s.last_output) = (None, at(9));
+        assert!(is_working(&s, start + Duration::from_secs(9)), "so is a prompt from the command line that keeps it busy");
+    }
 
     #[test]
     fn prompt_beats_everything() {

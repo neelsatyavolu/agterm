@@ -17,6 +17,7 @@ final class SessionStatus {
     func output() { signals.lastOutput = Date() }
 
     func input(_ bytes: [UInt8]) {
+        guard !StatusRules.isReply(bytes) else { return }
         let now = Date()
         signals.lastInput = now
         if StatusRules.isInterrupt(bytes), agent != nil || status == .working { signals.lastInterrupt = now }
@@ -61,6 +62,7 @@ final class SessionStatus {
         foreground = info
         let next = info.isShell ? nil : AgentCatalog.agent(argv: info.argv)
         if next != agent {
+            signals.agentStarted = next == nil ? nil : now
             if next == nil { signals.agentEnded = now }
             agent = next
             agentStartedAt = next == nil ? nil : now

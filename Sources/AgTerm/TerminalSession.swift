@@ -285,7 +285,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
             if let input = self.signals.lastInput, Date().timeIntervalSince(input) < 1 { self.onTyped?() }
         }
         view.onInput = { [weak self] bytes in
-            guard let self else { return }
+            guard let self, !StatusRules.isReply(bytes) else { return }
             let now = Date()
             let sameStretch = self.typingStops.last.map { now.timeIntervalSince($0) < 2 } ?? false
             self.typingStops = Array(((sameStretch ? self.typingStops.dropLast() : self.typingStops[...]) + [now]).suffix(64))
@@ -597,6 +597,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
     private func updateAgent(_ agent: String?, pid: pid_t) {
         // The same agent quit and started again between two looks is a new run.
         guard agent != agentName || agent != nil && pid != agentPid else { return }
+        signals.agentStarted = agent == nil ? nil : Date()
         if agent == nil { signals.agentEnded = Date() }
         agentName = agent
         agentPid = pid

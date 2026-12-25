@@ -154,7 +154,7 @@ impl Tab {
                 if d.agent.is_none() {
                     *self.term.program.lock().unwrap() = Default::default();
                 }
-                self.signals = Signals { last_seen: self.signals.last_seen, ..Signals::default() };
+                self.signals = Signals { last_seen: self.signals.last_seen, agent_started: d.agent.map(|_| now), ..Signals::default() };
             }
             // Only the shell is left. The poller's look can be older than a program that just started.
             if d.agent.is_none() && d.pids.len() <= 1 {
@@ -326,8 +326,8 @@ pub fn clean_title(title: &str) -> String {
 /// ("Fix login | folder"), which the second line does.
 fn agent_title(title: &str, folder: Option<&str>) -> String {
     let spinner = |c: char| "✳✶✻✽✢·∗".contains(c) || ('\u{2800}'..='\u{28ff}').contains(&c) || ('\u{25d0}'..='\u{25d3}').contains(&c);
-    // Codex blinks this in front while it waits for an answer.
-    let title = ["[ ! ] Action Required | ", "[ . ] Action Required | "].iter().find_map(|m| title.strip_prefix(m)).unwrap_or(title);
+    // Codex blinks this in front while it waits for an answer; OpenCode always starts with its initials.
+    let title = ["[ ! ] Action Required | ", "[ . ] Action Required | ", "OC | "].iter().find_map(|m| title.strip_prefix(m)).unwrap_or(title);
     let topic = title.trim_start_matches(|c| spinner(c) || c == ' ');
     let topic = folder.and_then(|f| topic.strip_suffix(f)).and_then(|t| t.strip_suffix(" | ")).unwrap_or(topic);
     if topic.is_empty() { title.into() } else { topic.into() }
@@ -342,6 +342,7 @@ mod tests {
         assert_eq!(agent_title("✳ Fix login", Some("shop")), "Fix login");
         assert_eq!(agent_title("⠋ Fix login | shop", Some("shop")), "Fix login");
         assert_eq!(agent_title("[ . ] Action Required | Fix login | shop", Some("shop")), "Fix login");
+        assert_eq!(agent_title("OC | Fix login", Some("shop")), "Fix login");
         assert_eq!(agent_title("a | b", Some("shop")), "a | b");
         assert_eq!(agent_title("shop", Some("shop")), "shop");
         assert_eq!(agent_title("◐", None), "◐");

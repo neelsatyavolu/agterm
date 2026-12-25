@@ -48,6 +48,20 @@ final class PermissionPromptTests: XCTestCase {
         XCTAssertNil(PermissionPrompt.read(screen))
     }
 
+    /// Recorded from OpenCode 1.19.6.
+    func testOpenCodesBoxes() {
+        let command = ["  ┃", "  ┃  make a file", "  ┃", "     $ touch notes", "     ▣  Build · Mock", "  ┃", "  ┃  △ Permission required", "  ┃    # Shell command", "  ┃", "  ┃  $ touch notes", "  ┃", "  ┃", "  ┃   Allow once   Allow always   Reject          ctrl+f fullscreen  ⇆ select  enter confirm", "  ┃"]
+        XCTAssertTrue(PermissionPrompt.isVisible(command))
+        XCTAssertEqual(PermissionPrompt.summary(command), "Run touch notes")
+        let folder = ["     $ touch /private/tmp/x", "     ▣  Build · Mock", "  ┃", "  ┃  △ Permission required", "  ┃    ← Access external directory /private/tmp", "  ┃", "  ┃  Patterns", "  ┃", "  ┃  - /private/tmp/*", "  ┃", "  ┃   Allow once   Allow always   Reject", "  ┃", "  ┃  ctrl+f fullscreen  ⇆ select  enter confirm", "  ┃"]
+        XCTAssertEqual(PermissionPrompt.summary(folder), "Access external directory /private/tmp")
+        let question = ["     ▣  Build · Mock", "  ┃", "  ┃  Tea or coffee?", "  ┃", "  ┃  1. Tea", "  ┃     Green", "  ┃  2. Coffee", "  ┃     Black", "  ┃  3. Type your own answer", "  ┃", "  ┃  ↑↓ select  enter submit  esc dismiss", "  ┃"]
+        XCTAssertEqual(PermissionPrompt.summary(question), "Tea or coffee?")
+        let idle = ["  ┃  △ Permission required", "  ┃  $ touch notes", "     ▣  Build · Mock", "  ┃", "  ┃", "  ┃  Build · Mock Mock", "  ╹▀▀▀▀▀▀▀▀", "   ~/shop                       tab agents  ctrl+p commands"]
+        XCTAssertFalse(PermissionPrompt.isVisible(idle))
+        XCTAssertEqual(TitleParser.parse("OC | Fix login bug"), ParsedTitle(topic: "Fix login bug", activity: .unknown))
+    }
+
     func testCodexChoice() {
         let screen = ["  Hooks need review", "› 1. Review hooks", "  2. Trust all and continue", "  enter confirm · esc skip"]
         XCTAssertTrue(PermissionPrompt.isVisible(screen))

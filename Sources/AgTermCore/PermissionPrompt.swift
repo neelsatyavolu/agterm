@@ -9,6 +9,13 @@ import Foundation
 ///     ❯ 1. Yes                           › 1. Review hooks               ┃  1 (●) Yes, proceed
 ///       2. No                              2. Trust all and continue     ┃  2 (○) No, reject
 ///     Esc to cancel · Tab to amend         enter confirm · esc skip        1/2:select  │  Tab:next option
+///
+/// OpenCode 1.19 marks its answer by color alone; the last line says how to pick one:
+///
+///     △ Permission required                                      Tea or coffee?
+///       # Shell command                                          1. Tea
+///     $ touch notes                                              2. Coffee
+///      Allow once   Allow always   Reject  ⇆ select  enter confirm    ↑↓ select  enter submit  esc dismiss
 public enum PermissionPrompt {
     /// How far up from the bottom to look, in non-blank lines.
     static let window = 20
@@ -22,7 +29,7 @@ public enum PermissionPrompt {
     public static func isVisible(_ lines: [String]) -> Bool {
         let tail = lines.map { $0.trimmingCharacters(in: borders) }.filter { !$0.isEmpty }.suffix(window)
         // A list without numbers says how to answer it on its last line ("enter to confirm · esc to …").
-        if tail.suffix(3).contains(where: { ["enter to confirm", "enter to select"].contains(where: $0.lowercased().contains) }) { return true }
+        if tail.suffix(3).contains(where: { ["enter to confirm", "enter to select", openCodeHint].contains(where: $0.lowercased().contains) }) { return true }
         // The highlighted answer is the last cursor line: Claude Code echoes a sent message with a ❯
         // ("❯ 1. do this"), and its empty input box (a bare ❯) sits below that echo, never below a prompt.
         let lastCursor = tail.last { $0.first.map(cursors.contains) ?? false }
@@ -38,8 +45,25 @@ public enum PermissionPrompt {
         }
     }
 
-    /// What the agent asks, in one line for its tab: the command Codex wants to run, else the question.
+    /// The end of OpenCode's keys for a choice: "⇆ select  enter confirm", "↑↓ select  enter submit".
+    private static let openCodeHint = "select  enter "
+
+    /// OpenCode's command or action it wants to take, or its question.
+    private static func openCodeAsks(_ lines: [String]) -> String? {
+        let shown = lines.map { $0.trimmingCharacters(in: borders) }
+        guard let hint = shown.lastIndex(where: { $0.contains(openCodeHint) }) else { return nil }
+        if let title = shown[..<hint].lastIndex(where: { $0.hasPrefix("△ ") }) {
+            let box = shown[(title + 1)..<hint]
+            if let command = box.first(where: { $0.hasPrefix("$ ") }) { return "Run " + command.dropFirst(2) }
+            // "← Access external directory /tmp", after its icon.
+            return box.first { !$0.isEmpty }.map { String($0.drop { !$0.isLetter }) }
+        }
+        return shown[..<hint].lastIndex { choice($0)?.key == "1" }.flatMap { heading(above: $0, in: shown, from: 0) }
+    }
+
+    /// What the agent asks, in one line for its tab: the command it wants to run, else the question.
     public static func summary(_ lines: [String]) -> String? {
+        if isVisible(lines), let asked = openCodeAsks(lines) { return asked }
         guard let prompt = read(lines) else { return nil }
         let shown = lines.map { $0.trimmingCharacters(in: borders) }
         if let asked = shown.lastIndex(where: { $0.hasPrefix("Would you like to run") }),

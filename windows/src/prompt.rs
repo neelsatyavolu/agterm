@@ -7,6 +7,10 @@ const WINDOW: usize = 20;
 /// Claude Code's, Codex's and Gemini CLI's marks for the highlighted answer.
 const CURSORS: [char; 3] = ['❯', '›', '●'];
 
+/// The end of OpenCode's keys for a choice: "⇆ select  enter confirm", "↑↓ select  enter submit". It
+/// marks its answer by color alone.
+const OPENCODE_HINT: &str = "select  enter ";
+
 fn trim_borders(line: &str) -> &str {
     line.trim_matches(|c: char| c.is_whitespace() || "│┃║|".contains(c))
 }
@@ -50,7 +54,7 @@ pub fn is_visible(lines: &[String]) -> bool {
     let all: Vec<&str> = lines.iter().map(|l| trim_borders(l)).filter(|l| !l.is_empty()).collect();
     let tail = &all[all.len().saturating_sub(WINDOW)..];
     // A list without numbers says how to answer it on its last line ("enter to confirm · esc to …").
-    let confirms = |l: &&&str| l.to_lowercase().contains("enter to confirm") || l.to_lowercase().contains("enter to select");
+    let confirms = |l: &&&str| l.to_lowercase().contains("enter to confirm") || l.to_lowercase().contains("enter to select") || l.contains(OPENCODE_HINT);
     if tail.iter().rev().take(3).any(|l| confirms(&l)) {
         return true;
     }
@@ -74,8 +78,26 @@ pub fn is_visible(lines: &[String]) -> bool {
     })
 }
 
-/// What the agent asks, in one line for its tab: the command Codex wants to run, else the question.
+/// OpenCode's command or action it wants to take, or its question.
+fn opencode_asks(lines: &[String]) -> Option<String> {
+    let shown: Vec<&str> = lines.iter().map(|l| trim_borders(l)).collect();
+    let above = &shown[..shown.iter().rposition(|l| l.contains(OPENCODE_HINT))?];
+    if let Some(title) = above.iter().rposition(|l| l.starts_with("△ ")) {
+        let mut said = above[title + 1..].iter().filter(|l| !l.is_empty());
+        let action = said.clone().next().map(|l| l.trim_start_matches(|c: char| !c.is_alphabetic()).to_string());
+        return said.find_map(|l| l.strip_prefix("$ ")).map(|c| format!("Run {c}")).or(action);
+    }
+    let first = above.iter().rposition(|l| parsed(l).is_some_and(|c| c.key == "1"))?;
+    let end = above[..first].iter().rposition(|l| !l.is_empty())?;
+    let start = above[..end].iter().rposition(|l| l.is_empty()).map_or(0, |i| i + 1);
+    Some(above[start].to_string())
+}
+
+/// What the agent asks, in one line for its tab: the command it wants to run, else the question.
 pub fn summary(lines: &[String]) -> Option<String> {
+    if let Some(asked) = is_visible(lines).then(|| opencode_asks(lines)).flatten() {
+        return Some(asked);
+    }
     let question = read(lines)?.question?;
     let shown: Vec<&str> = lines.iter().map(|l| trim_borders(l)).collect();
     let asked = shown.iter().rposition(|l| l.starts_with("Would you like to run"));
@@ -186,6 +208,19 @@ mod tests {
         let lines: Vec<String> = screen.lines().map(String::from).collect();
         assert_eq!(summary(&lines).as_deref(), Some("Run touch a.txt"));
         assert_eq!(summary(&["$ ls".to_string(), "› ".to_string()]), None);
+    }
+
+    #[test]
+    fn opencodes_boxes() {
+        let read = |lines: &[&str]| { let lines: Vec<String> = lines.iter().map(|l| l.to_string()).collect(); is_visible(&lines).then(|| summary(&lines)).flatten() };
+        let command = ["  ┃", "  ┃  make a file", "  ┃", "     $ touch notes", "     ▣  Build · Mock", "  ┃", "  ┃  △ Permission required", "  ┃    # Shell command", "  ┃", "  ┃  $ touch notes", "  ┃", "  ┃", "  ┃   Allow once   Allow always   Reject          ctrl+f fullscreen  ⇆ select  enter confirm", "  ┃"];
+        assert_eq!(read(&command).as_deref(), Some("Run touch notes"));
+        let folder = ["     $ touch /private/tmp/x", "     ▣  Build · Mock", "  ┃", "  ┃  △ Permission required", "  ┃    ← Access external directory /private/tmp", "  ┃", "  ┃  Patterns", "  ┃", "  ┃  - /private/tmp/*", "  ┃", "  ┃   Allow once   Allow always   Reject", "  ┃", "  ┃  ctrl+f fullscreen  ⇆ select  enter confirm", "  ┃"];
+        assert_eq!(read(&folder).as_deref(), Some("Access external directory /private/tmp"));
+        let question = ["     ▣  Build · Mock", "  ┃", "  ┃  Tea or coffee?", "  ┃", "  ┃  1. Tea", "  ┃     Green", "  ┃  2. Coffee", "  ┃     Black", "  ┃  3. Type your own answer", "  ┃", "  ┃  ↑↓ select  enter submit  esc dismiss", "  ┃"];
+        assert_eq!(read(&question).as_deref(), Some("Tea or coffee?"));
+        let idle = ["  ┃  △ Permission required", "  ┃  $ touch notes", "     ▣  Build · Mock", "  ┃", "  ┃", "  ┃  Build · Mock Mock", "  ╹▀▀▀▀▀▀▀▀", "   ~/shop                       tab agents  ctrl+p commands"];
+        assert_eq!(read(&idle), None);
     }
 
     #[test]

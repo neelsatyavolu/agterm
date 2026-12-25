@@ -30,6 +30,7 @@ public struct ParsedTitle: Equatable, Sendable {
 /// `[ ! ] Action Required | Fix login bug | folder` against `[ . ]` meanwhile.
 public enum TitleParser {
     private static let idleMarkers: Set<Character> = ["✳"]
+    private static let openCodePrefix = "OC | "
     private static let grokName = "grok"
     private static let grokSuffix = " - grok"
     private static let grokWaiting = "⚠ Action Required"
@@ -51,6 +52,9 @@ public enum TitleParser {
             let rest = trimmed.dropFirst(mark.count).drop { $0 == " " || $0 == "|" }
             return ParsedTitle(topic: String(rest), activity: .waiting)
         }
+
+        // OpenCode: "OC | Fix login bug".
+        if trimmed.hasPrefix(openCodePrefix) { return ParsedTitle(topic: String(trimmed.dropFirst(openCodePrefix.count)), activity: .unknown) }
 
         let activity: TitleActivity
         if idleMarkers.contains(first) {

@@ -35,6 +35,9 @@
 - Fixed: Costs in Teams, Usage and tabs cover Claude Opus 5.6, Claude Sonnet 5.6 and GPT-6.3 Astra, and GPT-5.6 Sol is counted at its current price. Usage already recorded is priced again when prices change.
 - Fixed: Costs count fast mode, US-only Claude requests, Claude's web searches, and the higher price of very long prompts for models agterm learns about between updates.
 - Fixed: Past days in Teams no longer shrink when Claude Code deletes conversations older than 30 days.
+- Fixed: Starting OpenCode, or another agent that doesn't report what it's doing, in a tab you then left could notify you that it had finished.
+- Fixed: The terminal's automatic answers to a program's questions no longer count as you typing, which could make a tab look busy.
+- Fixed: OpenCode tabs say NEEDS YOU, and what for, when OpenCode asks for permission or asks a question.
 - Fixed: A model that got its price after a conversation began stayed unpriced in that conversation.
 - Fixed: On Windows, Codex costs match the Mac's: forked conversations don't count their parent's requests, and requests reported together aren't billed as one long prompt.
 - Fixed: On Windows, a tab's cost includes Claude's workflow agents and counts a request copied into a subagent's conversation once.

@@ -73,4 +73,28 @@ final class InterruptTests: XCTestCase {
         s.lastInput = now.addingTimeInterval(0.1)
         XCTAssertTrue(StatusRules.isWorking(s, now: now.addingTimeInterval(1)))
     }
+
+    /// An agent that doesn't report its state draws its first screen; nothing has finished then.
+    func testAnAgentsFirstScreenIsNotWork() {
+        let start = Date()
+        var s = StatusSignals()
+        s.lastInput = start.addingTimeInterval(-0.8)
+        s.agentStarted = start
+        s.lastOutput = start.addingTimeInterval(3)
+        XCTAssertFalse(StatusRules.isWorking(s, now: start.addingTimeInterval(3)))
+        // Your message is work at once, and so is a prompt from the command line that keeps it busy.
+        s.lastInput = start.addingTimeInterval(2)
+        XCTAssertTrue(StatusRules.isWorking(s, now: start.addingTimeInterval(3)))
+        s.lastInput = start.addingTimeInterval(-0.8)
+        s.lastOutput = start.addingTimeInterval(9)
+        XCTAssertTrue(StatusRules.isWorking(s, now: start.addingTimeInterval(9)))
+    }
+
+    func testTheTerminalsAnswersAreNotTyping() {
+        let replies = ["\u{1B}[?62;22c", "\u{1B}[12;1R", "\u{1B}[?2026;2$y", "\u{1B}[?0u", "\u{1B}[4;600;800t", "\u{1B}[I", "\u{1B}[?997;1n",
+                       "\u{1B}]11;rgb:0e0e/0e0e/0d0d\u{07}", "\u{1B}]11;rgb:0/0/0\u{1B}\\\u{1B}[1;1R", "\u{1B}P>|agterm\u{1B}\\", "\u{1B}_Gi=1;OK\u{1B}\\"]
+        for reply in replies { XCTAssertTrue(StatusRules.isReply(Array(reply.utf8)), reply.debugDescription) }
+        let typed = ["", "a", "\r", "\u{1B}", "\u{1B}[A", "\u{1B}]", "\u{1B}[3~", "\u{1B}[13;2u", "\u{1B}[200~hi\u{1B}[201~", "\u{1B}[1;1Rx", "\u{1B}OP"]
+        for keys in typed { XCTAssertFalse(StatusRules.isReply(Array(keys.utf8)), keys.debugDescription) }
+    }
 }
