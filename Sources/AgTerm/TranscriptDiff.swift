@@ -12,6 +12,8 @@ struct AgentUsage: Equatable {
     var costUSD = 0.0
     /// Some turns couldn't be priced, so `costUSD` is too low.
     var costIncomplete = false
+    /// Whether `added` and `removed` were counted; when not, the tab shows its git diff.
+    var countsLines = true
 
     init(added: Int = 0, removed: Int = 0) {
         self.added = added
@@ -37,7 +39,7 @@ final class TranscriptDiff {
     private var inFlight = Set<String>()
     /// Per transcript: how far it has been read, the parser's state there, and its events.
     /// Agents only append, so each poll reads just the new lines.
-    private var tails: [String: (offset: UInt64, parser: any TranscriptLineParser, events: [UsageEvent], priced: PricedModels)] = [:]
+    private var tails: [String: (offset: UInt64, parser: any TranscriptLineParser, events: [UsageEvent], edits: [String: LineChange], priced: PricedModels)] = [:]
     /// Where each Claude session's transcript was found, so polls don't list ~/.claude/projects.
     private var claudePaths: [String: URL] = [:]
     /// Per transcript: how far it has been scanned for a title, and the scan so far.
@@ -45,6 +47,8 @@ final class TranscriptDiff {
     private var codexTitles: [String: (offset: UInt64, scanner: CodexSessionTitle.Scanner)] = [:]
     /// Per Antigravity conversation: what was read, and its files' stamp then. Used on `queue`.
     private var agyReads: [URL: (stamp: String, usage: AgyUsage)] = [:]
+    /// Used on `queue`.
+    private let records = AgentRecords()
     /// Per session_index.jsonl: its size when read, and the thread names in it.
     private var threadNames: [String: (size: UInt64, names: [String: String])] = [:]
     private let lock = NSLock()
@@ -54,13 +58,15 @@ final class TranscriptDiff {
     func claude(sessionID: String, completion: @escaping (AgentUsage?) -> Void) {
         run(key: "claude:" + sessionID, completion: completion) {
             guard let file = self.claudeFile(sessionID),
-                  let own = self.events(file, parser: { ClaudeTranscript.Parser(sessionID: sessionID, fallbackDir: "", prices: PriceList.current()) }) else { return nil }
-            let helpers = ClaudeTranscript.subagentFiles(of: file).flatMap { child in
-                self.events(child) { ClaudeTranscript.Parser(sessionID: sessionID, fallbackDir: "subagents", prices: PriceList.current()) } ?? []
+                  let own = self.read(file, parser: { ClaudeTranscript.Parser(sessionID: sessionID, fallbackDir: "", prices: PriceList.current()) }) else { return nil }
+            let helpers = ClaudeTranscript.subagentFiles(of: file).compactMap { child in
+                self.read(child) { ClaudeTranscript.Parser(sessionID: sessionID, fallbackDir: "subagents", prices: PriceList.current()) }
             }
-            var usage = AgentUsage(helpers.isEmpty ? own : ClaudeTranscript.reconcile(own + helpers))
+            var usage = AgentUsage(helpers.isEmpty ? own.events : ClaudeTranscript.reconcile(own.events + helpers.flatMap(\.events)))
+            let edits = helpers.reduce(own.edits) { $0.merging($1.edits) { a, _ in a } }.values.reduce(LineChange(), +)
+            (usage.added, usage.removed) = (edits.added, edits.removed)
             // The session's model, not whichever one a subagent ran last.
-            usage.model = AgentUsage(own).model
+            usage.model = AgentUsage(own.events).model
             return usage
         }
     }
@@ -101,6 +107,20 @@ final class TranscriptDiff {
             result.tokens = read.usage.tokens
             (result.costUSD, result.costIncomplete) = (cost.usd, cost.incomplete)
             return (result, read.usage.firstPrompt)
+        }
+    }
+
+    /// OpenCode, Kilo, Pi, Gemini, Kimi and Droid: the conversation this run is in, and its ID.
+    func other(tabID: String, _ target: AgentConversation.Target, completion: @escaping ((id: String, usage: AgentUsage)?) -> Void) {
+        run(key: "other:" + tabID, completion: completion) {
+            guard let (id, tally) = self.records.read(target) else { return nil }
+            let cost = tally.cost(PriceList.current())
+            var result = AgentUsage()
+            result.countsLines = false
+            result.model = tally.model
+            result.tokens = tally.tokens
+            (result.costUSD, result.costIncomplete) = (cost.usd, cost.incomplete)
+            return (id, result)
         }
     }
 
@@ -194,7 +214,9 @@ final class TranscriptDiff {
         }
     }
 
-    private func events(_ file: URL, parser makeParser: () -> any TranscriptLineParser) -> [UsageEvent]? {
+    private func events(_ file: URL, parser: () -> any TranscriptLineParser) -> [UsageEvent]? { read(file, parser: parser)?.events }
+
+    private func read(_ file: URL, parser makeParser: () -> any TranscriptLineParser) -> (events: [UsageEvent], edits: [String: LineChange])? {
         // Not URL.resourceValues: it caches on the URL, and cached URLs are reused.
         guard let size = TranscriptFile.attributes(file.path)?[.size] as? UInt64 else { return nil }
         lock.lock()
@@ -202,17 +224,17 @@ final class TranscriptDiff {
         lock.unlock()
         let prices = PriceList.current()
         if tail?.priced.isOutdated(by: prices) == true { tail = nil }
-        if let hit = tail, hit.offset == size { return hit.events }
+        if let hit = tail, hit.offset == size { return (hit.events, hit.edits) }
         // A shorter file was replaced or rewritten: start over.
-        if tail == nil || size < tail!.offset { tail = (0, makeParser(), [], PricedModels()) }
-        guard var (offset, parser, _, _) = tail,
+        if tail == nil || size < tail!.offset { tail = (0, makeParser(), [], [:], PricedModels()) }
+        guard var (offset, parser, _, _, _) = tail,
               let end = TranscriptFile.read(file.path, from: offset, line: { parser.feed($0) }) else { return nil }
         offset = end
-        let events = parser.events
+        let events = parser.events, edits = parser.edits
         lock.lock()
-        tails[file.path] = (offset, parser, events, PricedModels(events, prices: parser.prices))
+        tails[file.path] = (offset, parser, events, edits, PricedModels(events, prices: parser.prices))
         lock.unlock()
-        return events
+        return (events, edits)
     }
 
     private func claudeFile(_ sessionID: String) -> URL? {

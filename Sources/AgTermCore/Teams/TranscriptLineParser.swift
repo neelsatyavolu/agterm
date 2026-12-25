@@ -9,9 +9,13 @@ public protocol TranscriptLineParser {
     var events: [UsageEvent] { get }
     /// What the events are costed with, from the first line to the last.
     var prices: PriceCatalog { get }
+    /// Lines each tool call changed, when the transcript records them apart from its events.
+    var edits: [String: LineChange] { get }
 }
 
 extension TranscriptLineParser {
+    public var edits: [String: LineChange] { [:] }
+
     /// Feeds every complete line in `chunk` and returns how many bytes that used: up to and
     /// including the last newline. A trailing partial line is left for the next chunk.
     public mutating func feed(chunk: Data) -> Int {

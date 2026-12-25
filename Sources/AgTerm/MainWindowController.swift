@@ -262,10 +262,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
                 }
                 if session.agentUsage != nil { continue }
             }
+            let taken = Set(sessions.filter { $0 !== session }.compactMap(\.agentRecordID))
+            if let target = session.agentRecordTarget(taken: taken) {
+                transcripts.other(tabID: session.tabID, target) { [weak session] read in
+                    if let session, session.agentName == target.agent, session.agentRunningSince == target.since { session.updateAgentRecord(read) }
+                }
+            }
             if let baseline = session.agentBaseline {
                 // On the same schedule as its folder's git status.
                 guard asked.contains(session.cwd) else { continue }
-                git.agentDiff(baseline) { [weak session] diff in session?.updateAgentDiff(diff) }
+                git.agentDiff(baseline, tabID: session.tabID) { [weak session] diff in session?.updateAgentDiff(diff) }
             }
         }
     }

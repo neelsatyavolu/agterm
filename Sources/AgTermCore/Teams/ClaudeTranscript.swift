@@ -31,6 +31,9 @@ public enum ClaudeTranscript {
         var seenToolIDs: Set<String> = []
         // Every event of a file shares one copy of its model and project.
         var strings = StringPool()
+        var claudeEdits = ClaudeEdits()
+
+        public var edits: [String: LineChange] { claudeEdits.changes }
 
         public init(sessionID: String, fallbackDir: String, prices: PriceCatalog = .builtIn) {
             self.sessionID = sessionID
@@ -43,6 +46,8 @@ public enum ClaudeTranscript {
             guard !line.isEmpty, let v = JSONValue.parse(line) else { return }
 
             if let cwd = v["cwd"]?.string, !cwd.isEmpty { cwdSeen = cwd }
+
+            claudeEdits.feed(v)
 
             let results = ClaudeTranscript.toolResults(v)
             if !results.isEmpty {

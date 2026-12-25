@@ -612,6 +612,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         codexRolloutMisses = 0
         codexTurn = nil
         transcriptTitle = nil
+        agentRecordID = nil
         agentBaseline = nil
         agentBaselineRequested = false
         agentDiff = nil
@@ -620,6 +621,20 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
     }
 
     private var agentPid: pid_t = 0
+    /// The conversation `AgentRecords` found this tab in, so no other tab takes it.
+    private(set) var agentRecordID: String?
+
+    /// What to look for in the records of an agent that doesn't say which conversation it's in.
+    func agentRecordTarget(taken: Set<String>) -> AgentConversation.Target? {
+        guard !isCloud, let agentName, AgentRecords.agents.contains(agentName), let since = agentRunningSince else { return nil }
+        return AgentConversation.Target(agent: agentName, cwd: cwd, since: since, argv: foreground?.argv ?? [], title: parsedTitle.topic, taken: taken)
+    }
+
+    func updateAgentRecord(_ read: (id: String, usage: AgentUsage)?) {
+        guard let read else { return }
+        agentRecordID = read.id
+        updateAgentUsage(read.usage)
+    }
 
     var needsTranscriptTitle: Bool {
         switch agentName {
@@ -644,9 +659,10 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
 
     /// Claude Code, Codex and Grok: lines changed, plus the model and spend, from the transcript.
     func updateAgentUsage(_ usage: AgentUsage) {
-        guard usage != agentUsage || agentDiff?.added != usage.added || agentDiff?.removed != usage.removed else { return }
+        let sameLines = !usage.countsLines || (agentDiff?.added == usage.added && agentDiff?.removed == usage.removed)
+        guard usage != agentUsage || !sameLines else { return }
         agentUsage = usage
-        agentDiff = (usage.added, usage.removed)
+        if usage.countsLines { agentDiff = (usage.added, usage.removed) }
         onChange?()
     }
 

@@ -53,8 +53,9 @@ final class GitPoller {
         }
     }
 
-    func agentDiff(_ baseline: AgentBaseline, completion: @escaping ((added: Int, removed: Int)?) -> Void) {
-        let key = "agent:" + baseline.root
+    func agentDiff(_ baseline: AgentBaseline, tabID: String, completion: @escaping ((added: Int, removed: Int)?) -> Void) {
+        // Per tab: two agents in one repository started from different points.
+        let key = "agent:" + tabID
         guard !inFlight.contains(key) else { return }
         inFlight.insert(key)
         queue.async {

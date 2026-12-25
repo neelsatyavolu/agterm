@@ -59,7 +59,7 @@ enum AgyConversations {
 
     /// Steps from `index` on, oldest first; nil when the database can't be read.
     static func steps(_ url: URL, from index: Int = 0) -> [AgyStep]? {
-        query(url, "SELECT idx, step_type, status, step_payload FROM steps WHERE idx >= ? ORDER BY idx", bind: index) { row in
+        query(url, "SELECT idx, step_type, status, step_payload FROM steps WHERE idx >= ? ORDER BY idx", bind: [index]) { row in
             AgyStep(index: Int(sqlite3_column_int64(row, 0)), type: Int(sqlite3_column_int64(row, 1)),
                     status: Int(sqlite3_column_int64(row, 2)), payload: blob(row, 3))
         }
@@ -67,7 +67,7 @@ enum AgyConversations {
 
     /// Model calls from `index` on, oldest first (`AgyUsage`); nil when the database can't be read.
     static func generations(_ url: URL, from index: Int) -> [(index: Int, data: Data)]? {
-        query(url, "SELECT idx, data FROM gen_metadata WHERE idx >= ? ORDER BY idx", bind: index) { row in
+        query(url, "SELECT idx, data FROM gen_metadata WHERE idx >= ? ORDER BY idx", bind: [index]) { row in
             (Int(sqlite3_column_int64(row, 0)), blob(row, 1))
         }
     }
@@ -90,7 +90,8 @@ enum AgyConversations {
         return "file:" + path + (live ? "?mode=ro" : "?immutable=1")
     }
 
-    private static func query<T>(_ url: URL, _ sql: String, bind: Int? = nil, row make: (OpaquePointer?) -> T) -> [T]? {
+    /// `bind`: the statement's parameters, each an `Int` or a `String`.
+    static func query<T>(_ url: URL, _ sql: String, bind: [Any] = [], row make: (OpaquePointer?) -> T) -> [T]? {
         var db: OpaquePointer?
         guard sqlite3_open_v2(uri(url), &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK else {
             sqlite3_close(db)
@@ -101,7 +102,11 @@ enum AgyConversations {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return nil }
         defer { sqlite3_finalize(statement) }
-        if let bind { sqlite3_bind_int64(statement, 1, Int64(bind)) }
+        for (index, value) in bind.enumerated() {
+            if let number = value as? Int { sqlite3_bind_int64(statement, Int32(index + 1), Int64(number)) }
+            // SQLite copies the text (SQLITE_TRANSIENT).
+            if let text = value as? String { sqlite3_bind_text(statement, Int32(index + 1), text, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)) }
+        }
         var rows: [T] = []
         while true {
             let result = sqlite3_step(statement)
