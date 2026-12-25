@@ -54,6 +54,8 @@ pub struct Tab {
     pub need: Option<String>,
     /// The last output the screen was read after, and whether it showed a prompt.
     looked: (Option<Instant>, bool),
+    /// What the screen asks, for an agent that doesn't say (Codex).
+    asked: Option<String>,
     /// Typed once the shell has printed its prompt.
     pub pending_command: Option<String>,
     /// The title it had when saved, until the shell sets one.
@@ -113,6 +115,7 @@ impl Tab {
             hidden_chat: None,
             need: None,
             looked: (None, false),
+            asked: None,
             pending_command: None,
             restored_title: saved.and_then(|s| s.title.clone()),
         })
@@ -183,15 +186,17 @@ impl Tab {
         // still be on its way to the screen when it's first seen.
         let settled = self.term.last_output.is_none_or(|t| now.saturating_duration_since(t) > Duration::from_secs(1));
         if self.agent.is_none() {
-            self.looked = (None, false);
+            (self.looked, self.asked) = ((None, false), None);
         } else if !settled || self.looked.0 != self.term.last_output || self.looked.0.is_none() {
-            self.looked = (self.term.last_output, prompt::is_visible(&self.term.screen_lines()));
+            let lines = self.term.screen_lines();
+            self.looked = (self.term.last_output, prompt::is_visible(&lines));
+            self.asked = prompt::summary(&lines);
         }
         // An agent over SSH can't be seen in this PC's processes, but its reports get here.
         let reports = {
             let program = self.term.program.lock().unwrap();
             let waiting = program.waiting(now);
-            self.need = waiting.and_then(|r| r.message.clone());
+            self.need = waiting.and_then(|r| r.message.clone()).or_else(|| self.asked.clone());
             self.signals.needs_answer = self.looked.1 || waiting.is_some();
             // The session file first: Claude stays busy while its subagents run.
             let busy = self.busy.or_else(|| program.busy());
@@ -321,6 +326,8 @@ pub fn clean_title(title: &str) -> String {
 /// ("Fix login | folder"), which the second line does.
 fn agent_title(title: &str, folder: Option<&str>) -> String {
     let spinner = |c: char| "✳✶✻✽✢·∗".contains(c) || ('\u{2800}'..='\u{28ff}').contains(&c) || ('\u{25d0}'..='\u{25d3}').contains(&c);
+    // Codex blinks this in front while it waits for an answer.
+    let title = ["[ ! ] Action Required | ", "[ . ] Action Required | "].iter().find_map(|m| title.strip_prefix(m)).unwrap_or(title);
     let topic = title.trim_start_matches(|c| spinner(c) || c == ' ');
     let topic = folder.and_then(|f| topic.strip_suffix(f)).and_then(|t| t.strip_suffix(" | ")).unwrap_or(topic);
     if topic.is_empty() { title.into() } else { topic.into() }
@@ -334,6 +341,7 @@ mod tests {
     fn agent_titles_leave_out_what_the_tab_shows() {
         assert_eq!(agent_title("✳ Fix login", Some("shop")), "Fix login");
         assert_eq!(agent_title("⠋ Fix login | shop", Some("shop")), "Fix login");
+        assert_eq!(agent_title("[ . ] Action Required | Fix login | shop", Some("shop")), "Fix login");
         assert_eq!(agent_title("a | b", Some("shop")), "a | b");
         assert_eq!(agent_title("shop", Some("shop")), "shop");
         assert_eq!(agent_title("◐", None), "◐");

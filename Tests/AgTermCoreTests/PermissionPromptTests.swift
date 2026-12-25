@@ -2,6 +2,24 @@ import XCTest
 @testable import AgTermCore
 
 final class PermissionPromptTests: XCTestCase {
+    func testSummaryIsWhatCodexWantsToRun() {
+        let screen = """
+              Would you like to run the following command?
+              Environment: local
+              Reason: Do you approve running touch a.txt?
+              $ touch a.txt
+
+            › 1. Yes, proceed (y)
+              2. No, and tell Codex what to do differently (esc)
+
+              Press enter to confirm or esc to cancel
+            """.components(separatedBy: "\n")
+        XCTAssertEqual(PermissionPrompt.summary(screen), "Run touch a.txt")
+        let edit = ["Would you like to make the following edits?", "› 1. Yes, proceed (y)", "  2. No (esc)", "Press enter to confirm or esc to cancel"]
+        XCTAssertEqual(PermissionPrompt.summary(edit), "Would you like to make the following edits?")
+        XCTAssertNil(PermissionPrompt.summary(["$ ls", "› "]))
+    }
+
     func testClaudePermissionPrompt() {
         let screen = """
             ⏺ Bash(touch made.txt)

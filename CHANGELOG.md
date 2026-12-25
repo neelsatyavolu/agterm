@@ -55,6 +55,7 @@
 - Fixed: Codex no longer shows as done when it has only just started, and its tab title no longer repeats the folder.
 - Fixed: On Windows, tab titles leave out the agent's spinner symbol.
 - Fixed: Moving tabs to or from the cloud no longer hangs at the end when a lot was copied.
+- Fixed: A Codex tab waiting for your approval shows what Codex wants to run, and its title no longer flickers.
 
 ## 1.5.1 — 2026-12-20
 - Fixed: agterm for Windows showed a WSL tab running Claude Code as Codex when Claude had started Codex in the background. A tab now shows the agent in its terminal's foreground, so other computers see it as Claude and can ask it questions.

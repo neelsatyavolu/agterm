@@ -70,17 +70,27 @@ extension SelfTest {
         setbuf(stdout, nil)
         let agents = names.split(separator: ",").map(String.init)
         let dir = ProcessInfo.processInfo.environment["AGTERM_CHAT_LIVE_DIR"] ?? FileManager.default.currentDirectoryPath
-        let commands = ["claude": "command claude --no-chrome --model haiku",
-                        "codex": "codex --disable hooks -c check_for_update_on_startup=false -c model_reasoning_effort=low"]
+        // `AGTERM_STATUS_LIVE_STEPS=1` instead interrupts an answer, leaves a permission question
+        // unanswered, and quits the agent while it works.
+        let steps = ProcessInfo.processInfo.environment["AGTERM_STATUS_LIVE_STEPS"] != nil
+        let commands = ["claude": "command claude --no-chrome --model haiku --permission-mode default",
+                        "codex": "codex --disable hooks -c check_for_update_on_startup=false -c model_reasoning_effort=low"
+                            + (steps ? " -s read-only -a on-request -c approvals_reviewer=user" : "")]
+        let ask = ["agy": "agy --mode accept-edits --settings '{\"toolPermission\":\"request-review\"}'"]
+        let long = "Without using any tools, write 300 numbered lines, each a different animal."
+        let script: [(at: Double, what: String, keys: String?)] = steps
+            ? [(14, long, nil), (23, "interrupt", "\u{1b}"), (28, "Run this exact shell command: touch /private/tmp/agterm-status-check", nil),
+               (43, "refuse", "\u{1b}"), (47, long, nil), (54, "quit", nil)]
+            : [(16, "Reply with exactly: ok", nil)]
         for _ in agents { controller.newTab() }
         controller.toggleTabsOnLeft()
         let tabs = Array(controller.sessions.suffix(agents.count)), start = Date()
         controller.focus(controller.sessions[0].tabID)
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(1.5))
-            for (agent, tab) in zip(agents, tabs) { tab.view.send(txt: "cd '\(dir)' && \(commands[agent] ?? agent)\r") }
-            var last = agents.map { _ in "" }, asked = Set<String>()
-            while Date().timeIntervalSince(start) < 50 {
+            for (agent, tab) in zip(agents, tabs) { tab.view.send(txt: "cd '\(dir)' && \(commands[agent] ?? (steps ? ask[agent] : nil) ?? agent)\r") }
+            var last = agents.map { _ in "" }, next = 0
+            while Date().timeIntervalSince(start) < (steps ? 58 : 50) {
                 for (i, tab) in tabs.enumerated() {
                     let usage = tab.agentUsage.map { "\($0.model ?? "?") \($0.tokens) $\($0.costUSD)" } ?? "-"
                     let now = "\(tab.agentName ?? "-") \(tab.status) need=\(tab.waitingFor ?? "-") title=\(tab.topic) usage=\(usage)"
@@ -88,23 +98,30 @@ extension SelfTest {
                     last[i] = now
                     print(String(format: "live %5.1f", Date().timeIntervalSince(start)), agents[i], now)
                 }
-                for (agent, tab) in zip(agents, tabs) where Date().timeIntervalSince(start) > 16 && !asked.contains(agent) {
-                    asked.insert(agent)
-                    guard let delivery = AgentDelivery(to: tab) else { print("live", agent, "isn't running"); continue }
-                    Task {
-                        let outcome = await delivery.send("Reply with exactly: ok")
-                        print("live", agent, "message:", outcome)
-                        guard outcome != .delivered else { return }
-                        let cursor = tab.view.getTerminal().getCursorLocation()
-                        print("live", agent, "cursor", cursor)
-                        for (i, line) in tab.screenText().components(separatedBy: "\n").enumerated() where !line.isEmpty { print("live", agent, i, line) }
-                    }
+                if next < script.count, Date().timeIntervalSince(start) > script[next].at {
+                    let step = script[next]
+                    next += 1
+                    print("live step:", step.what)
+                    for (agent, tab) in zip(agents, tabs) { liveStep(agent, tab, step.what, keys: step.keys) }
                 }
                 try? await Task.sleep(for: .milliseconds(100))
             }
             if let window = controller.window { snapshot(window, outDir + "/status-live.png") }
             controller.toggleTabsOnLeft()
             exit(0)
+        }
+    }
+
+    @MainActor private static func liveStep(_ agent: String, _ tab: TerminalSession, _ what: String, keys: String?) {
+        if let keys { return tab.view.send(txt: keys) }
+        if what == "quit" { return tab.foregroundGroup.map { _ = killpg($0, SIGTERM) } ?? print("live", agent, "has no process") }
+        guard let delivery = AgentDelivery(to: tab) else { return print("live", agent, "isn't running") }
+        Task { @MainActor in
+            let outcome = await delivery.send(what)
+            print("live", agent, "message:", outcome)
+            guard outcome != .delivered else { return }
+            print("live", agent, "cursor", tab.view.getTerminal().getCursorLocation())
+            for (i, line) in tab.screenText().components(separatedBy: "\n").enumerated() where !line.isEmpty { print("live", agent, i, line) }
         }
     }
 

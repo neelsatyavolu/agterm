@@ -545,6 +545,8 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
             reportedTitle = nil
         }
         updateBusy()
+        // Its question is usually drawn by now, for the notification.
+        if let waiting = signals.program.waiting(now: now), waiting.message == nil { updatePrompt() }
         tick(now: now)
         if shown != (topic, waitingFor) { onChange?() }
     }
@@ -557,8 +559,14 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         onChange?()
     }
 
-    /// What its agent says it needs from you ("Do you prefer tea or coffee?").
-    var waitingFor: String? { status == .waiting ? signals.program.waiting(now: Date())?.message : nil }
+    /// What its agent says it needs from you ("Do you prefer tea or coffee?"), or, from one that
+    /// doesn't say (Codex), what its screen asks.
+    var waitingFor: String? {
+        guard status == .waiting else { return nil }
+        return signals.program.waiting(now: Date())?.message ?? askedOnScreen
+    }
+
+    private var askedOnScreen: String?
 
     /// Its agent is waiting for you to pick an answer, right now.
     var isAsking: Bool { agentName != nil && PermissionPrompt.isVisible(screenText().components(separatedBy: "\n")) }
@@ -568,10 +576,14 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         // Reading the whole screen costs too much to do every second for a tab that hasn't changed.
         guard screenChanged || agentName == nil else { return }
         screenChanged = false
-        let visible = isAsking
-        guard visible != signals.promptVisible else { return }
-        signals.promptVisible = visible
-        tick(now: Date())
+        let lines = agentName == nil ? [] : screenText().components(separatedBy: "\n")
+        let visible = PermissionPrompt.isVisible(lines), shown = waitingFor
+        askedOnScreen = visible ? PermissionPrompt.summary(lines) : nil
+        if visible != signals.promptVisible {
+            signals.promptVisible = visible
+            tick(now: Date())
+        }
+        if shown != waitingFor { onChange?() }
     }
 
     private func updateAgent(_ agent: String?, pid: pid_t) {

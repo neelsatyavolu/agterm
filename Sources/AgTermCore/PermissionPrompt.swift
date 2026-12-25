@@ -38,6 +38,17 @@ public enum PermissionPrompt {
         }
     }
 
+    /// What the agent asks, in one line for its tab: the command Codex wants to run, else the question.
+    public static func summary(_ lines: [String]) -> String? {
+        guard let prompt = read(lines) else { return nil }
+        let shown = lines.map { $0.trimmingCharacters(in: borders) }
+        if let asked = shown.lastIndex(where: { $0.hasPrefix("Would you like to run") }),
+           let command = shown[asked...].first(where: { $0.hasPrefix("$ ") }) {
+            return "Run " + command.dropFirst(2)
+        }
+        return prompt.question
+    }
+
     /// The question and its numbered answers, for the phone to show as buttons. Nil without a prompt.
     public static func read(_ lines: [String]) -> PromptInfo? {
         guard isVisible(lines) else { return nil }

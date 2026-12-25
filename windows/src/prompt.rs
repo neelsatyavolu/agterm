@@ -74,6 +74,15 @@ pub fn is_visible(lines: &[String]) -> bool {
     })
 }
 
+/// What the agent asks, in one line for its tab: the command Codex wants to run, else the question.
+pub fn summary(lines: &[String]) -> Option<String> {
+    let question = read(lines)?.question?;
+    let shown: Vec<&str> = lines.iter().map(|l| trim_borders(l)).collect();
+    let asked = shown.iter().rposition(|l| l.starts_with("Would you like to run"));
+    let command = asked.and_then(|at| shown[at..].iter().find_map(|l| l.strip_prefix("$ ")));
+    Some(command.map_or(question, |c| format!("Run {c}")))
+}
+
 /// One numbered answer. `key` is what to type for it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Choice {
@@ -169,6 +178,14 @@ mod tests {
 
     fn lines(text: &str) -> Vec<String> {
         text.lines().map(String::from).collect()
+    }
+
+    #[test]
+    fn summary_is_what_codex_wants_to_run() {
+        let screen = "Would you like to run the following command?\nReason: Do you approve running touch a.txt?\n$ touch a.txt\n\n› 1. Yes, proceed (y)\n  2. No (esc)\n\nPress enter to confirm or esc to cancel";
+        let lines: Vec<String> = screen.lines().map(String::from).collect();
+        assert_eq!(summary(&lines).as_deref(), Some("Run touch a.txt"));
+        assert_eq!(summary(&["$ ls".to_string(), "› ".to_string()]), None);
     }
 
     #[test]
