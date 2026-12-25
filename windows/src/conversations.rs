@@ -24,7 +24,7 @@ impl Running {
     /// Whether it started a conversation made at `created`. Return starts one, so among tabs in
     /// the same folder it's the one's where Return was pressed last before then.
     pub fn started(&self, created: u64) -> bool {
-        let last = |returns: &[u64]| returns.iter().rev().copied().find(|r| *r <= created + 1).unwrap_or(0);
+        let last = |returns: &[u64]| returns.iter().rev().copied().find(|r| *r <= created).unwrap_or(0);
         let mine = last(&self.returns);
         created + 2 >= self.start && self.rivals.iter().all(|r| last(r) <= mine)
     }
@@ -100,10 +100,17 @@ fn grok_meta(dir: &Path) -> Option<Meta> {
     Some(Meta { id: text("/info/id")?, cwd: text("/info/cwd")?, created: crate::iso::parse(&text("/created_at")?)? as u64 })
 }
 
+const RESUME: [&str; 9] = ["-c", "--continue", "-r", "--resume", "resume", "-s", "-S", "--session", "--fork"];
+
+/// The conversation, or part of its ID, that it was told to go on with.
+pub fn named(running: &Running) -> Option<&str> {
+    let flag = running.argv.iter().skip(1).position(|a| RESUME.contains(&a.as_str()))? + 1;
+    running.argv.get(flag + 1).map(String::as_str).filter(|name| name.len() >= 6 && !name.starts_with('-') && !name.contains(' '))
+}
+
 /// Whether it was started to go on with an earlier conversation.
 pub fn resumed(running: &Running) -> bool {
-    const FLAGS: [&str; 9] = ["-c", "--continue", "-r", "--resume", "resume", "-s", "-S", "--session", "--fork"];
-    running.argv.iter().skip(1).any(|a| FLAGS.contains(&a.as_str()))
+    running.argv.iter().skip(1).any(|a| RESUME.contains(&a.as_str()))
 }
 
 fn first_line(path: &Path) -> Option<Value> {
@@ -180,8 +187,11 @@ impl Finder {
 
     /// `again`: it may be an older conversation this run went on with.
     fn newest(&mut self, paths: impl Iterator<Item = PathBuf>, running: &Running, taken: &HashSet<String>, again: bool, read: fn(&Path) -> Option<Meta>) -> Option<Conversation> {
-        let mut best: Option<(u64, Conversation)> = None;
-        for path in paths.filter(|p| changed_since(p, running.start)) {
+        // One this run started comes first, as `/new` starts one; then the one it was told to go on with.
+        let mut best: Option<((bool, bool, u64), Conversation)> = None;
+        let name = named(running).filter(|_| again);
+        let has_name = |text: &str| name.is_some_and(|n| text.contains(n));
+        for path in paths.filter(|p| changed_since(p, running.start) || has_name(&p.file_name().unwrap_or_default().to_string_lossy())) {
             if !self.known.contains_key(&path) {
                 let meta = read(&path);
                 // Not written yet, or half: look again next time, unless it has had time.
@@ -191,9 +201,10 @@ impl Finder {
                 self.known.insert(path.clone(), meta);
             }
             let Some(Some(meta)) = self.known.get(&path) else { continue };
-            let fits = (running.started(meta.created) || (again && meta.created + 2 < running.start)) && same_folder(&meta.cwd, &running.cwd) && !taken.contains(&meta.id);
-            if fits && best.as_ref().is_none_or(|(created, _)| meta.created > *created) {
-                best = Some((meta.created, Conversation { id: meta.id.clone(), path }));
+            let own = running.started(meta.created);
+            let fits = (own || (again && meta.created + 2 < running.start)) && same_folder(&meta.cwd, &running.cwd) && !taken.contains(&meta.id);
+            if fits && best.as_ref().is_none_or(|(rank, _)| (own, has_name(&meta.id), meta.created) > *rank) {
+                best = Some(((own, has_name(&meta.id), meta.created), Conversation { id: meta.id.clone(), path }));
             }
         }
         best.map(|(_, c)| c)
@@ -262,6 +273,11 @@ mod tests {
         }
         assert_eq!(find("pi", "/r", start + 60, ""), None, "from before this run");
         assert_eq!(find("pi", "/r", start + 60, "--continue").as_deref(), Some("p"));
+        // One it was told to go on with, though a newer one changed and this one hasn't yet.
+        write(".pi/agent/sessions/--r--/y_old-one.jsonl", r#"{"type":"session","id":"old-one","timestamp":"2026-12-22T09:00:10Z","cwd":"/r"}"#);
+        std::fs::File::open(home.path().join(".pi/agent/sessions/--r--/y_old-one.jsonl")).unwrap().set_modified(UNIX_EPOCH).unwrap();
+        let running = Running { argv: ["pi", "--session", "old-one"].map(String::from).into(), cwd: "/r".into(), start: start + 60, ..Running::default() };
+        assert_eq!(Finder::default().find("pi", home.path(), &running, &HashSet::new()).unwrap().id, "old-one");
     }
 
     #[test]
@@ -270,6 +286,7 @@ mod tests {
         assert!(tab(&[100, 120], &[100, 130]).started(120));
         assert!(!tab(&[100, 130], &[100, 120]).started(120));
         assert!(tab(&[100, 130], &[100, 120]).started(130));
+        assert!(tab(&[100, 120], &[100, 121]).started(120), "the other's Return came after");
         assert!(!tab(&[100, 130], &[]).started(90), "from before it ran");
     }
 }

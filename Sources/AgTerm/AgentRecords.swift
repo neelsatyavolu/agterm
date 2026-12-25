@@ -10,6 +10,8 @@ final class AgentRecords {
     static let agents: Set<String> = ["opencode", "kilo", "pi", "gemini", "kimi", "droid"]
 
     private let home: URL
+    /// The folder a conversation's first line names, by file: two folders can share a name on disk.
+    private var folders: [URL: String] = [:]
     private var reads: [String: (tally: AgentTally, offsets: [URL: UInt64], since: Int)] = [:]
 
     init(home: URL = URL(fileURLWithPath: NSHomeDirectory())) { self.home = home }
@@ -28,10 +30,15 @@ final class AgentRecords {
             else { return nil }
             read.tally = AgentTally(droid: text)
         default:
-            for file in conversation.files {
-                let size = TranscriptFile.attributes(file.path)?[.size] as? UInt64 ?? 0, offset = read.offsets[file] ?? 0
-                guard size > offset else { continue }
-                read.offsets[file] = TranscriptFile.read(file.path, from: offset) { read.tally.feed($0, agent: target.agent) }
+            let sizes = conversation.files.map { ($0, TranscriptFile.attributes($0.path)?[.size] as? UInt64) }
+            // One that got shorter was written anew.
+            if sizes.contains(where: { file, size in size.map { $0 < read.offsets[file] ?? 0 } ?? false }) { read = (AgentTally(), [:], 0) }
+            for (file, size) in sizes {
+                let offset = read.offsets[file] ?? 0
+                guard let size, size > offset else { continue }
+                var tally = read.tally
+                guard let end = TranscriptFile.read(file.path, from: offset, line: { tally.feed($0, agent: target.agent) }) else { continue }
+                (read.tally, read.offsets[file]) = (tally, end)
             }
         }
         reads[key] = read
@@ -48,9 +55,9 @@ final class AgentRecords {
             return Self.sessions(data.appendingPathComponent("\(target.agent)/\(target.agent).db"), cwd: cwd)
         case "pi":
             let name = "--" + cwd.drop { $0 == "/" }.map { "/\\:".contains($0) ? "-" : String($0) }.joined() + "--"
-            return files(in: ".pi/agent/sessions/" + name) { $0.pathExtension == "jsonl" }
+            return files(in: ".pi/agent/sessions/" + name) { $0.pathExtension == "jsonl" && isIn(cwd, $0) }
         case "droid":
-            return files(in: ".factory/sessions/" + cwd.replacingOccurrences(of: "/", with: "-")) { $0.pathExtension == "jsonl" }
+            return files(in: ".factory/sessions/" + cwd.replacingOccurrences(of: "/", with: "-")) { $0.pathExtension == "jsonl" && isIn(cwd, $0) }
         case "gemini":
             guard let projects = Self.json(home.appendingPathComponent(".gemini/projects.json"))?["projects"] as? [String: String],
                   let project = projects[cwd] else { return [] }
@@ -68,6 +75,17 @@ final class AgentRecords {
         default:
             return []
         }
+    }
+
+    /// Whether its first line names `cwd`, or no folder at all.
+    private func isIn(_ cwd: String, _ file: URL) -> Bool {
+        if let known = folders[file] { return known == cwd }
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return false }
+        defer { try? handle.close() }
+        guard let start = try? handle.read(upToCount: 65_536), let line = start.split(separator: 0x0A, maxSplits: 1).first,
+              let header = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any], let named = header["cwd"] as? String else { return true }
+        folders[file] = named
+        return named == cwd
     }
 
     private func files(in folder: String, where keep: (URL) -> Bool) -> [AgentConversation] {

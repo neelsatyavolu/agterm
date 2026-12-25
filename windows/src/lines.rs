@@ -103,7 +103,8 @@ impl Lines {
         };
         let change = sum(changes.as_object().into_iter().flat_map(|c| c.values()).map(|file| {
             let diff = file["unified_diff"].as_str().unwrap_or_default();
-            let patch = signs(diff.lines().filter(|l| !l.starts_with("+++") && !l.starts_with("---")));
+            // The file's names come before its first hunk; after that `+++` is a line too.
+            let patch = signs(diff.lines().skip_while(|l| l.starts_with("+++") || l.starts_with("---")));
             match file["type"].as_str() {
                 Some("add") => (count(&file["content"]), 0),
                 Some("delete") if count(&file["content"]) > 0 => (0, count(&file["content"])),
@@ -157,7 +158,7 @@ mod tests {
 
     #[test]
     fn counts_codexs_patches_once() {
-        let changes = json!({"/a": {"type": "update", "unified_diff": "--- a\n+++ b\n@@ -1 +1,2 @@\n-x\n+y\n+z\n"}, "/b": {"type": "add", "content": "1\n2\n3\n"}, "/c": {"type": "delete", "content": "1\n"}});
+        let changes = json!({"/a": {"type": "update", "unified_diff": "--- a\n+++ b\n@@ -1 +1,2 @@\n---x;\n+++y;\n+z\n"}, "/b": {"type": "add", "content": "1\n2\n3\n"}, "/c": {"type": "delete", "content": "1\n"}});
         let mut lines = Lines::default();
         let item = |status: &str, id: &str| json!({"type": "item_completed", "item": {"type": "FileChange", "id": id, "status": status, "changes": changes}});
         [item("completed", "1"), item("completed", "1"), item("failed", "2")].iter().for_each(|p| lines.codex(p));

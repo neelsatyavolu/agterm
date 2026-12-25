@@ -357,7 +357,9 @@ impl Meter {
                 stored.turns = records::antigravity_turns(path)?;
                 let steps = records::antigravity_edits(path, stored.next)?;
                 stored.next = steps.iter().find(|(_, open, _)| *open).or(steps.last()).map_or(stored.next, |(index, open, _)| index + i64::from(!open));
-                stored.edits.extend(steps.into_iter().map(|(index, _, change)| (index, change)).filter(|(_, change)| *change != (0, 0)));
+                for (index, _, change) in steps {
+                    stored.edits.insert(index, change);
+                }
             } else {
                 stored.turns = records::open_code_turns(path, id)?;
             }

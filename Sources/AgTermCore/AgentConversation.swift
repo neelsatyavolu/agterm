@@ -34,9 +34,9 @@ public struct AgentConversation: Equatable, Sendable {
         }
 
         /// Whether a conversation started at `created` is this tab's: Return starts one, so it's the
-        /// tab's where Return was pressed last before then.
+        /// tab's where Return was pressed last before then. Some agents round the time to a millisecond.
         func started(_ created: Date) -> Bool {
-            func last(_ returns: [Date]) -> Date { returns.last { $0 <= created.addingTimeInterval(1) } ?? .distantPast }
+            func last(_ returns: [Date]) -> Date { returns.last { $0 <= created.addingTimeInterval(0.01) } ?? .distantPast }
             let mine = last(returns)
             return rivals.allSatisfy { last($0) <= mine }
         }
@@ -57,6 +57,8 @@ public struct AgentConversation: Equatable, Sendable {
         if flag + 1 < target.argv.count, !target.argv[flag + 1].hasPrefix("-") {
             let name = target.argv[flag + 1]
             if let named = free.first(where: { name.count >= 6 && ($0.id.contains(name) || name.contains($0.id)) }) { return named }
+            // OpenCode's IDs can't be mistaken for anything else, so the newest one isn't it.
+            if name.hasPrefix("ses_") { return nil }
         }
         return free.first { $0.changed >= start }
     }

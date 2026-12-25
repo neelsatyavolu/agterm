@@ -1044,6 +1044,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         commandPalette.refreshAppearance()
         sessions.forEach { $0.applyAppearance() }
         applyChatAppearance()
+        // Some logos follow the theme.
+        if focusedSession != nil { render() }
         window.invalidateShadow()
     }
 

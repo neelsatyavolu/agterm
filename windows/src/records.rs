@@ -2,7 +2,7 @@
 //! model, tokens and cost, the same as the Mac app's `AgentRecords`, `AgentTally` and `AgyUsage`.
 //! SQLite can't follow a WSL distribution's while its agent writes, so those are read from a copy.
 
-use crate::conversations::{resumed, same_folder, Conversation, Running};
+use crate::conversations::{named, resumed, same_folder, Conversation, Running};
 use crate::lines::{self, Change};
 use crate::usage::{count, stamp, Stamp, Turn};
 use rusqlite::{Connection, OpenFlags, Row};
@@ -17,7 +17,11 @@ const LARGEST_COPY: u64 = 256 * 1024 * 1024;
 
 const COPY_NAME: &str = "agterm-records-";
 
+type About = (Option<u64>, Vec<u8>);
+
 thread_local! {
+    /// Antigravity's conversations.
+    static ABOUT: RefCell<HashMap<PathBuf, About>> = RefCell::default();
     /// The latest copy of each WSL database, and its original's stamp then. One thread reads them.
     static COPIES: RefCell<Option<HashMap<PathBuf, (Stamp, tempfile::TempDir)>>> = const { RefCell::new(None) };
 }
@@ -108,13 +112,14 @@ pub fn database(agent: &str, home: &Path) -> PathBuf {
 /// The conversation named on the command line, or the newest this run started in its folder.
 pub fn open_code(agent: &str, home: &Path, running: &Running, taken: &HashSet<String>) -> Option<Conversation> {
     let path = database(agent, home);
-    let sql = "SELECT id, directory, time_created, time_updated FROM session WHERE parent_id IS NULL AND time_updated >= ?1 ORDER BY time_updated DESC LIMIT 200";
+    let sql = "SELECT id, directory, time_created, time_updated FROM session WHERE parent_id IS NULL AND (time_updated >= ?1 OR id = ?2) ORDER BY time_updated DESC LIMIT 200";
     let start = running.start.saturating_sub(2) as i64 * 1000;
-    let all = rows(&open(&path)?, sql, [start], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))?;
+    let name = named(running).unwrap_or_default();
+    let all = rows(&open(&path)?, sql, (start, name), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))?;
     let mine: Vec<_> = all.into_iter().filter(|(id, folder, _)| same_folder(folder, &running.cwd) && !taken.contains(id)).collect();
     let own = mine.iter().filter(|(_, _, created)| *created >= start && running.started((*created / 1000) as u64)).max_by_key(|(_, _, created)| *created);
-    let named = mine.iter().find(|(id, _, _)| running.argv.iter().any(|a| a == id));
-    let latest = mine.first().filter(|_| resumed(running));
+    let named = mine.iter().find(|(id, _, _)| id == name);
+    let latest = mine.first().filter(|_| resumed(running) && !name.starts_with("ses_"));
     own.or(named).or(latest).map(|(id, _, _)| Conversation { id: id.clone(), path })
 }
 
@@ -155,12 +160,25 @@ pub fn antigravity(home: &Path, running: &Running, taken: &HashSet<String>) -> O
             return None;
         }
         // Linux's files don't say when they were made, but the first step does.
-        let created = if in_wsl(&path) { first_step(&path)? } else { meta.created().ok()?.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()) };
+        let created = if in_wsl(&path) { about(&path)?.0? } else { meta.created().ok()?.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()) };
         let fits = if created < running.start.saturating_sub(2) { again } else { running.started(created) };
         fits.then_some((changed, id, path))
     }).collect();
     files.sort_by_key(|(changed, _, _)| std::cmp::Reverse(*changed));
-    files.into_iter().find(|(_, _, path)| is_in(path, &running.cwd)).map(|(_, id, path)| Conversation { id, path })
+    files.into_iter().find(|(_, _, path)| about(path).is_some_and(|(_, blob)| is_in(&blob, &running.cwd))).map(|(_, id, path)| Conversation { id, path })
+}
+
+/// When a conversation started and what it says about its folder. Neither changes, so it's read once.
+fn about(database: &Path) -> Option<About> {
+    if let Some(known) = ABOUT.with_borrow(|all| all.get(database).cloned()) {
+        return Some(known);
+    }
+    let blob = rows(&open(database)?, "SELECT data FROM trajectory_metadata_blob LIMIT 1", [], |r| r.get::<_, Vec<u8>>(0))?.into_iter().next()?;
+    let known = (first_step(database), blob);
+    if known.0.is_some() {
+        ABOUT.with_borrow_mut(|all| all.insert(database.into(), known.clone()));
+    }
+    Some(known)
 }
 
 /// Seconds since the epoch.
@@ -170,10 +188,8 @@ fn first_step(database: &Path) -> Option<u64> {
 }
 
 /// Its metadata names the folder as a `file://` URL.
-fn is_in(database: &Path, cwd: &str) -> bool {
-    let blob = open(database).and_then(|db| rows(&db, "SELECT data FROM trajectory_metadata_blob LIMIT 1", [], |r| r.get::<_, Vec<u8>>(0))).and_then(|r| r.into_iter().next());
-    let Some(blob) = blob else { return false };
-    let text = String::from_utf8_lossy(&blob);
+fn is_in(blob: &[u8], cwd: &str) -> bool {
+    let text = String::from_utf8_lossy(blob);
     text.split("file://").skip(1).any(|rest| {
         // Up to the next field, which starts with a control byte, or 0x7A (z) for field 15.
         let url: String = rest.chars().take_while(|c| *c >= ' ' && *c != '\u{fffd}').collect();
@@ -314,6 +330,9 @@ mod tests {
         let found = open_code("opencode", home.path(), &running(&["opencode"], "/r", 400), &none).unwrap();
         assert_eq!(found.id, "a");
         assert_eq!(open_code("opencode", home.path(), &running(&["opencode"], "/r", 400), &HashSet::from(["a".into()])), None);
+        assert_eq!(open_code("opencode", home.path(), &running(&["opencode", "-s", "ses_quiet"], "/r", 800), &none), None);
+        db.execute("INSERT INTO session VALUES ('ses_quiet', NULL, '/r', 1000, 2000)", []).unwrap();
+        assert_eq!(open_code("opencode", home.path(), &running(&["opencode", "-s", "ses_quiet"], "/r", 800), &none).unwrap().id, "ses_quiet");
         assert_eq!(open_code("opencode", home.path(), &running(&["opencode", "-c"], "/r", 800), &none).unwrap().id, "old");
         let turns = open_code_turns(&found.path, "a").unwrap();
         assert_eq!(turns.iter().map(|t| (t.counts[0], t.counts[1], t.usd)).collect::<Vec<_>>(), [(100, 10, Some(0.5)), (1000, 300, None)]);
