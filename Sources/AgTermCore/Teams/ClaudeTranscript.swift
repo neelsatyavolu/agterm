@@ -19,7 +19,7 @@ public enum ClaudeTranscript {
     public struct Parser: TranscriptLineParser {
         let sessionID: String
         let fallbackDir: String
-        let prices: PriceCatalog
+        public let prices: PriceCatalog
         var out: [UsageEvent] = []
         var cwdSeen: String?
         // Tool results arrive on the user line after the assistant message that

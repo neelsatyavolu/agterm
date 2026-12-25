@@ -7,6 +7,8 @@ public protocol TranscriptLineParser {
     mutating func feed(_ line: String)
     /// The usage events so far, as a whole-file parse of the lines fed would return them.
     var events: [UsageEvent] { get }
+    /// What the events are costed with, from the first line to the last.
+    var prices: PriceCatalog { get }
 }
 
 extension TranscriptLineParser {
@@ -39,6 +41,8 @@ extension CodexTranscript {
             guard !line.isEmpty, let v = JSONValue.parse(line) else { return }
             rollout.consume(v)
         }
+
+        public var prices: PriceCatalog { rollout.prices }
 
         public var events: [UsageEvent] {
             var copy = rollout

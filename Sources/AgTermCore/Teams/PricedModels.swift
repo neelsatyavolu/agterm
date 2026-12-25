@@ -5,6 +5,10 @@ public struct PricedModels: Equatable, Sendable {
 
     public init() {}
 
+    /// What a parser has read so far. A model that came up after a price list its parser doesn't
+    /// have is outdated at once, and so read again with that list.
+    public init(_ parser: any TranscriptLineParser) { self.init(parser.events, prices: parser.prices) }
+
     public init(_ events: [UsageEvent], prices: PriceCatalog) {
         for model in Set(events.map(\.model)) { signatures[model] = prices.signature(model: model) ?? "" }
     }

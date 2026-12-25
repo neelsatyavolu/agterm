@@ -1,6 +1,7 @@
 //! What a tab's agent has used: the tokens and cost in its conversation file, read as it grows.
 
 use crate::prices::{self, Service};
+use crate::codex_usage::{Added, Counter};
 use crate::context;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -69,7 +70,7 @@ pub struct Log {
     pub turns: Vec<Turn>,
 }
 
-fn count(value: &Value, key: &str) -> u64 {
+pub(crate) fn count(value: &Value, key: &str) -> u64 {
     value.get(key).and_then(Value::as_u64).unwrap_or(0)
 }
 
@@ -81,18 +82,18 @@ struct Reader {
     usage: Usage,
     /// Claude: a reply is written several times as it streams; its last usage counts.
     replies: HashMap<String, Turn>,
-    /// Codex's turns, each priced once in `usage`.
+    /// Codex's requests; `counter` says which count.
     turns: Vec<Turn>,
+    counter: Counter,
     folder: Option<String>,
-    /// Codex: the conversation's running total, and the speed it's set to.
-    total: [u64; 4],
+    /// Codex: the speed it's set to.
     service: Service,
 }
 
 impl Reader {
     fn follow(&mut self, agent: &str, path: &Path) -> Option<()> {
         match agent {
-            "codex" => self.read(path, Reader::codex, &[b"token_count", b"turn_context", b"session_meta", b"thread_settings"]),
+            "codex" => self.read(path, Reader::codex, &[b"token_count", b"token_usage_record", b"turn_context", b"session_meta", b"thread_settings"]),
             _ => self.read(path, Reader::claude, &[b"\"usage\""]),
         }
     }
@@ -162,12 +163,21 @@ impl Reader {
     fn codex(&mut self, line: &Value) {
         let payload = &line["payload"];
         self.find_folder(&payload["cwd"]);
+        if line["type"] == "session_meta" {
+            self.counter.header(payload);
+        }
         if line["type"] == "turn_context" {
+            self.counter.turn(payload);
             self.usage.model = payload["model"].as_str().map(String::from).or(self.usage.model.take());
         }
         if payload["thread_settings"].is_object() {
             let tier = payload["thread_settings"]["service_tier"].as_str().unwrap_or("default");
             self.service = Service { fast: matches!(tier, "fast" | "priority"), unknown: !matches!(tier, "" | "default" | "auto" | "standard" | "fast" | "priority"), ..Service::default() };
+        }
+        let at = line["timestamp"].as_str().and_then(crate::iso::parse).unwrap_or(0);
+        if line["type"] == "token_usage_record" {
+            let added = self.counter.record(payload, at);
+            return self.codex_request(added, at);
         }
         if payload["type"] != "token_count" {
             return;
@@ -179,24 +189,19 @@ impl Reader {
         if let (1.., Some(window)) = (sent, payload["info"]["model_context_window"].as_u64()) {
             self.usage.context = Some((sent, window));
         }
-        let counts = |v: &Value| [count(v, "input_tokens"), count(v, "output_tokens"), count(v, "cached_input_tokens").max(count(v, "cache_read_input_tokens")), count(v, "cache_write_input_tokens")];
-        let total = counts(&payload["info"]["total_token_usage"]);
-        if total == self.total || total[0] + total[1] == 0 {
-            return;
-        }
-        // The total starts over when Codex compacts or resumes: then the last turn is what's new.
-        let grew = total.iter().zip(self.total).all(|(now, before)| *now >= before);
-        let new = if grew { std::array::from_fn(|i| total[i] - self.total[i]) } else { counts(&payload["info"]["last_token_usage"]) };
-        self.total = total;
-        let [input, output, cached, write] = new;
+        let added = self.counter.total(line, at);
+        self.codex_request(added, at);
+    }
+
+    fn codex_request(&mut self, added: Option<Added>, at: i64) {
+        let Some(added) = added else { return };
+        self.counter.keep(&added);
+        let [input, output, cached, write] = added.counts;
         let cached = cached.min(input);
         let write = write.min(input - cached);
-        let model = self.usage.model.clone().unwrap_or_default();
-        let at = line["timestamp"].as_str().and_then(crate::iso::parse).unwrap_or(0);
-        let id = format!("{at} {total:?}");
-        let turn = Turn { id, at, model, counts: [input - cached - write, output, cached, write, 0], service: self.service };
-        self.usage.add(&turn);
-        self.turns.push(turn);
+        // Several requests at once can't be told from one long prompt, which costs more.
+        let service = Service { unknown: self.service.unknown || !added.one_request, ..self.service };
+        self.turns.push(Turn { id: added.id, at, model: self.usage.model.clone().unwrap_or_default(), counts: [input - cached - write, output, cached, write, 0], service });
     }
 }
 
@@ -273,6 +278,8 @@ impl Meter {
         }
         let mut usage = usage?;
         replies.values().for_each(|turn| usage.add(turn));
+        // Priced each time, as a new price list can arrive while the tab is open.
+        files.iter().filter_map(|f| self.readers.get(f)).flat_map(|r| r.counter.billed(&r.turns)).for_each(|turn| usage.add(turn));
         Some(usage)
     }
 
@@ -280,7 +287,7 @@ impl Meter {
     pub fn log(&mut self, agent: &str, file: &Path) -> Option<Log> {
         let reader = self.readers.entry(file.into()).or_default();
         reader.follow(agent, file)?;
-        let turns = reader.replies.values().chain(&reader.turns).cloned().collect();
+        let turns = reader.replies.values().chain(reader.counter.billed(&reader.turns)).cloned().collect();
         Some(Log { folder: reader.folder.clone(), turns })
     }
 

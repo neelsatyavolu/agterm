@@ -69,9 +69,8 @@ final class InterruptTests: XCTestCase {
         XCTAssertFalse(StatusRules.isWorking(s, now: now))
         s.lastOutput = now.addingTimeInterval(0.8)
         XCTAssertFalse(StatusRules.isWorking(s, now: now.addingTimeInterval(1)))
-        // What you run next is.
-        s.lastInput = now.addingTimeInterval(2)
-        s.lastOutput = now.addingTimeInterval(5)
-        XCTAssertTrue(StatusRules.isWorking(s, now: now.addingTimeInterval(5)))
+        // What you run next is, however soon.
+        s.lastInput = now.addingTimeInterval(0.1)
+        XCTAssertTrue(StatusRules.isWorking(s, now: now.addingTimeInterval(1)))
     }
 }

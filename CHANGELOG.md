@@ -35,6 +35,8 @@
 - Fixed: Costs in Teams, Usage and tabs cover Claude Opus 5.6, Claude Sonnet 5.6 and GPT-6.3 Astra, and GPT-5.6 Sol is counted at its current price. Usage already recorded is priced again when prices change.
 - Fixed: Costs count fast mode, US-only Claude requests, Claude's web searches, and the higher price of very long prompts for models agterm learns about between updates.
 - Fixed: Past days in Teams no longer shrink when Claude Code deletes conversations older than 30 days.
+- Fixed: A model that got its price after a conversation began stayed unpriced in that conversation.
+- Fixed: On Windows, Codex costs match the Mac's: forked conversations don't count their parent's requests, and requests reported together aren't billed as one long prompt.
 - Fixed: On Windows, a tab's cost includes Claude's workflow agents and counts a request copied into a subagent's conversation once.
 - Added: Claude Code, Codex, Grok and Antigravity tell agterm themselves when they're working, finished or waiting for you, so tab status is quicker and no longer guessed from their screens. It works over ssh too.
 - Added: A tab that needs you shows the agent's question in the sidebar (on Windows, in the tab) and in the notification.

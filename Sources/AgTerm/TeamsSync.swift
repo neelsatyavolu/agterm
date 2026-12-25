@@ -98,7 +98,7 @@ final class TeamsSync {
                     guard let end = TranscriptFile.read(file.path, from: tail.offset, line: { tail.parser.feed($0) }) else { return }
                     tail.offset = end
                     tail.events = tail.parser.events
-                    tail.priced = PricedModels(tail.events, prices: prices)
+                    tail.priced = PricedModels(tail.events, prices: tail.parser.prices)
                 }
                 next.tails[file.path] = tail
                 events += tail.events
@@ -348,7 +348,7 @@ enum PriceList {
         lock.lock()
         defer { lock.unlock() }
         if let built, built.dates == dates, Date().timeIntervalSince(built.at) < 3600 { return built.catalog }
-        var catalog = (try? Data(contentsOf: sources[0].cache)).flatMap { try? PriceCatalog(openRouterJSON: $0) } ?? .builtIn
+        var catalog = (try? Data(contentsOf: sources[0].cache)).flatMap { try? PriceCatalog(openRouterJSON: $0, fetchedAt: dates[0] ?? .distantPast) } ?? .builtIn
         if let data = try? Data(contentsOf: sources[1].cache), let withList = try? catalog.adding(priceList: data) { catalog = withList }
         built = (catalog, dates, Date())
         return catalog

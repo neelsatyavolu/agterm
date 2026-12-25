@@ -351,6 +351,30 @@ final class TeamsPricingTests: XCTestCase {
         XCTAssertNotEqual(updated.listDigest, PriceCatalog.builtIn.listDigest)
     }
 
+    /// The parser keeps the price list it started with, so a model that comes up later is only
+    /// priced by reading the conversation again.
+    func testAModelTheParsersPricesLackIsOutdated() throws {
+        func reply(_ id: String, _ model: String) -> String {
+            #"{"type":"assistant","timestamp":"2026-12-25T08:00:00Z","requestId":"\#(id)","message":{"id":"\#(id)","model":"\#(model)","usage":{"input_tokens":1000000,"output_tokens":0}}}"#
+        }
+        let row = #"{"version":1,"models":[{"ids":["claude-opus-9"],"input":3,"output":2,"cacheRead":0.1,"cacheWrite":1}]}"#
+        let updated = try PriceCatalog.builtIn.adding(priceList: Data(row.utf8))
+        var parser = ClaudeTranscript.Parser(sessionID: "s", fallbackDir: "")
+        parser.feed(reply("a", "claude-opus-5-6"))
+        XCTAssertFalse(PricedModels(parser).isOutdated(by: updated))
+        parser.feed(reply("b", "claude-opus-9"))
+        XCTAssertTrue(PricedModels(parser).isOutdated(by: updated))
+        var again = ClaudeTranscript.Parser(sessionID: "s", fallbackDir: "", prices: updated)
+        again.feed(reply("b", "claude-opus-9"))
+        XCTAssertFalse(PricedModels(again).isOutdated(by: updated))
+        XCTAssertEqual(again.events.first?.costUSD ?? 0, 3, accuracy: 1e-9)
+    }
+
+    func testClaudeHourWritesArePricedWithoutAnOrdinaryWriteRate() throws {
+        let prices = try fixture(#"[{"id":"anthropic/claude-opus-9.1","pricing":{"prompt":"0.000004","completion":"0.00002"}}]"#)
+        XCTAssertEqual(cost("claude-opus-9-1", TokenCostSpec(cacheWrite1h: 1_000_000), prices), 8, accuracy: 1e-9)
+    }
+
     func testStaleAndFutureCatalogsAreUnavailable() throws {
         let json = #"[{"id":"a/model","pricing":{"prompt":"0.000001","completion":"0.000002"}}]"#
         XCTAssertNotNil(try fixture(json).catalogPrice(for: "model"))

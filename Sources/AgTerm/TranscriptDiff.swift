@@ -210,7 +210,7 @@ final class TranscriptDiff {
         offset = end
         let events = parser.events
         lock.lock()
-        tails[file.path] = (offset, parser, events, PricedModels(events, prices: prices))
+        tails[file.path] = (offset, parser, events, PricedModels(events, prices: parser.prices))
         lock.unlock()
         return events
     }

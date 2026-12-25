@@ -118,7 +118,7 @@ public enum StatusRules {
         case .unknown:
             guard let out = s.lastOutput, now.timeIntervalSince(out) < outputWindow else { return false }
             if let interrupt = s.lastInterrupt, interrupt >= out.addingTimeInterval(-echoWindow) { return false }
-            if let ended = s.agentEnded, out <= ended.addingTimeInterval(endWindow) { return false }
+            if let ended = s.agentEnded, out <= ended.addingTimeInterval(endWindow), (s.lastInput ?? .distantPast) <= ended { return false }
             // No keystroke yet means this is shell startup noise, not work you asked for.
             guard let input = s.lastInput else { return false }
             if let resize = s.lastResize, (0...echoWindow).contains(out.timeIntervalSince(resize)) { return false }

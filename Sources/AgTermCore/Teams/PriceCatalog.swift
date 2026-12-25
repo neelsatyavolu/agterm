@@ -161,7 +161,7 @@ public struct PriceCatalog: Sendable {
             guard let fast = PriceTable.fastMultiplier(model: name) else { return .failure(.fastPrice) }
             multiplier *= fast
         }
-        let hourWrite = isClaude && r.cacheWrite > 0 ? r.input * 2 : r.cacheWrite
+        let hourWrite = isClaude ? r.input * 2 : r.cacheWrite
         let parts: [(Int, Double)] = [(spec.pureInput, r.input), (spec.pureOutput, r.output), (spec.cacheRead, r.cacheRead),
                                       (spec.cacheWrite, r.cacheWrite), (spec.cacheWrite1h, hourWrite)]
         let tokens = parts.reduce(0) { $0 + Double(max($1.0, 0)) / 1_000_000 * $1.1 }

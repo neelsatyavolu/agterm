@@ -21,6 +21,7 @@ final class UsageScanner {
     /// file changes it's read again from the start.
     private struct CachedEvents: TranscriptLineParser {
         let events: [UsageEvent]
+        let prices: PriceCatalog
         mutating func feed(_ line: String) {}
     }
 
@@ -136,7 +137,7 @@ final class UsageScanner {
     private static func loadDiskCache(prices: PriceCatalog) -> [String: Entry] {
         guard let data = try? Data(contentsOf: cacheURL) else { return [:] }
         return UsageCache.decode(data, version: cacheVersion(prices)).mapValues {
-            Entry(parser: CachedEvents(events: $0.events), offset: 0, modified: Date(timeIntervalSinceReferenceDate: $0.modified),
+            Entry(parser: CachedEvents(events: $0.events, prices: prices), offset: 0, modified: Date(timeIntervalSinceReferenceDate: $0.modified),
                   priced: PricedModels($0.events, prices: prices))
         }
     }
@@ -154,8 +155,10 @@ final class UsageScanner {
     private static func saveDiskCache(_ entries: [String: Entry]) {
         // Seconds since 2001, Date's own reference: they come back as the same Date, so an
         // unchanged transcript compares equal. (Via 1970 about half of them don't.)
-        let files = entries.mapValues { UsageCache.File(modified: $0.modified.timeIntervalSinceReferenceDate, events: $0.parser.events) }
-        guard let data = UsageCache.encode(files, version: cacheVersion(PriceList.current())) else { return }
+        // Those costed with older prices are left out, to be read again.
+        let prices = PriceList.current()
+        let files = entries.filter { !$0.value.priced.isOutdated(by: prices) }.mapValues { UsageCache.File(modified: $0.modified.timeIntervalSinceReferenceDate, events: $0.parser.events) }
+        guard let data = UsageCache.encode(files, version: cacheVersion(prices)) else { return }
         do {
             try FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: cacheURL, options: .atomic)
@@ -197,7 +200,7 @@ final class UsageScanner {
         }
         // A failed read keeps the old date, so the next scan tries the rest of the file again.
         if complete { entry.modified = job.found.modified }
-        entry.priced = PricedModels(entry.parser.events, prices: prices)
+        entry.priced = PricedModels(entry.parser)
         return entry
     }
 
