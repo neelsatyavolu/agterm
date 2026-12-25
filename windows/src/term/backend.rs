@@ -2,6 +2,7 @@
 //! helper, plus what the app watches (title, output times, exit, the shell's pid).
 
 use alacritty_terminal::event::{Event, EventListener};
+use crate::program::{self, ProgramStatus, Scanner};
 use crate::sessions::client::{self, FromShell, Link};
 use crate::sessions::{Shell, Size};
 use alacritty_terminal::grid::{Dimensions, Scroll};
@@ -44,6 +45,8 @@ pub struct Terminal {
     /// The shell was already running: this window came back to it.
     pub resumed: bool,
     pub title: Option<String>,
+    /// What the program says it's doing (OSC 7501).
+    pub program: Arc<Mutex<ProgramStatus>>,
     pub exited: bool,
     pub last_output: Option<Instant>,
     /// When you (or a peer's message) last typed into it, and when it was last resized: output
@@ -68,8 +71,10 @@ impl Terminal {
         let config = Config { scrolling_history: SCROLLBACK, ..Config::default() };
         let term = Arc::new(FairMutex::new(Term::new(config, &TermSize::new(cols, lines), proxy.clone())));
         let shown = term.clone();
-        std::thread::spawn(move || show_output(&shown, &proxy, &from_shell));
-        Ok(Terminal { term, pid: link.pid, resumed: link.existing, link, events: rx, title: None, exited: false, last_output: None, last_input: Arc::default(), held: Arc::default(), last_resize: None, cols, lines, cell })
+        let program = Arc::new(Mutex::new(ProgramStatus::default()));
+        let said = program.clone();
+        std::thread::spawn(move || show_output(&shown, &proxy, &from_shell, &said));
+        Ok(Terminal { term, pid: link.pid, resumed: link.existing, link, events: rx, title: None, program, exited: false, last_output: None, last_input: Arc::default(), held: Arc::default(), last_resize: None, cols, lines, cell })
     }
 
     /// Writes bytes to the program, as if typed.
@@ -251,13 +256,22 @@ fn live_screen(term: &Term<Proxy>) -> crate::draft::Screen {
 }
 
 /// Draws the shell's output into the terminal until it ends.
-fn show_output(term: &FairMutex<Term<Proxy>>, proxy: &Proxy, from_shell: &Receiver<FromShell>) {
+fn show_output(term: &FairMutex<Term<Proxy>>, proxy: &Proxy, from_shell: &Receiver<FromShell>, program: &Mutex<ProgramStatus>) {
+    let mut reports = Scanner::default();
     let mut parser: Processor<StdSyncHandler> = Processor::new();
     loop {
         // Programs can hold their output back while they draw; not past the parser's deadline.
         let deadline = parser.sync_timeout().sync_timeout();
         match client::next(from_shell, deadline) {
-            Ok(Some(FromShell::Output(bytes))) => parser.advance(&mut *term.lock(), &bytes),
+            Ok(Some(FromShell::Output(bytes))) => {
+                parser.advance(&mut *term.lock(), &bytes);
+                // The helper answers whether agterm supports them.
+                reports.feed(&bytes, |body| {
+                    if !program::is_query(body) {
+                        program.lock().unwrap().apply(body, Instant::now());
+                    }
+                });
+            }
             Ok(None) => parser.stop_sync(&mut *term.lock()),
             Ok(Some(FromShell::Exited)) | Err(_) => return proxy.send_event(Event::Exit),
         }

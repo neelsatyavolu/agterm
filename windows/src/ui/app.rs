@@ -177,7 +177,7 @@ impl App {
             let before = tab.status;
             tab.refresh(found.get(&tab.id), seen, now);
             if tab.status != before && !seen {
-                news.push((tab.id.clone(), tab.title(), tab.folder(), tab.status));
+                news.push((tab.id.clone(), tab.title(), tab.folder(), tab.status, tab.need.clone()));
             }
         }
         let busy = self.settings.keep_awake && self.tabs.iter().any(|t| t.agent.is_some() && t.status == Status::Working);
@@ -185,8 +185,8 @@ impl App {
             self.awake = busy;
             crate::awake::set(busy);
         }
-        for (id, title, folder, status) in news {
-            self.tell(&id, &title, folder, status);
+        for (id, title, folder, status, need) in news {
+            self.tell(&id, &title, folder, status, need);
         }
         *self.services.facts.watch.lock().unwrap() = self.tabs.iter().map(|t| facts::Watch {
             tab_id: t.id.clone(), agent: t.agent, cwd: t.cwd.clone(), distro: t.profile.wsl_distro().map(String::from),
@@ -202,16 +202,16 @@ impl App {
     }
 
     /// A notification for an agent that finished or needs you in a tab you aren't looking at.
-    fn tell(&mut self, id: &str, title: &str, folder: Option<String>, status: Status) {
+    fn tell(&mut self, id: &str, title: &str, folder: Option<String>, status: Status, need: Option<String>) {
         let what = match status {
-            Status::NeedsYou if self.settings.notify_attention => "Needs your attention",
-            Status::Done if self.settings.notify_complete => "Finished",
+            Status::NeedsYou if self.settings.notify_attention => need.map_or("Needs your attention".into(), |n| format!("Needs you: {}", n.chars().take(200).collect::<String>())),
+            Status::Done if self.settings.notify_complete => "Finished".to_string(),
             _ => return,
         };
         if self.selftest.is_some() {
             return;
         }
-        let body = folder.map(|f| format!("{what} · {f}")).unwrap_or_else(|| what.into());
+        let body = folder.map(|f| format!("{what} · {f}")).unwrap_or(what);
         if let Err(e) = self.services.notifier.show(title, &body, id, self.settings.notify_sound) {
             eprintln!("agterm: {e}");
         }

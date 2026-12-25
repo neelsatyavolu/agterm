@@ -204,6 +204,25 @@ mod tests {
         link.end();
     }
 
+    /// Programs only report changes, so a window that connects later is told what they last said;
+    /// the helper answers when they ask whether agterm supports it.
+    #[cfg(unix)]
+    #[test]
+    fn a_window_hears_what_a_program_said_before_it_came() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = dir.path().join("s.sock").to_string_lossy().into_owned();
+        let _server = Server::start(&name).unwrap();
+        let script = r"stty raw -echo min 20; printf '\033]7501;?\033\\'; dd bs=200 count=1 2>/dev/null | tr '\033' '^' ; printf '\033]7501;state=blocked:kind=question\007ASKED'; sleep 20";
+        let shell = Shell { program: "/bin/sh".into(), args: vec!["-c".into(), script.into()], env: std::env::vars().collect(), ..Shell::default() };
+        let size = Size { cols: 90, lines: 20, width: 8, height: 16 };
+        let (first, from) = Link::open(name.clone(), "t", shell.clone(), size.clone()).unwrap();
+        assert!(text(&from, "ASKED").contains("^]7501;?:states=idle"));
+        drop((first, from));
+        let (again, from) = Link::open(name, "t", shell, size).unwrap();
+        text(&from, "]7501;state=blocked:kind=question");
+        again.end();
+    }
+
     #[test]
     fn a_shell_outlives_its_window() {
         let dir = tempfile::tempdir().unwrap();

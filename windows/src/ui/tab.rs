@@ -36,6 +36,8 @@ pub struct Tab {
     pub conversation: Option<String>,
     pub cwd: Option<String>,
     pub branch: Option<String>,
+    /// Claude Code's session file's word.
+    busy: Option<bool>,
     pub pids: Vec<u32>,
     pub agent_pids: Vec<u32>,
     pub running: Option<crate::conversations::Running>,
@@ -46,6 +48,10 @@ pub struct Tab {
     pub chat: Option<Box<Chat>>,
     /// The chat while its terminal is shown: it keeps what you were writing.
     hidden_chat: Option<Box<Chat>>,
+    /// What its agent says it's waiting for you to answer.
+    pub need: Option<String>,
+    /// The last output the screen was read after, and whether it showed a prompt.
+    looked: (Option<Instant>, bool),
     /// Typed once the shell has printed its prompt.
     pub pending_command: Option<String>,
     /// The title it had when saved, until the shell sets one.
@@ -95,6 +101,7 @@ impl Tab {
             conversation: None,
             cwd,
             branch: None,
+            busy: None,
             pids: Vec::new(),
             agent_pids: Vec::new(),
             running: None,
@@ -102,6 +109,8 @@ impl Tab {
             facts: Facts::default(),
             chat: saved.filter(|s| s.chat).map(|_| Box::default()),
             hidden_chat: None,
+            need: None,
+            looked: (None, false),
             pending_command: None,
             restored_title: saved.and_then(|s| s.title.clone()),
         })
@@ -111,6 +120,10 @@ impl Tab {
     pub fn title(&self) -> String {
         if let Some(name) = &self.name {
             return name.clone();
+        }
+        // Antigravity names its conversation this way and sets no window title.
+        if let Some(title) = self.agent.and_then(|_| self.term.program.lock().unwrap().title().map(String::from)) {
+            return title;
         }
         let set = self.term.title.as_deref().map(clean_title).filter(|t| !t.is_empty());
         set.or_else(|| self.restored_title.clone()).unwrap_or_else(|| self.profile.name.clone())
@@ -132,6 +145,9 @@ impl Tab {
         }
         if let Some(d) = found {
             if d.agent != self.agent {
+                if d.agent.is_none() {
+                    *self.term.program.lock().unwrap() = Default::default();
+                }
                 self.signals = Signals { last_seen: self.signals.last_seen, ..Signals::default() };
             }
             self.agent = d.agent;
@@ -139,7 +155,7 @@ impl Tab {
             self.home = d.home.clone();
             // Claude says which conversation it's in; for the others it's worked out (facts.rs).
             self.conversation = d.conversation.clone().or_else(|| self.facts.conversation.clone().filter(|_| d.agent.is_some() && d.agent != Some("claude")));
-            self.signals.agent_busy = d.busy;
+            self.busy = d.busy;
             self.pids = d.pids.clone();
             self.agent_pids = d.agent_pids.clone();
             if d.cwd.is_some() {
@@ -154,7 +170,22 @@ impl Tab {
         self.signals.last_output = self.term.last_output;
         self.signals.last_input = *self.term.last_input.lock().unwrap();
         self.signals.last_resize = self.term.last_resize;
-        self.signals.prompt_visible = self.agent.is_some() && prompt::is_visible(&self.term.screen_lines());
+        // Only a screen that changed is worth reading again. Half a second later, too: output can
+        // still be on its way to the screen when it's first seen.
+        let settled = self.term.last_output.is_none_or(|t| now.saturating_duration_since(t) > Duration::from_secs(1));
+        if self.agent.is_none() {
+            self.looked = (None, false);
+        } else if !settled || self.looked.0 != self.term.last_output || self.looked.0.is_none() {
+            self.looked = (self.term.last_output, prompt::is_visible(&self.term.screen_lines()));
+        }
+        {
+            let program = self.term.program.lock().unwrap();
+            let waiting = program.waiting(now).filter(|_| self.agent.is_some());
+            self.need = waiting.and_then(|r| r.message.clone());
+            self.signals.needs_answer = self.looked.1 || waiting.is_some();
+            // The session file first: Claude stays busy while its subagents run.
+            self.signals.agent_busy = self.busy.or_else(|| program.busy());
+        }
         if status::is_working(&self.signals, now) {
             self.signals.last_working = Some(now);
         }

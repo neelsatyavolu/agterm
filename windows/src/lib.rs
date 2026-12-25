@@ -24,6 +24,7 @@ pub mod usage;
 pub mod paths;
 pub mod pipe;
 pub mod profiles;
+pub mod program;
 pub mod prompt;
 pub mod remote;
 pub mod rpc;

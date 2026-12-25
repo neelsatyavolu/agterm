@@ -3,6 +3,7 @@
 //! (where's the cursor?), with or without a window.
 
 use super::{read_frame, read_line, snapshot, write_frame, write_line, Reply, Request, Shell, Size, EXITED, INPUT, OUTPUT, PROTOCOL, RESIZE};
+use crate::program::{self, ProgramStatus, Scanner};
 use crate::term::backend::SCROLLBACK;
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::term::{test::TermSize, Config, Term};
@@ -65,6 +66,9 @@ struct Screen {
     /// The end of the output so far, when it's half a sequence.
     unfinished: Vec<u8>,
     windows: Vec<Window>,
+    /// What the program says it's doing (OSC 7501), for a window that connects later.
+    reports: Scanner,
+    program: ProgramStatus,
 }
 
 struct Session {
@@ -104,7 +108,7 @@ impl Session {
         let session = Arc::new(Session {
             pid: child.process_id().unwrap_or(0),
             input,
-            screen: Mutex::new(Screen { term, parser: Processor::new(), unfinished: Vec::new(), windows: Vec::new() }),
+            screen: Mutex::new(Screen { term, parser: Processor::new(), unfinished: Vec::new(), windows: Vec::new(), reports: Scanner::default(), program: ProgramStatus::default() }),
             title,
             size,
             master: Mutex::new(Some(pair.master)),
@@ -131,8 +135,15 @@ impl Session {
         while let Ok(n @ 1..) = reader.read(&mut buffer) {
             let bytes = &buffer[..n];
             let mut screen = self.screen.lock().unwrap();
-            let Screen { term, parser, unfinished, windows } = &mut *screen;
+            let Screen { term, parser, unfinished, windows, reports, program } = &mut *screen;
             parser.advance(term, bytes);
+            reports.feed(bytes, |body| {
+                if program::is_query(body) {
+                    let _ = self.input.send(program::QUERY_REPLY.into());
+                } else {
+                    program.apply(body, Instant::now());
+                }
+            });
             unfinished.extend(bytes);
             unfinished.drain(..unfinished.len() - snapshot::unfinished(unfinished));
             windows.retain(|w| w.behind.fetch_add(n, Ordering::Relaxed) < w.most && w.frames.send((OUTPUT, bytes.to_vec())).is_ok());
@@ -144,10 +155,11 @@ impl Session {
         let (frames, receiver) = channel();
         let behind = Arc::new(AtomicUsize::new(0));
         let mut screen = self.screen.lock().unwrap();
-        let Screen { term, parser, unfinished, windows } = &mut *screen;
+        let Screen { term, parser, unfinished, windows, program, .. } = &mut *screen;
         // Output held back until a program finishes drawing belongs in the snapshot.
         parser.stop_sync(term);
         let mut first = snapshot::draw(term, self.title.lock().unwrap().as_deref());
+        first.extend(program.replay());
         first.extend(unfinished.iter());
         behind.fetch_add(first.len(), Ordering::Relaxed);
         first.chunks(SNAPSHOT_PIECE).for_each(|piece| drop(frames.send((OUTPUT, piece.to_vec()))));

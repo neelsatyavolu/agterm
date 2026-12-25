@@ -55,6 +55,7 @@ w("│ \x1b[34m❯ 1. Yes\x1b[0m                                             │
 w("│   2. Yes, and don't ask again for npm test commands  │\r\n")
 w("│   3. No, and tell Claude what to do differently      │\r\n")
 w("╰──────────────────────────────────────────────────────╯\r\n")
+w("\x1b]7501;state=blocked:app=claude-code:kind=permission:msg=UnVuIG5wbSB0ZXN0IC0tIGF1dGg/\x07")
 w("  Esc to cancel\r\n"); sys.stdout.flush()
 time.sleep(5)
 if os.path.exists("src/auth/redirect.ts"):

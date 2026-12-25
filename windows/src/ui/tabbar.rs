@@ -208,6 +208,11 @@ fn second_line(ui: &Ui, painter: &egui::Painter, tab: &Tab, at: Pos2, right: f32
         let color = status_color(p, tab.status).unwrap_or_else(|| p.fg3());
         x = painter.text(Pos2::new(x, at.y), Align2::LEFT_TOP, label, label_font(), color).right() + 7.0;
         x = painter.text(Pos2::new(x, at.y), Align2::LEFT_TOP, agent, meta_font(), p.fg2()).right() + 7.0;
+        if let Some(need) = tab.need.as_ref().filter(|_| tab.status == Status::NeedsYou) {
+            let need = fit(ui, need, &meta_font(), (right - x).max(0.0));
+            painter.text(Pos2::new(x, at.y), Align2::LEFT_TOP, need, meta_font(), p.fg2());
+            return;
+        }
         for (sign, count, color) in [("+", tab.facts.added, p.ok), ("−", tab.facts.removed, p.danger)] {
             if count > 0 && x < right - 40.0 {
                 x = painter.text(Pos2::new(x, at.y), Align2::LEFT_TOP, format!("{sign}{count}"), meta_font(), color.color()).right() + 5.0;

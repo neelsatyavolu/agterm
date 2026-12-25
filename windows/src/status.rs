@@ -21,8 +21,9 @@ pub struct Signals {
     /// Last time the tab was on screen.
     pub last_seen: Option<Instant>,
     pub focused: bool,
-    pub prompt_visible: bool,
-    /// The agent's own word (Claude Code's session file), when it has one.
+    /// A choice is on screen, or the agent says it's waiting for you.
+    pub needs_answer: bool,
+    /// The agent's own word (Claude Code's session file, or its report to the terminal), when it has one.
     pub agent_busy: Option<bool>,
 }
 
@@ -31,7 +32,7 @@ fn within(t: Option<Instant>, now: Instant, window: Duration) -> bool {
 }
 
 pub fn is_working(s: &Signals, now: Instant) -> bool {
-    if s.prompt_visible {
+    if s.needs_answer {
         return false;
     }
     if let Some(busy) = s.agent_busy {
@@ -47,7 +48,7 @@ pub fn is_working(s: &Signals, now: Instant) -> bool {
 }
 
 pub fn status(s: &Signals, now: Instant) -> Status {
-    if s.prompt_visible {
+    if s.needs_answer {
         return Status::NeedsYou;
     }
     if is_working(s, now) {
@@ -71,7 +72,7 @@ mod tests {
     #[test]
     fn prompt_beats_everything() {
         let now = Instant::now();
-        let s = Signals { prompt_visible: true, last_output: Some(now), ..Default::default() };
+        let s = Signals { needs_answer: true, last_output: Some(now), ..Default::default() };
         assert_eq!(status(&s, now), Status::NeedsYou);
     }
 
