@@ -19,7 +19,7 @@ public final class LineRPCServer {
 
     public let path: String
     private let fd: Int32
-    private let source: DispatchSourceRead
+    private let source: FDSource.Source
     private let io = DispatchQueue(label: "agterm.line-rpc", qos: .utility, attributes: .concurrent)
 
     /// Listens at `path`, replacing a socket file a previous run left behind.
@@ -30,7 +30,7 @@ public final class LineRPCServer {
         }
         let fd = try UnixSocket.listen(path: path)
         self.fd = fd
-        source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: io)
+        source = FDSource.read(fd, queue: io)
         let io = self.io
         source.setEventHandler {
             while true {

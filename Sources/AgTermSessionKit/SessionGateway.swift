@@ -22,7 +22,7 @@ public final class SessionGateway {
     private let token: [UInt8]
     private let account: RemoteSpawn.Account
     private let queue = DispatchQueue(label: "agterm.gateway")
-    private var listener: DispatchSourceRead?
+    private var listener: FDSource.Source?
     private var bridges: [ObjectIdentifier: Bridge] = [:]
     private var stopped = false
     /// The port it listens on, once started.
@@ -44,7 +44,7 @@ public final class SessionGateway {
         try queue.sync {
             let (fd, port) = try TCPSocket.listen(host: host, port: requestedPort)
             self.port = port
-            let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+            let source = FDSource.read(fd, queue: queue)
             source.setEventHandler { [weak self] in self?.acceptAll(fd) }
             source.setCancelHandler { close(fd) }
             listener = source

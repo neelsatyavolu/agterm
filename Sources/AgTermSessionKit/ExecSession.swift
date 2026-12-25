@@ -18,7 +18,7 @@ final class ExecSession {
     private let client: WireConnection
     private let queue: DispatchQueue
     private var stdin: PtyWriter?
-    private var readers: [DispatchSourceRead] = []
+    private var readers: [FDSource.Source] = []
     /// Read what each output has, by its place in `readers`.
     private var drains: [() -> Void] = []
     private var suspended = false
@@ -101,9 +101,9 @@ final class ExecSession {
     // MARK: Private
 
     /// `index` is the reader's place in `readers`.
-    private func read(_ fd: Int32, index: Int, as wrap: @escaping (Data) -> WireMessage) -> DispatchSourceRead {
+    private func read(_ fd: Int32, index: Int, as wrap: @escaping (Data) -> WireMessage) -> FDSource.Source {
         UnixSocket.setNonBlocking(fd)
-        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        let source = FDSource.read(fd, queue: queue)
         let buffer = UnsafeMutableRawPointer.allocate(byteCount: Self.readSize, alignment: 8)
         // Everything there is, to the end: Linux reports a closed pipe only once, so stopping
         // after one read would leave the rest of the output and its end unseen.

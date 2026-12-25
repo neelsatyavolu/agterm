@@ -38,6 +38,7 @@
 - Fixed: Starting OpenCode, or another agent that doesn't report what it's doing, in a tab you then left could notify you that it had finished.
 - Fixed: The terminal's automatic answers to a program's questions no longer count as you typing, which could make a tab look busy.
 - Changed: agterm for Windows does less in the background while your tabs are quiet, most of all with WSL tabs open.
+- Fixed: A shell or connection closing on a cloud machine can no longer end every tab there.
 - Fixed: Two messages sent quickly from your phone to a cloud tab both arrive.
 - Fixed: An Antigravity tab's cost could miss a call that finished after a later one.
 - Fixed: OpenCode tabs say NEEDS YOU, and what for, when OpenCode asks for permission or asks a question.

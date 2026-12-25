@@ -49,7 +49,7 @@ final class HostedSession {
     private let queue: DispatchQueue
     private let terminal: Terminal
     private let terminalDelegate = HeadlessDelegate()
-    private var readSource: DispatchSourceRead?
+    private var readSource: FDSource.Source?
     /// The reader is suspended once every slave has closed, until the shell is reaped.
     private var readerSuspended = false
     private var exitWatcher: ExitWatcher?
@@ -91,7 +91,7 @@ final class HostedSession {
 
     /// Starts reading the pty and watching for the shell's exit.
     func start() {
-        let reader = DispatchSource.makeReadSource(fileDescriptor: masterFd, queue: queue)
+        let reader = FDSource.read(masterFd, queue: queue)
         reader.setEventHandler { [weak self] in self?.readPty() }
         // The master stays open until the session ends, so its number is never reused while
         // `attach` or `signal` might still use it.
