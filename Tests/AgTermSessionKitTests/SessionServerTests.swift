@@ -72,6 +72,22 @@ final class SessionServerTests: XCTestCase {
         XCTAssertTrue(String(decoding: screen, as: UTF8.self).contains("MARK"))
     }
 
+    /// Programs only report changes, so a tab that reattaches is told what they last said.
+    func testReattachReplaysWhatAProgramReported() throws {
+        let first = try connect()
+        let info = try spawn(first, "set -m; sh -c 'printf \"\\033]7501;state=blocked:kind=question:app=x\\007MARK\"; sleep 5'")
+        _ = try collect(first, until: "MARK", timeout: 2)
+        first.close()
+
+        let second = try connect()
+        defer { second.close() }
+        try second.send(.attach(id: info.id))
+        guard case .attached = try second.receive(timeout: 5) else { return XCTFail("expected attached") }
+        if let fd = second.takeFD() { close(fd) }
+        guard case .replay(let screen) = try second.receive(timeout: 5) else { return XCTFail("expected replay") }
+        XCTAssertTrue(String(decoding: screen, as: UTF8.self).contains("]7501;state=blocked:kind=question:app=x"))
+    }
+
     /// A cloud machine stops once nobody is connected and its shells have gone quiet.
     func testQuietOnlyWithoutClientsAndOutput() throws {
         let client = try connect()

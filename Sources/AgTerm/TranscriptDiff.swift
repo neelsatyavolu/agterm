@@ -43,6 +43,8 @@ final class TranscriptDiff {
     /// Per transcript: how far it has been scanned for a title, and the scan so far.
     private var titles: [String: (offset: UInt64, scanner: ClaudeSessionTitle.Scanner)] = [:]
     private var codexTitles: [String: (offset: UInt64, scanner: CodexSessionTitle.Scanner)] = [:]
+    /// Per Antigravity conversation: what was read, and its files' stamp then. Used on `queue`.
+    private var agyReads: [URL: (stamp: String, usage: AgyUsage)] = [:]
     /// Per session_index.jsonl: its size when read, and the thread names in it.
     private var threadNames: [String: (size: UInt64, names: [String: String])] = [:]
     private let lock = NSLock()
@@ -78,6 +80,29 @@ final class TranscriptDiff {
         }
     }
 
+    /// Antigravity: the conversation the agent in `group` has open, read on from the last poll.
+    func agy(group: pid_t, completion: @escaping (AgentUsage?) -> Void) {
+        run(key: "agy:\(group)", completion: completion) {
+            guard let file = AgyConversations.open(group: group) else { return nil }
+            let stamp = AgyConversations.stamp(file)
+            var read = self.agyReads[file] ?? ("", AgyUsage())
+            if read.stamp != stamp {
+                guard let generations = AgyConversations.generations(file, from: read.usage.nextGeneration),
+                      let steps = AgyConversations.steps(file, from: read.usage.nextStep) else { return nil }
+                generations.forEach { read.usage.add(generation: $0.index, $0.data) }
+                read.usage.add(steps: steps)
+                read.stamp = stamp
+                self.agyReads[file] = read
+            }
+            let cost = read.usage.cost(PriceList.current())
+            var result = AgentUsage(added: read.usage.added, removed: read.usage.removed)
+            result.model = read.usage.model
+            result.tokens = read.usage.tokens
+            (result.costUSD, result.costIncomplete) = (cost.usd, cost.incomplete)
+            return result
+        }
+    }
+
     /// Claude Code: the session's name from its transcript, for when the terminal title has none.
     func claudeTitle(sessionID: String, completion: @escaping (String?) -> Void) {
         run(key: "claude-title:" + sessionID, completion: completion) {
@@ -99,11 +124,13 @@ final class TranscriptDiff {
         }
     }
 
-    /// Codex: the newest rollout started in agterm, in this folder, since the agent started, plus
-    /// the rollouts of the subagents and auto-review threads it ran, whose tokens and edits are its own.
-    func codex(cwd: String, since start: Date, completion: @escaping (AgentUsage?) -> Void) {
-        run(key: "codex:" + cwd, completion: completion) {
-            guard let file = Self.codexRollout(cwd: cwd, since: start) else { return nil }
+    /// Codex: the rollout the tab has open, plus those of the subagents and auto-review threads
+    /// it ran, whose tokens and edits are its own.
+    func codex(rollout: String, completion: @escaping (AgentUsage?) -> Void) {
+        run(key: "codex:" + rollout, completion: completion) {
+            let file = URL(fileURLWithPath: rollout)
+            // A resumed conversation's helpers can be older than this run.
+            let start = TranscriptFile.attributes(rollout)?[.creationDate] as? Date ?? Date()
             let parser = { (url: URL) in { CodexTranscript.Parser(sessionID: url.deletingPathExtension().lastPathComponent, prices: PriceList.current()) } }
             guard let own = self.events(file, parser: parser(file)) else { return nil }
             let helpers = Self.codexHelpers(of: file, since: start).flatMap { self.events($0, parser: parser($0)) ?? [] }
@@ -115,10 +142,10 @@ final class TranscriptDiff {
     }
 
     /// Codex: the session's thread name, else its first prompt, for the tab's title.
-    func codexTitle(cwd: String, since start: Date, completion: @escaping (String?) -> Void) {
-        run(key: "codex-title:" + cwd, completion: completion) {
-            guard let file = Self.codexRollout(cwd: cwd, since: start),
-                  let size = TranscriptFile.attributes(file.path)?[.size] as? UInt64 else { return nil }
+    func codexTitle(rollout: String, completion: @escaping (String?) -> Void) {
+        run(key: "codex-title:" + rollout, completion: completion) {
+            let file = URL(fileURLWithPath: rollout)
+            guard let size = TranscriptFile.attributes(file.path)?[.size] as? UInt64 else { return nil }
             let threadName = self.threadName(of: file)
             self.lock.lock()
             var scan = self.codexTitles[file.path]

@@ -65,6 +65,13 @@ enum AgyConversations {
         }
     }
 
+    /// Model calls from `index` on, oldest first (`AgyUsage`); nil when the database can't be read.
+    static func generations(_ url: URL, from index: Int) -> [(index: Int, data: Data)]? {
+        query(url, "SELECT idx, data FROM gen_metadata WHERE idx >= ? ORDER BY idx", bind: index) { row in
+            (Int(sqlite3_column_int64(row, 0)), blob(row, 1))
+        }
+    }
+
     private static func metadata(_ url: URL) -> Data? {
         query(url, "SELECT data FROM trajectory_metadata_blob LIMIT 1") { blob($0, 0) }?.first
     }

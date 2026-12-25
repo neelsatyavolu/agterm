@@ -190,6 +190,7 @@ extension MainWindowController {
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
         }
         model.agentSince = s.agentRunningSince
+        model.need = s.waitingFor
         model.program = s.agentName == nil && s.foregroundName != s.shellName ? s.foregroundName : nil
         model.logo = s.agentName.flatMap(AgentLogo.image(for:))
         model.pinned = s.pinned

@@ -94,9 +94,7 @@ final class AccountSwitcher {
         case .codex:
             // A running Codex holds its rollout open: exactly this tab's conversation, even with
             // other Codex tabs in the same folder or an older conversation resumed.
-            url = session.foregroundGroup.flatMap { group in
-                ProcInfo.openFiles(group: group) { $0.contains("/sessions/") && $0.hasSuffix(".jsonl") && $0.contains("rollout-") }.first
-            }.map(URL.init(fileURLWithPath:))
+            url = session.foregroundGroup.flatMap(ProcInfo.codexRollout(group:)).map(URL.init(fileURLWithPath:))
         }
         guard let url else { return nil }
         lookedUp[session.tabID] = key

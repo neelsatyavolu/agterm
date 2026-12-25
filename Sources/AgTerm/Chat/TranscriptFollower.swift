@@ -202,7 +202,7 @@ final class TranscriptFollower: @unchecked Sendable {
         case .codex:
             // The rollout Codex holds open: also a resumed session's, which was created long before.
             if let group = target.group,
-               let open = ProcInfo.openFiles(group: group, matching: { $0.contains("/sessions/") && $0.hasSuffix(".jsonl") && $0.contains("rollout-") }).first {
+               let open = ProcInfo.codexRollout(group: group) {
                 return URL(fileURLWithPath: open)
             }
             // A new rollout since the run started (a fresh session, `/new`), else the resumed one.

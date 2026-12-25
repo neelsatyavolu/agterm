@@ -41,11 +41,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    func post(status: TabStatus, tabID: String, topic: String, folder: String) {
+    /// `need` is what the agent says it's waiting for, if it says.
+    func post(status: TabStatus, tabID: String, topic: String, folder: String, need: String? = nil) {
         let defaults = UserDefaults.standard
         let body: String
         switch status {
-        case .waiting where defaults.object(forKey: Self.attentionKey) as? Bool ?? true: body = "Needs your attention"
+        case .waiting where defaults.object(forKey: Self.attentionKey) as? Bool ?? true: body = need.map { "Needs you: " + $0.prefix(200) } ?? "Needs your attention"
         case .done where defaults.object(forKey: Self.completeKey) as? Bool ?? true: body = "Finished"
         default: return
         }

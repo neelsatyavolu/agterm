@@ -232,12 +232,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
                 }
                 continue
             }
-            if session.agentName == "codex", let start = session.agentStartedAt {
-                transcripts.codex(cwd: session.cwd, since: start) { [weak session] usage in session?.updateAgentUsage(usage ?? AgentUsage()) }
+            if session.agentName == "codex" {
+                // Its own rollout: another Codex can be running in the same folder. None before its first message.
+                guard let rollout = session.codexRolloutPath else { continue }
+                transcripts.codex(rollout: rollout) { [weak session] usage in session?.updateAgentUsage(usage ?? AgentUsage()) }
                 if session.needsTranscriptTitle {
-                    transcripts.codexTitle(cwd: session.cwd, since: start) { [weak session] title in session?.updateTranscriptTitle(title) }
+                    transcripts.codexTitle(rollout: rollout) { [weak session] title in session?.updateTranscriptTitle(title) }
                 }
                 continue
+            }
+            // Until its first message Antigravity has no conversation, and the git diff shows.
+            if session.agentName == "agy", !session.isCloud, let group = session.foregroundGroup {
+                transcripts.agy(group: group) { [weak session] usage in
+                    if let usage { session?.updateAgentUsage(usage) }
+                }
+                if session.agentUsage != nil { continue }
             }
             // Grok writes its totals only when a turn ends, so until its first one the git diff shows.
             if session.agentName == "grok", let target = TranscriptFollower.Target(session) {
@@ -610,7 +619,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         session.onStatusChange = { [weak session] status in
             // No banner for the tab you're already looking at.
             guard let session, !(session.signals.focused && NSApp.isActive) else { return }
-            Notifier.shared.post(status: status, tabID: session.tabID, topic: session.topic, folder: session.folder)
+            Notifier.shared.post(status: status, tabID: session.tabID, topic: session.topic, folder: session.folder,
+                                 need: session.waitingFor)
         }
         session.onTyped = { [weak self, weak session] in
             guard let self, let session, self.focusedSession === session else { return }

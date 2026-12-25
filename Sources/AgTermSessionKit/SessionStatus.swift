@@ -22,6 +22,22 @@ final class SessionStatus {
         if StatusRules.isInterrupt(bytes), agent != nil || status == .working { signals.lastInterrupt = now }
     }
 
+    /// A program's own report of what it's doing (OSC 7501). The attached app answers its queries.
+    func reported(_ body: ArraySlice<UInt8>) {
+        guard !ProgramStatus.isQuery(body), signals.program.apply(body) else { return }
+        updateBusy(now: Date())
+    }
+
+    func programEnded() { signals.program.programEnded() }
+
+    private func updateBusy(now: Date) {
+        let claude = agent == "claude" && foreground?.claudeSessionID != nil ? foreground?.claudeBusy : nil
+        let busy = claude ?? signals.program.busy
+        guard busy != signals.agentBusy else { return }
+        signals.agentBusy = busy
+        signals.lastBusyChange = now
+    }
+
     func bell() { signals.lastBell = Date() }
 
     func resized() { signals.lastResize = Date() }
@@ -55,13 +71,10 @@ final class SessionStatus {
             signals.titleActivity = .unknown
             signals.titleReportsWaiting = false
         }
+        if info.isShell { programEnded() }
         signals.commandRunning = !info.isShell && agent == nil
         signals.promptVisible = agent != nil && PermissionPrompt.isVisible(screen.components(separatedBy: "\n"))
-        let busy = agent == "claude" && info.claudeSessionID != nil ? info.claudeBusy : nil
-        if busy != signals.agentBusy {
-            signals.agentBusy = busy
-            signals.lastBusyChange = now
-        }
+        updateBusy(now: now)
         tick(now)
     }
 

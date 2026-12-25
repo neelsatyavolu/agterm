@@ -71,6 +71,7 @@ final class HostedSession {
         self.queue = queue
         terminal = Self.makeTerminal(cols: Int(request.cols), rows: Int(request.rows), delegate: terminalDelegate)
         terminalDelegate.status = status
+        terminal.registerOscHandler(code: ProgramStatus.osc) { [status] in status.reported($0) }
     }
 
     /// The headless terminal that keeps a session's screen.
@@ -114,7 +115,9 @@ final class HostedSession {
         client = connection
         syncSize()
         try? connection.send(.attached(info), fd: masterFd)
-        try? connection.send(.replay(ScreenReplay.bytes(terminal)))
+        // What the program last said it's doing: it only reports changes. Nothing at the prompt.
+        if (ProcInfo.foregroundPid(ptyFd: masterFd) ?? pid) == pid { status.programEnded() }
+        try? connection.send(.replay(ScreenReplay.bytes(terminal) + Data(status.signals.program.replay.utf8)))
     }
 
     func isAttached(_ connection: WireConnection) -> Bool {
@@ -183,16 +186,8 @@ final class HostedSession {
             info.claudeBusy = claude.busy
         }
         guard argv.contains(where: { ($0 as NSString).lastPathComponent.hasPrefix("codex") }) else { return info }
-        info.codexSessionID = ProcInfo.openFiles(group: group) { $0.contains("/sessions/") && $0.contains("rollout-") && $0.hasSuffix(".jsonl") }
-            .lazy.compactMap(Self.firstLine).compactMap(AgentResume.codexSessionID(rolloutHeader:)).first
+        info.codexSessionID = ProcInfo.codexRollout(group: group).flatMap(ProcInfo.firstLine).flatMap(AgentResume.codexSessionID(rolloutHeader:))
         return info
-    }
-
-    private static func firstLine(_ path: String) -> String? {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
-        defer { try? handle.close() }
-        let data = (try? handle.read(upToCount: 256 * 1024)) ?? Data()
-        return String(decoding: data, as: UTF8.self).split(separator: "\n", maxSplits: 1).first.map(String.init)
     }
 
     func detach(_ connection: WireConnection) {

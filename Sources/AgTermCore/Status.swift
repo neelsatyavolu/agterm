@@ -49,8 +49,15 @@ public struct StatusSignals: Equatable, Sendable {
     /// The agent's own report of whether it's in a turn (Claude Code's session file), when it has one.
     public var agentBusy: Bool?
     public var lastBusyChange: Date?
+    /// What the program says it's doing (OSC 7501), when it does.
+    public var program = ProgramStatus()
 
     public init() {}
+
+    /// Its agent can't go on until you answer: it says so, or its question is on screen.
+    public func needsAnswer(now: Date) -> Bool {
+        promptVisible || titleActivity == .waiting || program.waiting(now: now) != nil
+    }
 }
 
 public enum StatusRules {
@@ -62,6 +69,9 @@ public enum StatusRules {
     public static let bellGrace: TimeInterval = 1.0
     /// A spinner title that hasn't changed for this long no longer counts as working.
     public static let spinnerWindow: TimeInterval = 3.0
+    /// Esc usually ends the turn, so a tab stops showing as working at once; an agent that reports
+    /// its state and still says it's working after this long is.
+    public static let interruptWindow: TimeInterval = 3.0
 
     /// A bare Esc or a Ctrl-C: what stops an agent's turn.
     public static func isInterrupt(_ bytes: [UInt8]) -> Bool {
@@ -71,24 +81,27 @@ public enum StatusRules {
     public static func status(_ s: StatusSignals, now: Date) -> TabStatus {
         if s.exited { return .exited }
         // Shown even on the tab you're looking at: the agent is stopped until you answer.
-        if s.promptVisible || s.titleActivity == .waiting { return .waiting }
+        if s.needsAnswer(now: now) { return .waiting }
         if isWorking(s, now: now) { return .working }
         let workSinceBell = s.lastWorking.map { $0.addingTimeInterval(-bellGrace) }
-        if !s.focused, !s.titleReportsWaiting, isAfterSeen(s.lastBell, s), isAfter(s.lastBell, workSinceBell) { return .waiting }
+        // A program that reports its state says when it needs you; its bell means something else.
+        if !s.focused, !s.titleReportsWaiting, s.program.busy == nil, isAfterSeen(s.lastBell, s), isAfter(s.lastBell, workSinceBell) { return .waiting }
         // Work you stopped yourself isn't "finished while you were away".
         let stoppedByYou = s.lastInterrupt.map { interrupt in s.lastWorking.map { interrupt >= $0.addingTimeInterval(-bellGrace) } ?? true } ?? false
-        if !s.focused, !stoppedByYou, !s.commandRunning, isAfterSeen(s.lastWorking, s) { return .done }
+        if !s.focused, !stoppedByYou, !s.commandRunning || s.program.busy != nil, isAfterSeen(s.lastWorking, s) { return .done }
         return .idle
     }
 
     public static func isWorking(_ s: StatusSignals, now: Date) -> Bool {
-        if s.promptVisible { return false }
+        if s.needsAnswer(now: now) { return false }
         if let busy = s.agentBusy {
             // The agent's own word beats the title, which pauses between subagents.
             guard busy else { return false }
             // After Esc/Ctrl-C, wait for a sign of a new turn: the flag flipping or the title moving again.
             let lastSign = max(s.lastBusyChange ?? .distantPast, s.lastTitleChange ?? .distantPast)
-            if let interrupt = s.lastInterrupt, interrupt >= lastSign { return false }
+            if let interrupt = s.lastInterrupt, interrupt >= lastSign {
+                return s.program.busy == true && now.timeIntervalSince(interrupt) >= interruptWindow
+            }
             return true
         }
         switch s.titleActivity {

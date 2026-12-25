@@ -36,6 +36,12 @@
 - Fixed: Costs count fast mode, US-only Claude requests, Claude's web searches, and the higher price of very long prompts for models agterm learns about between updates.
 - Fixed: Past days in Teams no longer shrink when Claude Code deletes conversations older than 30 days.
 - Fixed: On Windows, a tab's cost includes Claude's workflow agents and counts a request copied into a subagent's conversation once.
+- Added: Claude Code, Codex, Grok and Antigravity tell agterm themselves when they're working, finished or waiting for you, so tab status is quicker and no longer guessed from their screens. It works over ssh too.
+- Added: A tab that needs you shows the agent's question in the sidebar and in the notification.
+- Added: Antigravity tabs show the conversation's name, model, tokens, cost and lines changed.
+- Fixed: Two Codex tabs in one folder showed the same title, cost and lines changed. A resumed Codex conversation, or one still running after agterm restarted, showed none.
+- Fixed: Quitting an agent and starting it again right away kept the old conversation's figures on the tab.
+- Fixed: Pressing Esc in an agent that kept working left its tab showing as idle.
 
 ## 1.5.1 — 2026-12-20
 - Fixed: agterm for Windows showed a WSL tab running Claude Code as Codex when Claude had started Codex in the background. A tab now shows the agent in its terminal's foreground, so other computers see it as Claude and can ask it questions.

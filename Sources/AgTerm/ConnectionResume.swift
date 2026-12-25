@@ -102,7 +102,7 @@ final class ConnectionResume {
         }
         let now = Date()
         guard let reachableAt, reachableAt > drop.timestamp, now.timeIntervalSince(reachableAt) < Self.freshFor,
-              session.signals.agentBusy != true, session.status != .working, !session.signals.promptVisible else { return }
+              session.signals.agentBusy != true, session.status != .working, !session.signals.needsAnswer(now: now) else { return }
         handled[tabID] = drop.timestamp
         let recent = (history[tabID] ?? []).filter { now.timeIntervalSince($0) < Self.window }
         guard recent.count < Self.maxResumes else {

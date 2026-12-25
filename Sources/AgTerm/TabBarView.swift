@@ -27,6 +27,8 @@ struct TabModel: Equatable {
     var model: String?
     var usage: String?
     var agentSince: Date?
+    /// What the agent says it's waiting for you to answer.
+    var need: String?
     var program: String?
     /// The one you type in: of a split's tabs, which are all `selected`.
     var focused = false
