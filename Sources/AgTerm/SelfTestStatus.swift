@@ -64,6 +64,50 @@ extension SelfTest {
         }
     }
 
+    /// The same with real agents, one message each: `AGTERM_STATUS_LIVE_CHECK=codex,agy`, all at once in
+    /// `AGTERM_CHAT_LIVE_DIR`. Prints each change to what their tabs show. Uses your accounts.
+    static func statusLiveCheck(_ controller: MainWindowController, agents names: String, outDir: String) {
+        setbuf(stdout, nil)
+        let agents = names.split(separator: ",").map(String.init)
+        let dir = ProcessInfo.processInfo.environment["AGTERM_CHAT_LIVE_DIR"] ?? FileManager.default.currentDirectoryPath
+        let commands = ["claude": "command claude --no-chrome --model haiku",
+                        "codex": "codex --disable hooks -c check_for_update_on_startup=false -c model_reasoning_effort=low"]
+        for _ in agents { controller.newTab() }
+        controller.toggleTabsOnLeft()
+        let tabs = Array(controller.sessions.suffix(agents.count)), start = Date()
+        controller.focus(controller.sessions[0].tabID)
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.5))
+            for (agent, tab) in zip(agents, tabs) { tab.view.send(txt: "cd '\(dir)' && \(commands[agent] ?? agent)\r") }
+            var last = agents.map { _ in "" }, asked = Set<String>()
+            while Date().timeIntervalSince(start) < 50 {
+                for (i, tab) in tabs.enumerated() {
+                    let usage = tab.agentUsage.map { "\($0.model ?? "?") \($0.tokens) $\($0.costUSD)" } ?? "-"
+                    let now = "\(tab.agentName ?? "-") \(tab.status) need=\(tab.waitingFor ?? "-") title=\(tab.topic) usage=\(usage)"
+                    guard now != last[i] else { continue }
+                    last[i] = now
+                    print(String(format: "live %5.1f", Date().timeIntervalSince(start)), agents[i], now)
+                }
+                for (agent, tab) in zip(agents, tabs) where Date().timeIntervalSince(start) > 16 && !asked.contains(agent) {
+                    asked.insert(agent)
+                    guard let delivery = AgentDelivery(to: tab) else { print("live", agent, "isn't running"); continue }
+                    Task {
+                        let outcome = await delivery.send("Reply with exactly: ok")
+                        print("live", agent, "message:", outcome)
+                        guard outcome != .delivered else { return }
+                        let cursor = tab.view.getTerminal().getCursorLocation()
+                        print("live", agent, "cursor", cursor)
+                        for (i, line) in tab.screenText().components(separatedBy: "\n").enumerated() where !line.isEmpty { print("live", agent, i, line) }
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            if let window = controller.window { snapshot(window, outDir + "/status-live.png") }
+            controller.toggleTabsOnLeft()
+            exit(0)
+        }
+    }
+
     private static let standIn = #"""
     #include <stdio.h>
     #include <fcntl.h>

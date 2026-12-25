@@ -99,10 +99,14 @@ extension TerminalSession {
     private func inputRows() -> [InputBox.Row] {
         let terminal = view.getTerminal()
         let top = terminal.buffer.screenTop
+        // Antigravity's placeholder is grey, not dim like the others'.
+        let greyIsPlaceholder = agentName == "agy"
         return (top..<top + terminal.rows).map { row in
             guard let line = terminal.getScrollInvariantLine(row: row) else { return .init(text: [], dim: []) }
             let cells = (0..<min(terminal.cols, line.count)).map { line[$0] }
-            return .init(text: cells.map { terminal.getCharacter(for: $0) }, dim: cells.map { $0.attribute.style.contains(.dim) })
+            return .init(text: cells.map { terminal.getCharacter(for: $0) }, dim: cells.map {
+                $0.attribute.style.contains(.dim) || greyIsPlaceholder && $0.attribute.fg == .ansi256(code: 8)
+            })
         }
     }
 

@@ -11,7 +11,7 @@ use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{test::TermSize, Config, Term, TermMode};
-use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
+use alacritty_terminal::vte::ansi::{Color, NamedColor, Processor, StdSyncHandler};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -250,7 +250,11 @@ fn screen_lines(term: &Term<Proxy>) -> Vec<String> {
 /// The live screen, wherever you've scrolled to, for `draft`.
 fn live_screen(term: &Term<Proxy>) -> crate::draft::Screen {
     let grid = term.grid();
-    let cell = |l: usize, c: usize| (grid[Line(l as i32)][Column(c)].c, grid[Line(l as i32)][Column(c)].flags.contains(Flags::DIM));
+    // Placeholder text is dim, or grey in Antigravity.
+    let cell = |l: usize, c: usize| {
+        let cell = &grid[Line(l as i32)][Column(c)];
+        (cell.c, cell.flags.contains(Flags::DIM) || matches!(cell.fg, Color::Named(NamedColor::BrightBlack) | Color::Indexed(8)))
+    };
     let rows = (0..grid.screen_lines()).map(|l| (0..grid.columns()).map(|c| cell(l, c)).collect()).collect();
     crate::draft::Screen { rows, x: grid.cursor.point.column.0, y: grid.cursor.point.line.0.max(0) as usize }
 }

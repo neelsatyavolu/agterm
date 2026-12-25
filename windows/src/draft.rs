@@ -27,6 +27,10 @@ fn is_blank(c: char) -> bool {
     c.is_whitespace() || "\0│┃║|".contains(c)
 }
 
+fn starts_with_rule(row: &Row) -> bool {
+    row.iter().find(|(c, _)| !is_blank(*c)).is_some_and(|(c, _)| "─━╭┌".contains(*c))
+}
+
 impl Screen {
     pub fn input_box(&self) -> InputBox {
         for y in (0..=self.y).rev() {
@@ -35,7 +39,9 @@ impl Screen {
             if "─━╭┌".contains(row[first].0) {
                 return if y == self.y { InputBox::Unknown } else { InputBox::CutOff };
             }
-            if !"❯›".contains(row[first].0) {
+            // Antigravity's `>` also quotes text, so it only counts right under the box's top line.
+            let antigravity = row[first].0 == '>' && y > 0 && starts_with_rule(&self.rows[y - 1]);
+            if !"❯›".contains(row[first].0) && !antigravity {
                 continue;
             }
             let written = y != self.y || self.x > first + 2 || row[first + 1..].iter().any(|(c, dim)| !is_blank(*c) && !dim);
@@ -96,6 +102,13 @@ pub mod tests {
         assert_eq!(read(&["› hello"], 2, 0), InputBox::Draft);
         assert_eq!(read(&["❯\u{a0}  "], 4, 0), InputBox::Draft);
         assert_eq!(read(&["❯", "  two"], 4, 1), InputBox::Draft);
+    }
+
+    #[test]
+    fn antigravitys_box() {
+        assert_eq!(read(&["────", "> ~Auto mode: edits", "────"], 2, 1), InputBox::Empty);
+        assert_eq!(read(&["────", "> one", "> quoted", "────"], 5, 2), InputBox::Draft);
+        assert_eq!(read(&["a reply", "> quoted"], 2, 1), InputBox::Unknown);
     }
 
     #[test]

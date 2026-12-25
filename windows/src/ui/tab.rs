@@ -128,6 +128,7 @@ impl Tab {
             return title;
         }
         let set = self.term.title.as_deref().map(clean_title).filter(|t| !t.is_empty());
+        let set = if self.agent.is_some() { set.map(|t| agent_title(&t, self.folder().as_deref())) } else { set };
         set.or_else(|| self.restored_title.clone()).unwrap_or_else(|| self.profile.name.clone())
     }
 
@@ -193,7 +194,12 @@ impl Tab {
             self.need = waiting.and_then(|r| r.message.clone());
             self.signals.needs_answer = self.looked.1 || waiting.is_some();
             // The session file first: Claude stays busy while its subagents run.
-            self.signals.agent_busy = self.busy.or_else(|| program.busy());
+            let busy = self.busy.or_else(|| program.busy());
+            // Until now its output was all there was to go by, and drawing itself isn't a turn to call done.
+            if self.signals.agent_busy.is_none() && busy == Some(false) {
+                self.signals.last_working = None;
+            }
+            self.signals.agent_busy = busy;
             waiting.is_some() || program.busy().is_some()
         };
         if status::is_working(&self.signals, now) {
@@ -311,9 +317,27 @@ pub fn clean_title(title: &str) -> String {
     t.strip_prefix("Administrator: ").unwrap_or(t).to_string()
 }
 
+/// An agent's title without its spinner, which the tab's status shows, or the folder Codex adds
+/// ("Fix login | folder"), which the second line does.
+fn agent_title(title: &str, folder: Option<&str>) -> String {
+    let spinner = |c: char| "✳✶✻✽✢·∗".contains(c) || ('\u{2800}'..='\u{28ff}').contains(&c) || ('\u{25d0}'..='\u{25d3}').contains(&c);
+    let topic = title.trim_start_matches(|c| spinner(c) || c == ' ');
+    let topic = folder.and_then(|f| topic.strip_suffix(f)).and_then(|t| t.strip_suffix(" | ")).unwrap_or(topic);
+    if topic.is_empty() { title.into() } else { topic.into() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_titles_leave_out_what_the_tab_shows() {
+        assert_eq!(agent_title("✳ Fix login", Some("shop")), "Fix login");
+        assert_eq!(agent_title("⠋ Fix login | shop", Some("shop")), "Fix login");
+        assert_eq!(agent_title("a | b", Some("shop")), "a | b");
+        assert_eq!(agent_title("shop", Some("shop")), "shop");
+        assert_eq!(agent_title("◐", None), "◐");
+    }
 
     #[test]
     fn resumes_a_conversation() {

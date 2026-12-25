@@ -10,6 +10,9 @@ import Foundation
 ///     ❯ draft one                                             │ ❯ draft one  │
 ///       draft two                                             │   draft two  │
 ///     ──────────────                                          ╰──────────────╯
+///
+/// Antigravity's (1.6) is Claude Code's with a `>`, which is also how text is quoted, so it only
+/// counts right under the box's top line.
 public enum InputBox: Equatable, Sendable {
     case empty
     case draft
@@ -34,6 +37,10 @@ public enum InputBox: Equatable, Sendable {
 
     private static func isBlank(_ c: Character) -> Bool { c.isWhitespace || c == "\0" || borders.contains(c) }
 
+    private static func startsWithRule(_ row: Row) -> Bool {
+        row.text.first { !isBlank($0) }.map(rules.contains) ?? false
+    }
+
     /// `x` and `y` are the cursor's column and row.
     public static func read(_ rows: [Row], x: Int, y: Int) -> InputBox {
         guard rows.indices.contains(y) else { return .unknown }
@@ -41,7 +48,7 @@ public enum InputBox: Equatable, Sendable {
             let row = rows[index]
             guard let first = row.text.firstIndex(where: { !isBlank($0) }) else { continue }
             if rules.contains(row.text[first]) { return index == y ? .unknown : .cutOff }
-            guard marks.contains(row.text[first]) else { continue }
+            guard marks.contains(row.text[first]) || row.text[first] == ">" && index > 0 && startsWithRule(rows[index - 1]) else { continue }
             guard index == y, x <= first + 2 else { return .draft }
             let written = row.text.indices.contains { $0 > first && !isBlank(row.text[$0]) && !row.dim[$0] }
             return written ? .draft : .empty

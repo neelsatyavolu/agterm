@@ -3,7 +3,11 @@ import XCTest
 
 /// Finished turns fold into a worked line, their answer and the files they changed.
 final class ChatTurnsTests: XCTestCase {
+    #if os(Linux)
+    let rowsTests = ChatRowsTests(name: "rows", testClosure: { _ in })
+    #else
     let rowsTests = ChatRowsTests()
+    #endif
 
     func user(_ id: String, _ text: String, state: String? = nil, ts: Int) -> MobileTimelineEntry {
         rowsTests.user(id, text, state: state, ts: ts)

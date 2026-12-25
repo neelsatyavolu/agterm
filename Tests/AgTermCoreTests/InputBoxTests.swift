@@ -29,6 +29,13 @@ final class InputBoxTests: XCTestCase {
         XCTAssertEqual(read(["❯", "  two"], x: 4, y: 1), .draft)
     }
 
+    func testAntigravitysBox() {
+        XCTAssertEqual(read(["────────", "> ~Auto mode: edits", "────────"], x: 2, y: 1), .empty)
+        XCTAssertEqual(read(["────────", "> one", "  two", "────────"], x: 5, y: 2), .draft)
+        XCTAssertEqual(read(["────────", "> one", "> quoted", "────────"], x: 5, y: 2), .draft)
+        XCTAssertEqual(read(["a reply", "> quoted"], x: 2, y: 1), .unknown)
+    }
+
     func testABoxScrolledPastItsFirstLineOrInAnotherMode() {
         XCTAssertEqual(read(["────────", "  row 28", "  row 29", "────────"], x: 8, y: 2), .cutOff)
         XCTAssertEqual(read(["────────", "! ls", "────────"], x: 4, y: 1), .cutOff)

@@ -86,6 +86,7 @@ enum SelfTest {
         if ProcessInfo.processInfo.environment["AGTERM_MACS_CHECK"] == "1" { return macsCheck(outDir: outDir) }
         if ProcessInfo.processInfo.environment["AGTERM_WELCOME_CHECK"] == "1" { return welcomeCheck(controller, outDir: outDir) }
         if ProcessInfo.processInfo.environment["AGTERM_STATUS_CHECK"] == "1" { return statusCheck(controller, outDir: outDir) }
+        if let agents = ProcessInfo.processInfo.environment["AGTERM_STATUS_LIVE_CHECK"] { return statusLiveCheck(controller, agents: agents, outDir: outDir) }
         if ProcessInfo.processInfo.environment["AGTERM_REVIEW_CHECK"] == "1" { return reviewCheck(controller, outDir: outDir) }
         if let dir = ProcessInfo.processInfo.environment["AGTERM_SHOWCASE"] { return showcase(controller, dir: dir, outDir: outDir) }
         window.setContentSize(NSSize(width: 1100, height: 680))

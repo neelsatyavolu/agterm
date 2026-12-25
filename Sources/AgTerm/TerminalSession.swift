@@ -326,7 +326,9 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         if let name { return name }
         if let reportedTitle { return reportedTitle }
         if needsTranscriptTitle, let transcriptTitle { return transcriptTitle }
-        if !parsedTitle.topic.isEmpty { return parsedTitle.topic }
+        if !parsedTitle.topic.isEmpty {
+            return agentName == "codex" ? CodexSessionTitle.withoutFolder(parsedTitle.topic, cwd: cwd) : parsedTitle.topic
+        }
         if let name = foregroundName, name != shellName { return name }
         return shellName
     }
@@ -532,8 +534,10 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
     private func reported(_ body: ArraySlice<UInt8>) {
         if ProgramStatus.isQuery(body) { return view.sendPastHold(ProgramStatus.queryReply) }
         let now = Date()
-        let shown = (topic, waitingFor)
+        let shown = (topic, waitingFor), first = signals.program.busy == nil
         guard signals.program.apply(body, now: now) else { return }
+        // Until now its output was all there was to go by, and drawing itself isn't a turn to call done.
+        if first, signals.program.busy == false { signals.lastWorking = nil }
         // A report without a title mid-turn doesn't rename the tab; one at rest does (a new conversation).
         if let title = signals.program.root?.title {
             reportedTitle = title

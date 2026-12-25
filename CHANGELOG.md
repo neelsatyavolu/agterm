@@ -51,6 +51,9 @@
 - Added: On Windows, a tab shows the status of an agent running over SSH, when that agent reports it.
 - Fixed: Messages from your phone, and the "continue" agterm sends after a lost connection, leave a draft you were writing in place.
 - Fixed: Long messages from your phone to a cloud tab are sent instead of waiting in the agent's box.
+- Fixed: Other agents can message an Antigravity tab; agterm took its empty box for a draft you were writing.
+- Fixed: Codex no longer shows as done when it has only just started, and its tab title no longer repeats the folder.
+- Fixed: On Windows, tab titles leave out the agent's spinner symbol.
 
 ## 1.5.1 — 2026-12-20
 - Fixed: agterm for Windows showed a WSL tab running Claude Code as Codex when Claude had started Codex in the background. A tab now shows the agent in its terminal's foreground, so other computers see it as Claude and can ask it questions.

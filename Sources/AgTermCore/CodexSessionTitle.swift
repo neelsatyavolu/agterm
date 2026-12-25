@@ -8,6 +8,12 @@ public enum CodexSessionTitle {
         topic.isEmpty || topic == "Codex" || topic == (cwd as NSString).lastPathComponent
     }
 
+    /// Codex titles a named thread "Fix login | folder"; tabs show the folder on its own line.
+    public static func withoutFolder(_ topic: String, cwd: String) -> String {
+        let suffix = " | " + (cwd as NSString).lastPathComponent
+        return topic.hasSuffix(suffix) && topic.count > suffix.count ? String(topic.dropLast(suffix.count)) : topic
+    }
+
     /// The thread's name when Codex has given it one, else the first prompt.
     public static func title(threadName: String?, scanner: Scanner) -> String? {
         threadName ?? scanner.title
