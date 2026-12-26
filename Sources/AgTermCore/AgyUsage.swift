@@ -10,19 +10,25 @@ public struct AgyUsage: Equatable, Sendable {
         public let input: Int
         public let output: Int
         public let cacheRead: Int
+        /// The steps this call made: its reply, then the tools it ran.
+        let steps: [Int]
 
         /// Nil while the call has no counts yet.
         public init?(_ data: Data) {
-            guard let call = ProtoFields(data).message(1), let counts = call.message(4) else { return nil }
+            let row = ProtoFields(data)
+            guard let call = row.message(1), let counts = call.message(4) else { return nil }
             model = call.string(19) ?? ""
             input = max(counts.int(2) ?? 0, 0)
             output = max(counts.int(3) ?? 0, 0)
             cacheRead = max(counts.int(5) ?? 0, 0)
+            steps = row.ints(2)
         }
     }
 
     /// By row, so one read again while it's still being written replaces itself.
-    private var generations: [Int: Generation] = [:]
+    private(set) var generations: [Int: Generation] = [:]
+    /// By step, for Teams (`events`).
+    private(set) var facts: [Int: StepFact] = [:]
     private var edits: [Int: Lines] = [:]
     private struct Lines: Equatable, Sendable { var added: Int; var removed: Int }
 
@@ -52,6 +58,7 @@ public struct AgyUsage: Equatable, Sendable {
     public mutating func add(steps: [AgyStep]) {
         for step in steps {
             let entries = AgyTimeline.entries([step])
+            facts[step.index] = StepFact(step, entries: entries)
             if firstPrompt == nil { firstPrompt = entries.first { $0.kind == "user" }?.text.flatMap(ConversationParser.promptTitle) }
             let done = entries.filter { $0.kind == "tool" && $0.status == "ok" }
             let lines = Lines(added: done.reduce(0) { $0 + ($1.additions ?? 0) }, removed: done.reduce(0) { $0 + ($1.deletions ?? 0) })

@@ -72,7 +72,7 @@ enum AgyConversations {
         }
     }
 
-    private static func metadata(_ url: URL) -> Data? {
+    static func metadata(_ url: URL) -> Data? {
         query(url, "SELECT data FROM trajectory_metadata_blob LIMIT 1") { blob($0, 0) }?.first
     }
 

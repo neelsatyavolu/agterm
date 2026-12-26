@@ -48,7 +48,7 @@ export function teamHelp({ team, role }) {
           <div class="pnl-h"><h3>What agterm Teams is</h3></div>
           <div class="pnl-b help-prose">
             <p>
-              Teams is org analytics for AI coding agents on Mac: Claude, Codex, Grok, and the
+              Teams is org analytics for AI coding agents on Mac: Claude, Codex, Grok, Antigravity, and the
               others you run in agterm or agmux. It answers questions like how much the team
               spent on tokens this month, who is blocked waiting on approvals, and which models
               people actually use.
@@ -95,7 +95,7 @@ export function teamHelp({ team, role }) {
               <div>
                 <b>Keep working as usual</b>
                 <div class="m">
-                  Use Claude, Codex, Grok, and the rest. The app uploads about every two minutes when
+                  Use Claude, Codex, Grok, Antigravity, and the rest. The app uploads about every two minutes when
                   linked and on a team. Overview stays empty until the first successful upload —
                   empty means “no data yet,” not “everyone did zero work.”
                 </div>

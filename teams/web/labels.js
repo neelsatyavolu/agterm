@@ -6,6 +6,7 @@ const PROVIDER_LABELS = {
   claude: "Claude Code",
   codex: "Codex",
   grok: "Grok",
+  antigravity: "Antigravity",
   cursor: "Cursor",
   kimi: "Kimi",
   opencode: "OpenCode",

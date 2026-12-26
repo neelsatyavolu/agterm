@@ -14,6 +14,8 @@ struct AgentUsage: Equatable {
     var costIncomplete = false
     /// Whether `added` and `removed` were counted; when not, the tab shows its git diff.
     var countsLines = true
+    /// Grok and Antigravity: the conversation, when it's certainly this tab's (`TeamsClaims`).
+    var conversation: String?
 
     init(added: Int = 0, removed: Int = 0) {
         self.added = added
@@ -82,6 +84,8 @@ final class TranscriptDiff {
             result.model = grok.model
             result.tokens = grok.tokens
             result.costUSD = grok.costUSD
+            // Only a run agterm named, and not a one-shot or subagent run made in the same folder.
+            if target.grokSession != nil, GrokFiles.summary(dir)?.interactive == true { result.conversation = dir.lastPathComponent }
             return result
         }
     }
@@ -106,6 +110,7 @@ final class TranscriptDiff {
             result.model = read.usage.model
             result.tokens = read.usage.tokens
             (result.costUSD, result.costIncomplete) = (cost.usd, cost.incomplete)
+            result.conversation = file.deletingPathExtension().lastPathComponent
             return (result, read.usage.firstPrompt)
         }
     }

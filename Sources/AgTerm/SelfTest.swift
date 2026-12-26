@@ -39,8 +39,11 @@ enum SelfTest {
             return
         }
         if let out = ProcessInfo.processInfo.environment["AGTERM_TEAMS_PREVIEW"] {
-            let ids = Set((ProcessInfo.processInfo.environment["AGTERM_TEAMS_CLAUDE"] ?? "").split(separator: ",").map(String.init))
-            let payload = TeamsSync.previewPayload(claudeSessions: ids)
+            let since = ProcessInfo.processInfo.environment["AGTERM_TEAMS_SINCE"].flatMap(Double.init).map(Date.init(timeIntervalSince1970:)) ?? .distantPast
+            func ids(_ name: String) -> [String: Date] {
+                Dictionary((ProcessInfo.processInfo.environment[name] ?? "").split(separator: ",").map { (String($0), since) }) { a, _ in a }
+            }
+            let payload = TeamsSync.previewPayload(claims: [.claude: ids("AGTERM_TEAMS_CLAUDE"), .grok: ids("AGTERM_TEAMS_GROK"), .agy: ids("AGTERM_TEAMS_AGY")])
             if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) {
                 try? data.write(to: URL(fileURLWithPath: out))
             }

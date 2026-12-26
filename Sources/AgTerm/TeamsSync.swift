@@ -38,11 +38,11 @@ final class TeamsSync {
         let account = TeamsAccount.shared
         guard !running, account.isSignedIn, let token = account.token else { return }
         running = true
-        let claims = TeamsClaims.shared.claudeSessions
+        let claims = TeamsClaims.shared.sessions
         let spans = TeamsLoginSpans.shared.all
         let memory = memory
         worker.async { [weak self] in
-            let result = Self.collectBuckets(claudeSessions: claims, spans: spans, memory: memory)
+            let result = Self.collectBuckets(claims: claims, spans: spans, memory: memory)
             let changes = Self.changes(buckets: result.buckets, accounts: result.accounts, ledger: Self.readLedger(), now: Date())
             Task { @MainActor in
                 guard let self else { return }
@@ -70,14 +70,19 @@ final class TeamsSync {
         var claudeFiles: [String: [URL]] = [:]
         var codexStarted: [String: Bool] = [:]
         var codexOwners: [String: String] = [:]
+        var grokFolders: [String: URL] = [:]
+        /// Antigravity databases: their size and date when read, and what was in them.
+        var agy: [String: (stamp: String, folder: String, usage: AgyUsage)] = [:]
     }
 
-    private nonisolated static func collectBuckets(claudeSessions: Set<String>, spans: [LoginSpan], memory: Memory)
+    private nonisolated static func collectBuckets(claims: [TeamsClaims.Agent: [String: Date]], spans: [LoginSpan], memory: Memory)
         -> (buckets: [HourlyBucket], accounts: [AccountBucket], memory: Memory) {
         let cutoff = Date().addingTimeInterval(-windowDays * 86400)
+        let claudeSessions = Set((claims[.claude] ?? [:]).keys)
         // Costs are set per event when a line is first read, as agmux does.
         let prices = PriceList.current()
-        var next = Memory(claudeFiles: memory.claudeFiles, codexStarted: memory.codexStarted, codexOwners: memory.codexOwners)
+        var next = Memory(claudeFiles: memory.claudeFiles, codexStarted: memory.codexStarted, codexOwners: memory.codexOwners,
+                          grokFolders: memory.grokFolders)
         var events: [UsageEvent] = []
 
         // Agents only append, so only the lines added since the last sync are read.
@@ -152,6 +157,40 @@ final class TeamsSync {
                 }
             }
         }
+        // Grok: what it writes when a turn ends, and its log for the tools in between.
+        let grok = claims[.grok] ?? [:]
+        if grok.keys.contains(where: { next.grokFolders[$0] == nil }) { next.grokFolders.merge(GrokFiles.folders(of: Set(grok.keys))) { old, _ in old } }
+        var counted: Set<String> = []
+        for (id, since) in grok.sorted(by: { $0.key < $1.key }) {
+            guard let dir = next.grokFolders[id], let summary = GrokFiles.summary(dir) else { continue }
+            let first = events.count
+            use(dir.appendingPathComponent("updates.jsonl")) {
+                GrokTranscript.Activity(sessionID: id, cwd: summary.cwd, model: summary.model, prices: prices)
+            }
+            events.replaceSubrange(first..., with: events[first...].filter { $0.at >= since })
+            guard let usage = try? String(contentsOf: dir.appendingPathComponent("usage.json"), encoding: .utf8) else { continue }
+            events += GrokTranscript.turns(usage: usage, sessionID: id, cwd: summary.cwd, since: since, counted: &counted)
+        }
+        for (id, since) in (claims[.agy] ?? [:]).sorted(by: { $0.key < $1.key }) {
+            let file = AgyConversations.folder.appendingPathComponent(id + ".db")
+            guard AgyConversations.changed(file) >= cutoff else { continue }
+            var read = memory.agy[id] ?? ("", "", AgyUsage())
+            let stamp = AgyConversations.stamp(file)
+            if read.stamp != stamp {
+                autoreleasepool {
+                    guard let calls = AgyConversations.generations(file, from: read.usage.nextGeneration),
+                          let steps = AgyConversations.steps(file, from: read.usage.nextStep) else { return }
+                    calls.forEach { read.usage.add(generation: $0.index, $0.data) }
+                    read.usage.add(steps: steps)
+                    read.stamp = stamp
+                }
+            }
+            if read.folder.isEmpty { read.folder = AgyConversations.metadata(file).flatMap(AgyUsage.workspace) ?? "" }
+            next.agy[id] = read
+            // Sent without its project, the same hour would count twice once the project is known.
+            guard !read.folder.isEmpty else { continue }
+            events += read.usage.events(sessionID: id, cwd: read.folder, prices: prices).filter { $0.at >= since }
+        }
         // A request copied into both a session's transcript and a subagent's counts once.
         events = ClaudeTranscript.reconcile(events)
         let now = Date()
@@ -170,10 +209,10 @@ final class TeamsSync {
         return String(decoding: data[..<end], as: UTF8.self)
     }
 
-    /// The exact upload body for these Claude sessions plus agterm's Codex sessions, without sending
-    /// it (self-test and debugging).
-    nonisolated static func previewPayload(claudeSessions: Set<String>) -> [String: Any] {
-        let collected = collectBuckets(claudeSessions: claudeSessions, spans: TeamsLoginSpans.shared.all, memory: Memory())
+    /// The exact upload body for these sessions plus agterm's Codex sessions, without sending it
+    /// (self-test and debugging).
+    nonisolated static func previewPayload(claims: [TeamsClaims.Agent: [String: Date]]) -> [String: Any] {
+        let collected = collectBuckets(claims: claims, spans: TeamsLoginSpans.shared.all, memory: Memory())
         return payload(buckets: collected.buckets, accounts: collected.accounts, labels: [])
     }
 

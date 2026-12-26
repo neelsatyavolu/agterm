@@ -84,6 +84,7 @@
 - Fixed: On Windows, PowerShell tabs follow you when you `cd`. The folder, branch, changes panel and new tabs used to stay on the folder the tab started in.
 - Fixed: The Pi, Cline and Kimi logos show in light themes.
 - Added: On Windows, OpenCode, Kilo Code and Antigravity tabs in WSL show their cost, and Antigravity tabs show the lines it changed.
+- Added: agterm Teams counts Grok and Antigravity sessions too: tokens, cost, turns, tools and lines changed. Only conversations in agterm tabs count, from this version on.
 
 ## 1.5.1 — 2026-12-20
 - Fixed: agterm for Windows showed a WSL tab running Claude Code as Codex when Claude had started Codex in the background. A tab now shows the agent in its terminal's foreground, so other computers see it as Claude and can ask it questions.

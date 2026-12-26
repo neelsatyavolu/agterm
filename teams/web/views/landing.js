@@ -26,7 +26,7 @@ export function landing({ next }) {
         <section class="landing-wrap landing-hero">
           <h1 class="landing-title">See how your team uses AI coding agents.</h1>
           <p class="landing-lead">
-            Tokens, active hours, budgets and leaderboards across Claude, Codex and Grok, from
+            Tokens, active hours, budgets and leaderboards across Claude, Codex, Grok and Antigravity, from
             sessions your team runs in agterm or agmux. Aggregates only. Never prompts, diffs or source code.
           </p>
           <div class="landing-actions">

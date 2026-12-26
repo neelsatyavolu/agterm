@@ -33,7 +33,7 @@ export const NEVER = [
   "Personal provider credentials",
   "Keystrokes, screenshots, screen recording",
   "Live “watch someone code” views — the product has none",
-  "Claude Code, Codex, or Grok sessions you started outside agmux and agterm",
+  "Claude Code, Codex, Grok, or Antigravity sessions you started outside agmux and agterm",
 ];
 
 /** Shorter phrasing for the constrained join step, same meaning and order. */

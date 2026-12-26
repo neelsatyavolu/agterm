@@ -252,13 +252,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
                     guard let read, let session, session.agentName == "agy" else { return }
                     session.updateAgentUsage(read.usage)
                     session.updateTranscriptTitle(read.title)
+                    if let id = read.usage.conversation, let since = session.agentRunningSince { TeamsClaims.shared.record(.agy, id, since: since) }
                 }
                 if session.agentUsage != nil { continue }
             }
             // Grok writes its totals only when a turn ends, so until its first one the git diff shows.
             if session.agentName == "grok", let target = TranscriptFollower.Target(session) {
                 transcripts.grok(target) { [weak session] usage in
-                    if let usage { session?.updateAgentUsage(usage) }
+                    guard let usage else { return }
+                    session?.updateAgentUsage(usage)
+                    if let id = usage.conversation, let since = target.since { TeamsClaims.shared.record(.grok, id, since: since) }
                 }
                 if session.agentUsage != nil { continue }
             }
