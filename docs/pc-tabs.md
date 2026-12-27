@@ -24,8 +24,15 @@ Methods (`windows/src/mac_view.rs`; the worker refuses any other): `window.tabs 
 - On This Mac nothing is connected, so the menu shows a PC's tab count only while you're on it.
 
 ## Size
-A tab has one size. It takes that of the window typed in last; the others draw it as it is. When the Mac
-lets go, the tab gets the PC window's size back.
+The PC sends the grid size before the first screen and again after reconnecting. Watching, scrolling
+and resizing the Mac window leave the PC grid alone. Typing gives the tab the typing window’s size.
+The other window scales the display down if needed. When the Mac disconnects while it controls the
+size, the worker restores the most recent size it saw from the other window. A PC running 1.7.0
+doesn’t send an initial grid, so the Mac may wrap differently until it sees a resize.
+
+If a Windows agent reports `connect EPERM` on the agterm pipe, check whether agterm was started as
+administrator. Close the window normally, leaving the sessions helper running, and reopen agterm from
+Start as the same user without elevation. Keep the pipe permissions private.
 
 ## Terminal answers and the clipboard
 The PC answers what programs ask their terminal, so the Mac's view drops its own answers. A program there

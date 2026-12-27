@@ -38,12 +38,29 @@ final class TeamsToolsTests: XCTestCase {
         XCTAssertEqual([lines.added, lines.removed], [2, 1])
     }
 
+    func testHeaderLikeLinesInsideHunksCountOnDesktopAndPhone() {
+        let patch = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n--- comment\n+++i\n"
+            + "diff --git a/y b/y\n--- a/y\n+++ b/y\n@@ -0,0 +1 @@\n++++\n"
+        let lines = TeamsTools.unifiedDiffLines(patch)
+        XCTAssertEqual([lines.added, lines.removed], [2, 1])
+        let phone = TimelineTools.countDiffPlusMinus(patch)
+        XCTAssertEqual([phone.additions, phone.deletions], [2, 1])
+        XCTAssertEqual(TeamsTools.unifiedDiffLines("*** Add File: x\n+++i\n").added, 1)
+    }
+
     func testReplacementCountsBothSides() {
         let edit = TeamsTools.replacementLines(old: "a\nb", new: "a\nb\nc")
         XCTAssertEqual([edit.added, edit.removed], [3, 2])
         // A pure insertion removes nothing.
         let insert = TeamsTools.replacementLines(old: "", new: "new line")
         XCTAssertEqual([insert.added, insert.removed], [1, 0])
+    }
+
+    func testConcatenatedUnifiedDiffWithoutGitPreambles() {
+        let first = "--- a\n+++ b\n@@ -1,2 +1,2 @@\n same\n--- x\n+++ y\n"
+        let second = "--- c\n+++ d\n@@ -1 +1 @@\n-old\n+new\n"
+        let lines = TeamsTools.unifiedDiffLines(first + second)
+        XCTAssertEqual([lines.added, lines.removed], [2, 2])
     }
 
     func testAddSumsEveryCounter() {

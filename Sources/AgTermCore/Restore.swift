@@ -320,7 +320,7 @@ public enum AgentResume {
     /// How each agent is told which conversation to go on with (from each CLI's --help). Gemini
     /// takes only a number in its list.
     private static let byID: [String: String] = [
-        "agy": "--conversation", "opencode": "--session", "kilo": "--session", "pi": "--session", "kimi": "--session",
+        "agy": "--conversation", "opencode": "--session", "kilo": "--session", "kimi": "--session",
         "droid": "--resume", "grok": "--resume",
     ]
 
@@ -330,9 +330,29 @@ public enum AgentResume {
     public static func continueCommandLine(agent: String, argv: [String], conversation: String? = nil) -> String? {
         guard let kind = AgentKind.named(agent), var flags = continueLatest[kind.id],
               !argv.dropFirst().contains(where: { ["-p", "--print", "--prompt"].contains($0) }) else { return nil }
-        // Pi's files are "<date>_<id>"; it takes the ID.
-        let id = kind.id == "pi" ? conversation?.split(separator: "_").last.map(String.init) : conversation
-        if let flag = byID[kind.id], let id, id.range(of: #"^[0-9A-Za-z][0-9A-Za-z_-]{5,99}$"#, options: .regularExpression) != nil { flags = [flag, id] }
+        if kind.id == "pi" {
+            let mode = PiSessions.value("--mode", in: argv)
+            guard !argv.contains("--no-session"), mode != "rpc", mode != "json", !argv.contains("--export") else { return nil }
+            // Older workspaces used <date>_<uuid>. New records keep the full path, which
+            // also works for custom file names and sessions started in another directory.
+            if let conversation {
+                if PiSessions.isPath(conversation) {
+                    flags = ["--session", conversation]
+                } else if let id = conversation.split(separator: "_").last, UUID(uuidString: String(id)) != nil {
+                    flags = ["--session", String(id)]
+                }
+            } else if let session = PiSessions.value("--session", in: argv) {
+                flags = ["--session", session]
+            } else if argv.contains("--fork") {
+                return nil
+            }
+            if let directory = PiSessions.value("--session-dir", in: argv) { flags += ["--session-dir", directory] }
+            // This line is typed into a terminal. A path may contain literal control keys.
+            guard flags.allSatisfy({ $0.rangeOfCharacter(from: .controlCharacters) == nil }) else { return nil }
+        } else if let flag = byID[kind.id], let id = conversation,
+                  id.range(of: #"^[0-9A-Za-z][0-9A-Za-z_-]{5,99}$"#, options: .regularExpression) != nil {
+            flags = [flag, id]
+        }
         return (["command", kind.command] + flags.map(ShellEscape.argument)).joined(separator: " ")
     }
 

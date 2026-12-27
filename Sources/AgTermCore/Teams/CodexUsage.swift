@@ -64,50 +64,31 @@ struct CodexUsageFields: Equatable {
 /// totals are not counted twice.
 struct CodexSessionCounter {
     private static let seenLimit = 64
-    private var counted = CodexUsageFields()
-    private var watermark: CodexUsageFields?
+    private var watermark = CodexUsageFields()
     private var seen: [CodexUsageFields] = []
 
     /// The usage this line adds, or nil when it adds nothing.
     mutating func apply(last: CodexUsageFields?, total: CodexUsageFields?) -> CodexUsageFields? {
-        let before = counted
-        if let total {
-            // A repeated zero is still a reset; rebase before deduplication.
-            if total.isEmpty {
-                watermark = total
-                seen.removeAll()
-                return nil
-            }
-            if seen.contains(total) { return nil }
-            if let previous = watermark, total.isBelow(previous) {
-                remember(total)
-                if let last { counted = counted.plus(last) }
-                watermark = total
-                return delta(since: before)
-            }
-            let growth = total.minus(watermark ?? CodexUsageFields())
-            counted = counted.plus(last.map { $0.componentMin(growth) } ?? growth)
+        guard let total else {
+            // Stay in the current segment even if earlier totals were reset or capped.
+            guard let last, !last.isEmpty else { return nil }
+            watermark = watermark.plus(last)
+            return last
+        }
+        if total.isEmpty {
             watermark = total
-            remember(total)
-            return delta(since: before)
+            seen.removeAll()
+            return nil
         }
-        if let last {
-            counted = counted.plus(last)
-            watermark = counted
-            return delta(since: before)
-        }
-        return nil
-    }
-
-    private func delta(since before: CodexUsageFields) -> CodexUsageFields? {
-        let d = counted.minus(before)
-        return d.isEmpty ? nil : d
-    }
-
-    private mutating func remember(_ total: CodexUsageFields) {
-        guard !seen.contains(total) else { return }
+        guard !seen.contains(total) else { return nil }
         seen.append(total)
         if seen.count > Self.seenLimit { seen.removeFirst() }
+        let previous = watermark
+        watermark = total
+        if total.isBelow(previous) { return last?.isEmpty == false ? last : nil }
+        let growth = total.minus(previous)
+        let delta = last?.componentMin(growth) ?? growth
+        return delta.isEmpty ? nil : delta
     }
 }
 

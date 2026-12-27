@@ -54,7 +54,7 @@ pub fn installed(skip: &std::path::Path, wsl: bool) -> Vec<&'static AgentKind> {
 
 /// Package folder names some agents install under when run by node or python.
 const PACKAGES: &[(&str, &str)] =
-    &[("claude-code", "claude"), ("gemini-cli", "gemini"), ("qwen-code", "qwen"), ("kilocode", "kilo")];
+    &[("claude-code", "claude"), ("gemini-cli", "gemini"), ("qwen-code", "qwen"), ("kilocode", "kilo"), ("pi-coding-agent", "pi")];
 const INTERPRETERS: &[&str] = &["node", "bun", "deno", "python", "python3", "uv", "uvx", "py"];
 
 /// A path's last component without `.exe`/`.cmd`/`.js`…, lowercased: `C:\x\Claude.EXE` → `claude`.
@@ -111,6 +111,12 @@ mod tests {
 
     fn argv(parts: &[&str]) -> Vec<String> {
         parts.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn recognises_pi_from_its_npm_package() {
+        assert_eq!(agent_for_argv(&argv(&["node", r"C:\npm\node_modules\@mariozechner\pi-coding-agent\dist\cli.js"])), Some("pi"));
+        assert_eq!(agent_for_argv(&argv(&["node", "/usr/lib/node_modules/@earendil-works/pi-coding-agent/dist/cli.js"])), Some("pi"));
     }
 
     #[test]

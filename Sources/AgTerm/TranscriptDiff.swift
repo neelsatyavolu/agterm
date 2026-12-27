@@ -7,6 +7,7 @@ struct AgentUsage: Equatable {
     var removed = 0
     /// The model of the latest turn, as the transcript names it.
     var model: String?
+    var transcriptTitle: String?
     /// Input and output tokens, not counting cache reads and writes.
     var tokens = 0
     var costUSD = 0.0
@@ -22,14 +23,14 @@ struct AgentUsage: Equatable {
         self.removed = removed
     }
 
-    init(_ events: [UsageEvent]) {
+    init(_ events: [UsageEvent], own: [UsageEvent]) {
+        model = own.last { ModelName.short($0.model) != nil }?.model
         for event in events {
             added += event.tools.linesAdded
             removed += event.tools.linesRemoved
             tokens += event.tokensIn + event.tokensOut
             costUSD += event.costUSD
             costIncomplete = costIncomplete || event.costIncomplete
-            if ModelName.short(event.model) != nil { model = event.model }
         }
     }
 }
@@ -41,35 +42,51 @@ final class TranscriptDiff {
     private var inFlight = Set<String>()
     /// Per transcript: how far it has been read, the parser's state there, and its events.
     /// Agents only append, so each poll reads just the new lines.
-    private var tails: [String: (offset: UInt64, parser: any TranscriptLineParser, events: [UsageEvent], edits: [String: LineChange], priced: PricedModels)] = [:]
+    private struct Snapshot {
+        let revision = UUID()
+        var claudeTitle: ClaudeSessionTitle.Scanner?
+        var codexTitle: CodexSessionTitle.Scanner?
+        let events: [UsageEvent]
+        let edits: [String: LineChange]
+    }
+    private var tails: [String: (offset: UInt64, modified: Date?, inode: UInt64?, parser: any TranscriptLineParser, snapshot: Snapshot, priced: PricedModels)] = [:]
+    private var totals: [String: (revisions: [UUID], usage: AgentUsage)] = [:]
+
+    /// Include every helper in the cache key. Repricing also gives a file a new revision.
+    private func total(_ file: URL, _ own: Snapshot, _ helpers: [Snapshot], calculate: () -> AgentUsage) -> AgentUsage {
+        let revisions = [own.revision] + helpers.map(\.revision)
+        if let hit = totals[file.path], hit.revisions == revisions { return hit.usage }
+        let usage = calculate()
+        totals[file.path] = (revisions, usage)
+        return usage
+    }
+
     /// Where each Claude session's transcript was found, so polls don't list ~/.claude/projects.
     private var claudePaths: [String: URL] = [:]
-    /// Per transcript: how far it has been scanned for a title, and the scan so far.
-    private var titles: [String: (offset: UInt64, scanner: ClaudeSessionTitle.Scanner)] = [:]
-    private var codexTitles: [String: (offset: UInt64, scanner: CodexSessionTitle.Scanner)] = [:]
     /// Per Antigravity conversation: what was read, and its files' stamp then. Used on `queue`.
     private var agyReads: [URL: (stamp: String, usage: AgyUsage)] = [:]
     /// Used on `queue`.
     private let records = AgentRecords()
-    /// Per session_index.jsonl: its size when read, and the thread names in it.
-    private var threadNames: [String: (size: UInt64, names: [String: String])] = [:]
-    private let lock = NSLock()
+    /// A rename can change the thread index without changing its length.
+    private var threadNames: [String: (size: UInt64, modified: Date?, names: [String: String])] = [:]
 
     /// Claude Code: the session's transcript under ~/.claude/projects, plus its subagents' and
     /// workflow agents' transcripts, whose tokens and edits are the session's too.
     func claude(sessionID: String, completion: @escaping (AgentUsage?) -> Void) {
         run(key: "claude:" + sessionID, completion: completion) {
             guard let file = self.claudeFile(sessionID),
-                  let own = self.read(file, parser: { ClaudeTranscript.Parser(sessionID: sessionID, fallbackDir: "", prices: PriceList.current()) }) else { return nil }
+                  let own = self.read(file, claudeTitle: .init(), parser: { ClaudeTranscript.Parser(sessionID: sessionID, fallbackDir: "", prices: PriceList.current()) }) else { return nil }
             let helpers = ClaudeTranscript.subagentFiles(of: file).compactMap { child in
                 self.read(child) { ClaudeTranscript.Parser(sessionID: sessionID, fallbackDir: "subagents", prices: PriceList.current()) }
             }
-            var usage = AgentUsage(helpers.isEmpty ? own.events : ClaudeTranscript.reconcile(own.events + helpers.flatMap(\.events)))
-            let edits = helpers.reduce(own.edits) { $0.merging($1.edits) { a, _ in a } }.values.reduce(LineChange(), +)
-            (usage.added, usage.removed) = (edits.added, edits.removed)
-            // The session's model, not whichever one a subagent ran last.
-            usage.model = AgentUsage(own.events).model
-            return usage
+            return self.total(file, own, helpers) {
+                let events = helpers.isEmpty ? own.events : ClaudeTranscript.reconcile(own.events + helpers.flatMap(\.events))
+                var usage = AgentUsage(events, own: own.events)
+                usage.transcriptTitle = own.claudeTitle?.title
+                let edits = helpers.reduce(own.edits) { $0.merging($1.edits) { a, _ in a } }.values.reduce(LineChange(), +)
+                (usage.added, usage.removed) = (edits.added, edits.removed)
+                return usage
+            }
         }
     }
 
@@ -84,6 +101,7 @@ final class TranscriptDiff {
             result.model = grok.model
             result.tokens = grok.tokens
             result.costUSD = grok.costUSD
+            result.costIncomplete = grok.costIncomplete
             // Only a run agterm named, and not a one-shot or subagent run made in the same folder.
             if target.grokSession != nil, GrokFiles.summary(dir)?.interactive == true { result.conversation = dir.lastPathComponent }
             return result
@@ -129,63 +147,23 @@ final class TranscriptDiff {
         }
     }
 
-    /// Claude Code: the session's name from its transcript, for when the terminal title has none.
-    func claudeTitle(sessionID: String, completion: @escaping (String?) -> Void) {
-        run(key: "claude-title:" + sessionID, completion: completion) {
-            guard let file = self.claudeFile(sessionID),
-                  let size = TranscriptFile.attributes(file.path)?[.size] as? UInt64 else { return nil }
-            self.lock.lock()
-            var scan = self.titles[file.path]
-            self.lock.unlock()
-            if let hit = scan, hit.offset == size { return hit.scanner.title }
-            // A shorter file was replaced or rewritten: start over.
-            if scan == nil || size < scan!.offset { scan = (0, ClaudeSessionTitle.Scanner()) }
-            guard var (offset, scanner) = scan,
-                  let end = TranscriptFile.read(file.path, from: offset, line: { scanner.feed($0) }) else { return nil }
-            offset = end
-            self.lock.lock()
-            self.titles[file.path] = (offset, scanner)
-            self.lock.unlock()
-            return scanner.title
-        }
-    }
-
     /// Codex: the rollout the tab has open, plus those of the subagents and auto-review threads
     /// it ran, whose tokens and edits are its own.
-    func codex(rollout: String, completion: @escaping (AgentUsage?) -> Void) {
+    func codex(rollout: String, needsTitle: Bool = true, completion: @escaping (AgentUsage?) -> Void) {
         run(key: "codex:" + rollout, completion: completion) {
             let file = URL(fileURLWithPath: rollout)
             // A resumed conversation's helpers can be older than this run.
             let start = TranscriptFile.attributes(rollout)?[.creationDate] as? Date ?? Date()
             let parser = { (url: URL) in { CodexTranscript.Parser(sessionID: url.deletingPathExtension().lastPathComponent, prices: PriceList.current()) } }
-            guard let own = self.events(file, parser: parser(file)) else { return nil }
-            let helpers = Self.codexHelpers(of: file, since: start).flatMap { self.events($0, parser: parser($0)) ?? [] }
-            var usage = AgentUsage(own + helpers)
-            // The session's model, not whichever one a subagent ran last.
-            usage.model = AgentUsage(own).model
-            return usage
-        }
-    }
-
-    /// Codex: the session's thread name, else its first prompt, for the tab's title.
-    func codexTitle(rollout: String, completion: @escaping (String?) -> Void) {
-        run(key: "codex-title:" + rollout, completion: completion) {
-            let file = URL(fileURLWithPath: rollout)
-            guard let size = TranscriptFile.attributes(file.path)?[.size] as? UInt64 else { return nil }
-            let threadName = self.threadName(of: file)
-            self.lock.lock()
-            var scan = self.codexTitles[file.path]
-            self.lock.unlock()
-            if scan == nil || size < scan!.offset { scan = (0, CodexSessionTitle.Scanner()) }
-            guard var (offset, scanner) = scan else { return nil }
-            if offset < size, scanner.title == nil {
-                guard let end = TranscriptFile.read(file.path, from: offset, line: { scanner.feed($0) }) else { return nil }
-                offset = end
-                self.lock.lock()
-                self.codexTitles[file.path] = (offset, scanner)
-                self.lock.unlock()
+            guard let own = self.read(file, codexTitle: .init(), parser: parser(file)) else { return nil }
+            let helpers = Self.codexHelpers(of: file, since: start).compactMap { self.read($0, parser: parser($0)) }
+            var usage = self.total(file, own, helpers) {
+                AgentUsage(own.events + helpers.flatMap(\.events), own: own.events)
             }
-            return CodexSessionTitle.title(threadName: threadName, scanner: scanner)
+            if needsTitle, let scanner = own.codexTitle {
+                usage.transcriptTitle = CodexSessionTitle.title(threadName: self.threadName(of: file), scanner: scanner)
+            }
+            return usage
         }
     }
 
@@ -193,16 +171,13 @@ final class TranscriptDiff {
     private func threadName(of rollout: URL) -> String? {
         guard let range = rollout.path.range(of: "/sessions/", options: .backwards) else { return nil }
         let index = String(rollout.path[..<range.lowerBound]) + "/session_index.jsonl"
-        guard let size = TranscriptFile.attributes(index)?[.size] as? UInt64 else { return nil }
-        lock.lock()
+        guard let attributes = TranscriptFile.attributes(index), let size = attributes[.size] as? UInt64 else { return nil }
+        let modified = attributes[.modificationDate] as? Date
         var cached = threadNames[index]
-        lock.unlock()
-        if cached?.size != size {
-            let text = (try? String(contentsOfFile: index, encoding: .utf8)) ?? ""
-            cached = (size, ConversationParser.codexThreadNames(text))
-            lock.lock()
+        if cached?.size != size || cached?.modified != modified {
+            guard let text = try? String(contentsOfFile: index, encoding: .utf8) else { return nil }
+            cached = (size, modified, ConversationParser.codexThreadNames(text))
             threadNames[index] = cached
-            lock.unlock()
         }
         return cached?.names[CodexTranscript.sessionID(fromPath: rollout.path)]
     }
@@ -219,38 +194,42 @@ final class TranscriptDiff {
         }
     }
 
-    private func events(_ file: URL, parser: () -> any TranscriptLineParser) -> [UsageEvent]? { read(file, parser: parser)?.events }
-
-    private func read(_ file: URL, parser makeParser: () -> any TranscriptLineParser) -> (events: [UsageEvent], edits: [String: LineChange])? {
+    private func read(_ file: URL, claudeTitle: ClaudeSessionTitle.Scanner? = nil, codexTitle: CodexSessionTitle.Scanner? = nil,
+                      parser makeParser: () -> any TranscriptLineParser) -> Snapshot? {
         // Not URL.resourceValues: it caches on the URL, and cached URLs are reused.
-        guard let size = TranscriptFile.attributes(file.path)?[.size] as? UInt64 else { return nil }
-        lock.lock()
+        guard let attributes = TranscriptFile.attributes(file.path),
+              let size = attributes[.size] as? UInt64 else { return nil }
+        let modified = attributes[.modificationDate] as? Date
+        let inode = attributes[.systemFileNumber] as? UInt64
         var tail = tails[file.path]
-        lock.unlock()
-        let prices = PriceList.current()
-        if tail?.priced.isOutdated(by: prices) == true { tail = nil }
-        if let hit = tail, hit.offset == size { return (hit.events, hit.edits) }
-        // A shorter file was replaced or rewritten: start over.
-        if tail == nil || size < tail!.offset { tail = (0, makeParser(), [], [:], PricedModels()) }
-        guard var (offset, parser, _, _, _) = tail,
-              let end = TranscriptFile.read(file.path, from: offset, line: { parser.feed($0) }) else { return nil }
-        offset = end
-        let events = parser.events, edits = parser.edits
-        lock.lock()
-        tails[file.path] = (offset, parser, events, edits, PricedModels(events, prices: parser.prices))
-        lock.unlock()
-        return (events, edits)
+        if let hit = tail {
+            if hit.inode != inode || size < hit.offset || hit.priced.isOutdated(by: PriceList.current())
+                || (codexTitle != nil && hit.snapshot.codexTitle == nil) || (claudeTitle != nil && hit.snapshot.claudeTitle == nil) {
+                tail = nil
+            } else if hit.offset == size {
+                if hit.modified == modified { return hit.snapshot }
+                tail = nil
+            }
+        }
+        var parser = tail?.parser ?? makeParser()
+        // The root transcript supplies the title in the same pass. A replacement resets both.
+        var claude = tail?.snapshot.claudeTitle ?? claudeTitle
+        var codex = tail?.snapshot.codexTitle ?? codexTitle
+        guard let end = TranscriptFile.read(file.path, from: tail?.offset ?? 0, line: { line in
+            parser.feed(line)
+            claude?.feed(line)
+            codex?.feed(line)
+        }) else { return nil }
+        let snapshot = Snapshot(claudeTitle: claude, codexTitle: codex, events: parser.events, edits: parser.edits)
+        tails[file.path] = (end, modified, inode, parser, snapshot, PricedModels(snapshot.events, prices: parser.prices))
+        return snapshot
     }
 
     private func claudeFile(_ sessionID: String) -> URL? {
-        lock.lock()
         let known = claudePaths[sessionID]
-        lock.unlock()
         if let known, FileManager.default.fileExists(atPath: known.path) { return known }
         let found = Self.claudeTranscript(sessionID)
-        lock.lock()
         claudePaths[sessionID] = found
-        lock.unlock()
         return found
     }
 
@@ -352,6 +331,6 @@ final class TranscriptDiff {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         guard let data = try? handle.read(upToCount: 256 * 1024) else { return nil }
-        return String(decoding: data, as: UTF8.self).split(separator: "\n", maxSplits: 1).first.map(String.init)
+        return String(decoding: data.prefix { $0 != 0x0A }, as: UTF8.self)
     }
 }

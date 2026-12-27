@@ -29,7 +29,7 @@ out=.build/windows/agterm
 rm -rf "$out"
 mkdir -p "$out/mcp"
 cp "windows/target/$target/release/agterm.exe" "windows/target/$target/release/agterm-exec.exe" "$out/"
-cp Resources/mcp/agterm-mcp.bundle.mjs "$out/mcp/"
+cp Resources/mcp/agterm-mcp.bundle.mjs Resources/mcp/retired-memory.mjs Resources/mcp/pi-extension.mjs "$out/mcp/"
 cp Resources/mcp/LICENSE "$out/mcp/" 2>/dev/null || true
 cp windows/assets/fonts/JetBrainsMono-OFL.txt "$out/"
 cp "$out/agterm.exe" .build/windows/agterm.exe

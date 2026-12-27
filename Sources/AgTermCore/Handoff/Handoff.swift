@@ -3,7 +3,7 @@ import Foundation
 /// An agent that can take over another agent's conversation: started interactively with a
 /// first message that points it at the brief.
 public enum HandoffTarget: String, CaseIterable, Sendable {
-    case claude, codex, grok, gemini
+    case claude, codex, grok, gemini, pi
 
     public var title: String { AgentKind.named(rawValue)?.title ?? rawValue }
 

@@ -13,6 +13,14 @@ final class InputBoxTests: XCTestCase {
 
     private func read(_ lines: [String], x: Int, y: Int) -> InputBox { InputBox.read(rows(lines), x: x, y: y) }
 
+    func testPiOnlyAcceptsDeliveryInAnEmptyEditor() {
+        let line = "────────"
+        XCTAssertEqual(InputBox.read(rows([line, "   ", line]), x: 0, y: 1, agent: "pi"), .empty)
+        XCTAssertEqual(InputBox.read(rows([line, "draft", line]), x: 0, y: 1, agent: "pi"), .draft)
+        XCTAssertEqual(InputBox.read(rows([line, "", "draft", line]), x: 0, y: 1, agent: "pi"), .cutOff)
+        XCTAssertEqual(InputBox.read(rows(["select model", ""]), x: 0, y: 1, agent: "pi"), .cutOff)
+    }
+
     func testEmptyBoxes() {
         XCTAssertEqual(read(["────────", "❯\u{a0}~Try \"fix lint errors\"", "────────"], x: 2, y: 1), .empty)
         XCTAssertEqual(read(["────────", "❯", "────────"], x: 2, y: 1), .empty)

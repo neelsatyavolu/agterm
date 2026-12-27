@@ -82,6 +82,11 @@ pub fn apply_permissions(setup: &TabSetup, skipping: &[String], wsl: bool) -> Re
 
 pub fn start(repaint: Arc<dyn Fn() + Send + Sync>, settings: &Settings, profiles: &[Profile]) -> Services {
     let mut problems = Vec::new();
+    // An elevated window owns a pipe that the normal worker and restored tabs cannot open.
+    #[cfg(windows)]
+    if unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() } != 0 {
+        problems.push("Running as administrator can block Mac access and agent tools. Reopen agterm normally to reconnect.".into());
+    }
     let node = node::find_node();
     let bundle = paths::mcp_bundle();
     let setup = shims::default_setup(node.clone());

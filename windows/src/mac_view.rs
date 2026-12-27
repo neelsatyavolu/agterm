@@ -80,8 +80,8 @@ fn row(tab: &TabInfo) -> Value {
 pub struct PcTabs;
 
 impl PcTabs {
-    fn window_is_up() -> bool {
-        rpc::call(&paths::team_socket(), "app.status", json!({})).is_ok()
+    fn window_is_up() -> Result<bool, String> {
+        rpc::available(&paths::team_socket())
     }
 
     /// Opens agterm's window, as you would from the Start menu.
@@ -89,7 +89,7 @@ impl PcTabs {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         std::process::Command::new(exe).spawn().map_err(|e| format!("couldn't start agterm: {e}"))?;
         let deadline = Instant::now() + WINDOW_START;
-        while !Self::window_is_up() {
+        while !Self::window_is_up()? {
             if Instant::now() > deadline {
                 return Err("agterm didn't open on this PC.".into());
             }
@@ -110,7 +110,7 @@ impl Tabs for PcTabs {
         if !matches!(method, "window.tabs" | "window.new" | "window.close" | "window.seen") {
             return Err(format!("This agterm doesn't know {method}."));
         }
-        if !Self::window_is_up() {
+        if !Self::window_is_up()? {
             if params.get("start") != Some(&json!(true)) {
                 return Err("agterm isn't open on this PC.".into());
             }
@@ -137,6 +137,7 @@ struct View {
     id: String,
     viewer: String,
     to_tab: Sender<ToTab>,
+    restores_grid: bool,
     sizes: Arc<Mutex<Sizes>>,
     left: Arc<AtomicBool>,
 }
@@ -145,12 +146,32 @@ struct View {
 struct Sizes {
     before: Size,
     mine: Option<Size>,
-    /// What the tab has now, when the helper says (1.6.2 and later).
-    now: Option<Size>,
+    pending: std::collections::VecDeque<Size>,
 }
 
-fn same(a: &Size, b: &Size) -> bool {
-    (a.cols, a.lines) == (b.cols, b.lines)
+fn grid(size: &Size) -> Message {
+    Message::Resize(json!({"cols": size.cols, "rows": size.lines, "width": 0, "height": 0}))
+}
+
+impl Sizes {
+    /// A drag can send another resize before the last echo comes back.
+    fn changed(&mut self, size: &Size) -> bool {
+        if let Some(index) = self.pending.iter().position(|s| s == size) {
+            self.pending.drain(..=index);
+            if self.mine.is_some() {
+                return false;
+            }
+            // A peer resize reached the Mac while its own resize was in flight.
+            // Forward each echo so it draws at the actual grid again.
+            if self.pending.is_empty() {
+                self.mine = Some(size.clone());
+            }
+            return true;
+        }
+        self.before = size.clone();
+        self.mine = None;
+        true
+    }
 }
 
 impl View {
@@ -158,13 +179,17 @@ impl View {
         let viewer = uuid::Uuid::new_v4().to_string();
         let request = |op: &str| Request { op: op.into(), id: id.into(), viewer: viewer.clone(), ..Request::default() };
         let (output, reply) = connect(&helper, &request("output")).map_err(|e| e.to_string())?;
-        let (input, _) = connect(&helper, &request("input")).map_err(|e| e.to_string())?;
+        let (input, connected) = connect(&helper, &request("input")).map_err(|e| e.to_string())?;
         let sizes = Arc::new(Mutex::new(Sizes { before: reply.size.clone(), ..Sizes::default() }));
         let left = Arc::new(AtomicBool::new(false));
         let info = json!({"id": id, "pid": reply.pid, "cwd": "", "startedAt": iso::format(iso::now()), "attached": true});
 
         let (again, socket, shown, gone, name) = (request("output"), helper.clone(), sizes.clone(), left.clone(), id.to_string());
         std::thread::spawn(move || {
+            // The snapshot wraps at the PC's columns, even before the Mac types.
+            if events.send(Event::Message(grid(&reply.size))).is_err() {
+                return;
+            }
             let mut output = output;
             loop {
                 let frame = read_frame(&mut output);
@@ -176,19 +201,24 @@ impl View {
                     Ok((SIZE, size)) => {
                         let Ok(size) = serde_json::from_slice::<Size>(&size) else { continue };
                         let mut sizes = shown.lock().unwrap();
-                        sizes.now = Some(size.clone());
-                        if sizes.mine.as_ref().is_some_and(|mine| same(mine, &size)) {
+                        if !sizes.changed(&size) {
                             continue;
                         }
-                        Message::Resize(json!({"cols": size.cols, "rows": size.lines, "width": 0, "height": 0}))
+                        grid(&size)
                     }
                     Ok((EXITED, _)) => break,
                     Ok(_) => continue,
                     // Too far behind: the helper let go, and a new look starts from a fresh screen.
                     Err(_) => match connect(&socket, &again) {
-                        Ok((stream, _)) => {
+                        Ok((stream, reply)) => {
                             output = stream;
-                            continue;
+                            let mut sizes = shown.lock().unwrap();
+                            sizes.pending.clear();
+                            if sizes.mine.as_ref() == Some(&reply.size) {
+                                continue;
+                            }
+                            sizes.changed(&reply.size);
+                            grid(&reply.size)
                         }
                         Err(_) => break,
                     },
@@ -213,7 +243,7 @@ impl View {
                 }
             }
         });
-        Ok((info, View { helper, id: id.into(), viewer, to_tab, sizes, left }))
+        Ok((info, View { helper, id: id.into(), viewer, to_tab, restores_grid: connected.restores_grid, sizes, left }))
     }
 
     fn ask(&self, op: &str) -> bool {
@@ -235,7 +265,16 @@ impl Attached for View {
         }
         // The Mac sends its view in pixels; the helper wants one cell's.
         let size = Size { cols, lines, width: n("width") / cols, height: n("height") / lines };
-        self.sizes.lock().unwrap().mine = Some(size.clone());
+        let mut sizes = self.sizes.lock().unwrap();
+        if sizes.mine.as_ref().unwrap_or(&sizes.before) == &size {
+            return;
+        }
+        // Old helpers don't echo changes.
+        if sizes.pending.len() == 64 {
+            sizes.pending.pop_front();
+        }
+        sizes.pending.push_back(size.clone());
+        sizes.mine = Some(size.clone());
         let _ = self.to_tab.send(ToTab::Resize(size));
     }
 
@@ -248,16 +287,15 @@ impl Drop for View {
     fn drop(&mut self) {
         self.left.store(true, Ordering::SeqCst);
         let sizes = self.sizes.lock().unwrap();
-        if let Some(mine) = &sizes.mine {
-            if sizes.now.as_ref().is_none_or(|now| same(now, mine)) {
-                let _ = self.to_tab.send(ToTab::Resize(sizes.before.clone()));
-            }
+        let restore = !self.restores_grid && sizes.mine.is_some();
+        if restore {
+            let _ = self.to_tab.send(ToTab::Resize(sizes.before.clone()));
         }
         let before = sizes.before.clone();
         drop(sizes);
         // Helpers before 1.7 don't know `leave`, and only drop a connection when the tab next prints
-        // something: a size that changes and changes back makes it.
-        if !self.ask("leave") && before.lines > 2 {
+        // something. Nudge only a grid we're restoring, never a tab we just watched.
+        if !self.ask("leave") && restore && before.lines > 2 {
             for lines in [before.lines - 1, before.lines] {
                 let _ = self.to_tab.send(ToTab::Resize(Size { lines, ..before.clone() }));
             }
@@ -295,6 +333,23 @@ mod tests {
     }
 
     #[test]
+    fn a_peer_resize_in_flight_makes_the_following_echo_visible() {
+        let peer = Size { cols: 90, lines: 22, width: 8, height: 16 };
+        let first = Size { cols: 120, ..peer.clone() };
+        let last = Size { cols: 125, ..peer.clone() };
+        let mut sizes = Sizes {
+            mine: Some(last.clone()),
+            pending: [first.clone(), last.clone()].into(),
+            ..Sizes::default()
+        };
+        assert!(sizes.changed(&peer));
+        assert!(sizes.changed(&first));
+        assert!(sizes.changed(&last));
+        assert_eq!(sizes.before, peer, "leaving must still restore the peer's grid");
+        assert_eq!(sizes.mine, Some(last));
+    }
+
+    #[test]
     fn a_tab_with_a_program_running_stays_until_forced() {
         let hub = Hub::default();
         let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
@@ -304,6 +359,40 @@ mod tests {
         assert_eq!(answer, json!({"tab_id": "a", "running": true}));
         let _ = child.kill();
         let _ = child.wait();
+    }
+
+    #[test]
+    fn two_macs_leave_the_pc_at_its_own_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = dir.path().join("s").to_string_lossy().into_owned();
+        let _server = Server::start(&name).unwrap();
+        let shell = Shell { program: "/bin/sh".into(), env: std::env::vars().collect(), ..Shell::default() };
+        let own = Size { cols: 90, lines: 20, width: 8, height: 16 };
+        let (window, from_shell) = Link::open(name.clone(), "t", shell, own.clone()).unwrap();
+        for reverse in [true, false] {
+            let (tx, a) = sync_channel(32);
+            let (_, first) = View::open(name.clone(), "t", tx).unwrap();
+            first.resize(&json!({"cols":120, "rows":30}));
+            assert_eq!(size_of(&from_shell).cols, 120);
+            let (tx, _b) = sync_channel(32);
+            let (_, second) = View::open(name.clone(), "t", tx).unwrap();
+            second.resize(&json!({"cols":160, "rows":40}));
+            assert_eq!(size_of(&from_shell).cols, 160);
+            until(&a, |m| matches!(m, Message::Resize(s) if s["cols"] == 160));
+            if reverse {
+                drop(second);
+                assert_eq!(size_of(&from_shell).cols, 120);
+                until(&a, |m| matches!(m, Message::Resize(s) if s["cols"] == 120));
+                drop(first);
+            } else {
+                drop(first);
+                // Wait until the helper has processed the first disconnect.
+                std::thread::sleep(Duration::from_millis(50));
+                drop(second);
+            }
+            assert_eq!(size_of(&from_shell), own);
+        }
+        window.end();
     }
 
     #[test]
@@ -320,6 +409,8 @@ mod tests {
         let (events_tx, events) = sync_channel(16);
         let (info, view) = View::open(name.clone(), "t", events_tx).unwrap();
         assert_eq!(info["id"], "t");
+        assert!(matches!(events.recv_timeout(Duration::from_secs(3)), Ok(Event::Message(Message::Resize(s)))
+            if s["cols"] == 90 && s["rows"] == 20), "the snapshot needs the PC grid before any output");
         let mut seen = String::new();
         until(&events, |m| {
             if let Message::Output(b) = m { seen += &String::from_utf8_lossy(b); }
@@ -335,8 +426,9 @@ mod tests {
             seen.contains("10 60")
         });
 
+        let own = Size { cols: 105, lines: 25, ..own };
         window.resize(own.clone());
-        until(&events, |m| matches!(m, Message::Resize(s) if s["cols"] == 90));
+        until(&events, |m| matches!(m, Message::Resize(s) if s["cols"] == 105));
         assert_eq!(size_of(&from_shell), own);
         view.resize(&json!({"cols": 61, "rows": 10, "width": 610, "height": 200}));
         assert_eq!(size_of(&from_shell).cols, 61);

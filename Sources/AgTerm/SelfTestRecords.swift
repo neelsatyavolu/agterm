@@ -10,6 +10,7 @@ import Foundation
 extension SelfTest {
     static func recordsCheck(_ controller: MainWindowController, _ list: String, outDir: String) {
         setbuf(stdout, nil)
+        if list == "sidebar" { return sidebarCheck(outDir) }
         if list == "1" { return recordsTabCheck(controller, outDir: outDir) }
         let transcripts = TranscriptDiff()
         let wanted = list.split(separator: ",").map { $0.split(separator: ":", maxSplits: 1).map(String.init) }.filter { $0.count == 2 }
@@ -27,6 +28,68 @@ extension SelfTest {
                 transcripts.other(tabID: name.joined(), .init(agent: name[0], cwd: name[1], since: .distantPast)) { show(name, $0?.usage) }
             }
         }
+    }
+
+    /// AGTERM_RECORDS_CHECK=sidebar compares repeated sidebar polls with a growing rollout.
+    private static func sidebarCheck(_ outDir: String) {
+        let reader = TranscriptDiff()
+        let file = URL(fileURLWithPath: outDir).appendingPathComponent("sidebar.jsonl")
+        let header = """
+        {"timestamp":"2026-07-29T14:00:00Z","type":"session_meta","payload":{"id":"s","originator":"agterm","cwd":"/w"}}
+        {"type":"response_item","payload":{"type":"message","role":"user","content":[{"text":"First task"}]}}
+        {"timestamp":"2026-07-29T14:00:01Z","type":"turn_context","payload":{"model":"gpt-5.3-codex"}}
+
+        """
+        func event(_ n: Int) -> String {
+            #"{"timestamp":"2026-07-29T14:00:03Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"output_tokens":20},"total_token_usage":{"input_tokens":\#(100*n),"output_tokens":\#(20*n)}}}}"# + "\n"
+        }
+        let count = 5000
+        let minutes = Int(ProcessInfo.processInfo.environment["AGTERM_SIDEBAR_MINUTES"] ?? "") ?? 0
+        let deadline = Date().addingTimeInterval(Double(minutes) * 60)
+        try! (header + (1...count).map(event).joined()).write(to: file, atomically: true, encoding: .utf8)
+        var start = Date()
+        func poll(_ n: Int) {
+            reader.codex(rollout: file.path) { usage in
+                guard usage?.transcriptTitle == (n == 53 ? "Other task" : "First task") else {
+                    print("sidebar: stale title", usage?.transcriptTitle as Any)
+                    exit(1)
+                }
+                let expected = n <= 50 ? count : n == 51 ? count + 1 : 1
+                let tokens = n == 53 ? 130 : expected * 120
+                guard usage?.tokens == tokens else {
+                    print("sidebar: expected", tokens, "got", usage?.tokens as Any)
+                    exit(1)
+                }
+                if n == 0 || n == 50 {
+                    print("sidebar:", n == 0 ? "initial" : "50 unchanged", Date().timeIntervalSince(start))
+                    start = Date()
+                }
+                if n == 50 {
+                    let handle = try! FileHandle(forWritingTo: file)
+                    handle.seekToEndOfFile()
+                    handle.write(Data(event(count + 1).utf8))
+                    try! handle.close()
+                } else if n == 51 {
+                    try! (header + event(1)).write(to: file, atomically: true, encoding: .utf8)
+                } else if n == 52 {
+                    let changed = (header + event(1)).replacingOccurrences(of: "First task", with: "Other task")
+                        .replacingOccurrences(of: "100", with: "110")
+                    try! changed.write(to: file, atomically: true, encoding: .utf8)
+                } else if n == 53 {
+                    print("sidebar: append and replacement passed")
+                    guard Date() < deadline else { exit(0) }
+                    // Keep this reader alive across replacements, as when a tab is resumed.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
+                        try! (header + (1...count).map(event).joined()).write(to: file, atomically: true, encoding: .utf8)
+                        start = Date()
+                        poll(0)
+                    }
+                    return
+                }
+                poll(n + 1)
+            }
+        }
+        poll(0)
     }
 
     /// Writes its conversation at the first message, as Pi does; its reply cost what it's told.

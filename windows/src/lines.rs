@@ -99,7 +99,8 @@ impl Lines {
             self.ask(&block["id"], &block["arguments"]["content"]);
         }
         if message["role"] == "toolResult" {
-            let patch = message["details"]["patch"].as_str().map(|p| signs(p.lines().skip_while(|l| !l.starts_with("@@"))));
+            let patch = message["details"]["patch"].as_str().map(|p| signs(p.lines().skip_while(|l| !l.starts_with("@@"))))
+                .or_else(|| message["details"]["diff"].as_str().map(|d| signs(d.lines())));
             self.settle(&message["toolCallId"], message["isError"] == true, patch);
         }
     }

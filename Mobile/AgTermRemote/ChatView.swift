@@ -25,6 +25,10 @@ struct ChatView: View {
             .padding(16)
         }
         .scrollPosition($position)
+        .scrollDismissesKeyboard(.interactively)
+        .overlay(alignment: .bottomTrailing) {
+            if !atBottom { JumpToLatest(position: $position) }
+        }
         .defaultScrollAnchor(.bottom)
         .onScrollGeometryChange(for: Bool.self) { scroll in
             scroll.contentOffset.y + scroll.containerSize.height >= scroll.contentSize.height - 24

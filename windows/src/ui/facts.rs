@@ -2,7 +2,7 @@
 //! that has cost, and how many lines changed since its agent started.
 
 use crate::changes::{Baseline, Repo};
-use crate::conversations::{same_folder, Finder, Running};
+use crate::conversations::{same_folder, Finder, PiReport, Running};
 use crate::usage::{Meter, Usage};
 use crate::{claude, prices, records};
 use std::collections::{HashMap, HashSet};
@@ -118,7 +118,12 @@ impl FactFinder {
                     let rivals = rivals.filter_map(|o| o.running.as_ref().filter(|r| same_folder(&r.cwd, &mine.cwd)).map(|r| r.with_start(&o.returns)));
                     Running { returns: mine.with_start(&w.returns), rivals: rivals.collect(), ..mine.clone() }
                 });
+                let pi = running.as_ref().filter(|_| agent == "pi").and_then(|r| {
+                    let record = crate::paths::pi_record(&w.tab_id, w.distro.as_ref().map(|_| w.home.as_path()));
+                    PiReport::read(&record, r)
+                });
                 let file = match (&w.conversation, &running) {
+                    _ if pi.is_some() => pi.as_ref().and_then(|report| report.conversation(w.distro.as_deref())).map(|c| (c.id, c.path)),
                     (Some(id), _) if agent == "claude" => claude::transcript(&w.home, id).map(|p| (id.clone(), p)),
                     (_, Some(running)) if DATABASES.contains(&agent) => match agent {
                         "agy" => records::antigravity(&w.home, running, &taken),
@@ -138,6 +143,19 @@ impl FactFinder {
                     // Busy for a moment: what it read last still holds.
                     facts.usage = usage.or(facts.usage.take().filter(|_| facts.conversation.as_ref() == Some(&id)));
                     (facts.conversation, facts.path) = (Some(id), Some(path));
+                } else if pi.is_some() {
+                    // A new or in-memory session must not keep showing the old conversation.
+                    facts.conversation = None;
+                    facts.path = None;
+                    facts.usage = None;
+                    (facts.added, facts.removed) = (0, 0);
+                }
+                if let Some(report) = pi {
+                    let usage = facts.usage.get_or_insert_default();
+                    if report.model.is_some() {
+                        usage.model = report.model;
+                    }
+                    usage.context = report.used.zip(report.window).filter(|(_, limit)| *limit > 0);
                 }
             }
             open.extend(facts.path.clone());

@@ -1,6 +1,6 @@
 //! Follows a conversation file as the agent appends to it.
 
-use super::{agy, claude, codex, grok, tools, Entry, Row, Status, Step};
+use super::{agy, claude, codex, grok, pi, tools, Entry, Row, Status, Step};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -24,10 +24,12 @@ pub struct Feed {
     /// Tool calls waiting for their results: the call's id and its entries.
     open: HashMap<String, Vec<usize>>,
     steps: agy::Steps,
+    pi_nodes: HashMap<String, Value>,
+    pi_leaf: Option<String>,
 }
 
 impl Feed {
-    /// Reads what's new. `path` is Claude's or Codex's file, Grok's session folder or
+    /// Reads what's new. `path` is Claude's, Codex's or Pi's file, Grok's session folder or
     /// Antigravity's database.
     pub fn read(&mut self, agent: &str, path: &Path, cwd: &str) -> Option<()> {
         if agent == "agy" {
@@ -61,12 +63,44 @@ impl Feed {
                 match agent {
                     "claude" => claude::line(self, &value),
                     "codex" => codex::line(self, &value),
+                    "pi" => self.pi_entry(value),
                     _ => grok::line(self, &value),
                 }
             }
         }
         self.version += 1;
         Some(())
+    }
+
+    /// Pi keeps branches in one file. Rebuild only when the next entry
+    /// continues a different branch, preserving open calls on its ancestors.
+    fn pi_entry(&mut self, entry: Value) {
+        let Some(id) = entry["id"].as_str().filter(|_| entry["type"] != "session") else {
+            return pi::line(self, &entry);
+        };
+        if self.pi_nodes.contains_key(id) {
+            return;
+        }
+        if let Some(parent) = entry.get("parentId").filter(|p| p.as_str() != self.pi_leaf.as_deref()) {
+            let nodes = std::mem::take(&mut self.pi_nodes);
+            let mut branch = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            let mut next = parent.as_str();
+            while let Some(key) = next.filter(|key| seen.insert(*key)) {
+                let Some(node) = nodes.get(key) else { break };
+                branch.push(node);
+                next = node["parentId"].as_str();
+            }
+            self.entries.clear();
+            self.open.clear();
+            for node in branch.into_iter().rev() {
+                pi::line(self, node);
+            }
+            self.pi_nodes = nodes;
+        }
+        pi::line(self, &entry);
+        self.pi_leaf = Some(id.into());
+        self.pi_nodes.insert(id.into(), entry);
     }
 
     pub(super) fn push(&mut self, row: Row, at: Option<i64>) {

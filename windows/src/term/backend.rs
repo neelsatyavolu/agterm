@@ -74,6 +74,53 @@ pub enum Happening {
 struct Fit {
     own: Size,
     taken: Option<Size>,
+    pending: std::collections::VecDeque<Size>,
+}
+
+impl Fit {
+    /// Switch immediately on the first local keystroke. Further keys can arrive
+    /// before the helper echoes the resize and shouldn't request it again.
+    fn take_back(&mut self, term: &FairMutex<Term<Proxy>>) -> Option<Size> {
+        self.taken.take()?;
+        self.request(term)
+    }
+
+    fn request(&mut self, term: &FairMutex<Term<Proxy>>) -> Option<Size> {
+        if self.taken.is_some() {
+            return None;
+        }
+        // Older helpers never echo sizes.
+        if self.pending.len() == 64 {
+            self.pending.pop_front();
+        }
+        self.pending.push_back(self.own.clone());
+        term.lock().resize(TermSize::new(self.own.cols as usize, self.own.lines as usize));
+        Some(self.own.clone())
+    }
+
+    /// A local drag can be several sizes ahead of the helper. Its echoes must
+    /// not hand control to another window. A snapshot needs its exact grid,
+    /// even mid-drag when a newer request is still on its way to the helper.
+    fn changed(&mut self, term: &FairMutex<Term<Proxy>>, size: Size, snapshot: bool) -> bool {
+        let echo = self.pending.iter().position(|pending| pending == &size);
+        if let Some(index) = echo {
+            self.pending.drain(..=index);
+            if !snapshot && !self.pending.is_empty() && self.taken.is_none() {
+                return false;
+            }
+        } else if snapshot {
+            self.pending.clear();
+        }
+        let mine = (size.cols, size.lines) == (self.own.cols, self.own.lines) || (echo.is_some() && self.taken.is_none());
+        let grid = TermSize::new(size.cols as usize, size.lines as usize);
+        self.taken = (!mine).then_some(size);
+        let mut term = term.lock();
+        if term.columns() == grid.columns() && term.screen_lines() == grid.screen_lines() {
+            return false;
+        }
+        term.resize(grid);
+        true
+    }
 }
 
 pub struct Terminal {
@@ -115,7 +162,7 @@ impl Terminal {
         let shown = term.clone();
         let program = Arc::new(Mutex::new(ProgramStatus::default()));
         let said = program.clone();
-        let fit = Arc::new(Mutex::new(Fit { own: link.size.clone(), taken: None }));
+        let fit = Arc::new(Mutex::new(Fit { own: link.size.clone(), ..Fit::default() }));
         let fitted = fit.clone();
         std::thread::spawn(move || show_output(&shown, &proxy, &from_shell, &said, &fitted));
         Ok(Terminal { fit, term, pid: link.pid, resumed: link.existing, link, events: rx, title: None, program, exited: false, seen, last_output: None, last_input: Arc::default(), held: Arc::default(), last_resize: None, cols, lines, cell })
@@ -174,7 +221,9 @@ impl Terminal {
             term.selection = None;
         }
         *self.last_input.lock().unwrap() = Some(Instant::now());
-        self.take_back();
+        if let Some(size) = self.fit.lock().unwrap().take_back(&self.term) {
+            self.link.resize(size);
+        }
         let mut held = self.held.lock().unwrap();
         match held.as_mut() {
             Some(waiting) => waiting.extend(bytes),
@@ -204,14 +253,6 @@ impl Terminal {
         out
     }
 
-    /// You're typing here: the tab gets this window's size again.
-    fn take_back(&self) {
-        let fit = self.fit.lock().unwrap();
-        if fit.taken.is_some() {
-            self.link.resize(fit.own.clone());
-        }
-    }
-
     /// Fits the grid to `cols` × `lines` cells of `cell` pixels.
     pub fn resize(&mut self, cols: usize, lines: usize, cell: (u16, u16)) -> bool {
         let (cols, lines) = (cols.max(2), lines.max(1));
@@ -225,11 +266,9 @@ impl Terminal {
         let mut fit = self.fit.lock().unwrap();
         fit.own = Size { cols: cols as u16, lines: lines as u16, width: cell.0, height: cell.1 };
         // Shown at another computer's size until you type here.
-        if fit.taken.is_some() {
-            return true;
+        if let Some(size) = fit.request(&self.term) {
+            self.link.resize(size);
         }
-        self.link.resize(fit.own.clone());
-        self.term.lock().resize(TermSize::new(cols, lines));
         true
     }
 
@@ -255,8 +294,8 @@ impl Terminal {
 
     /// The web address under a viewport cell.
     pub fn link_at(&self, line: usize, col: usize) -> Option<String> {
-        let point = self.point(line, col);
         let term = self.term.lock();
+        let point = viewport_point(&term, line, col);
         if let Some(link) = term.grid()[point].hyperlink() {
             return Some(link.uri().to_string());
         }
@@ -276,18 +315,15 @@ impl Terminal {
         url_around(&format!("{first}{text}"), if point == start { 0 } else { at + first.len_utf8() })
     }
 
-    /// A viewport cell (line from the top of the screen) as a grid point.
-    pub fn point(&self, line: usize, col: usize) -> Point {
-        let offset = self.term.lock().grid().display_offset() as i32;
-        Point::new(Line(line as i32 - offset), Column(col.min(self.cols.saturating_sub(1))))
+    pub fn start_selection(&self, kind: SelectionType, line: usize, col: usize, side: Side) {
+        let mut term = self.term.lock();
+        term.selection = Some(Selection::new(kind, viewport_point(&term, line, col), side));
     }
 
-    pub fn start_selection(&self, kind: SelectionType, point: Point, side: Side) {
-        self.term.lock().selection = Some(Selection::new(kind, point, side));
-    }
-
-    pub fn update_selection(&self, point: Point, side: Side) {
-        if let Some(selection) = self.term.lock().selection.as_mut() {
+    pub fn update_selection(&self, line: usize, col: usize, side: Side) {
+        let mut term = self.term.lock();
+        let point = viewport_point(&term, line, col);
+        if let Some(selection) = term.selection.as_mut() {
             selection.update(point, side);
         }
     }
@@ -315,6 +351,13 @@ impl Terminal {
     pub fn screen_lines(&self) -> Vec<String> {
         screen_lines(&self.term.lock())
     }
+}
+
+/// A paired window can resize the grid between painting and hit testing.
+fn viewport_point(term: &Term<Proxy>, line: usize, col: usize) -> Point {
+    let grid = term.grid();
+    let line = line.min(grid.screen_lines() - 1) as i32 - grid.display_offset() as i32;
+    Point::new(Line(line), Column(col.min(grid.columns() - 1)))
 }
 
 fn screen_lines(term: &Term<Proxy>) -> Vec<String> {
@@ -357,13 +400,12 @@ fn show_output(term: &FairMutex<Term<Proxy>>, proxy: &Proxy, from_shell: &Receiv
                 });
             }
             Ok(Some(FromShell::Size(size))) => {
-                let mut fit = fit.lock().unwrap();
-                let mine = (size.cols, size.lines) == (fit.own.cols, fit.own.lines);
-                if mine && fit.taken.is_none() {
+                if !fit.lock().unwrap().changed(term, size, false) {
                     continue;
                 }
-                term.lock().resize(TermSize::new(size.cols as usize, size.lines as usize));
-                fit.taken = (!mine).then_some(size);
+            }
+            Ok(Some(FromShell::SnapshotSize(size))) => {
+                fit.lock().unwrap().changed(term, size, true);
             }
             Ok(None) => parser.stop_sync(&mut *term.lock()),
             Ok(Some(FromShell::Exited)) | Err(_) => return proxy.send_event(Event::Exit),
@@ -428,6 +470,56 @@ mod tests {
         proxy.send_event(Event::Exit);
         assert_eq!(redraws.load(Ordering::Relaxed), 2);
         assert_eq!(received.try_iter().count(), 2);
+    }
+
+    #[test]
+    fn local_typing_reclaims_the_grid_once_before_the_resize_echo() {
+        let proxy = Proxy::new(channel().0, Arc::new(|| {}));
+        let term = FairMutex::new(Term::new(Config::default(), &TermSize::new(160, 50), proxy));
+        let own = Size { cols: 80, lines: 24, width: 8, height: 16 };
+        let mut fit = Fit { own: own.clone(), taken: Some(Size { cols: 160, lines: 50, ..own.clone() }), ..Fit::default() };
+        assert_eq!(viewport_point(&term.lock(), 49, 159), Point::new(Line(49), Column(159)));
+        assert_eq!(fit.take_back(&term), Some(own));
+        assert_eq!(fit.take_back(&term), None);
+        assert_eq!(viewport_point(&term.lock(), 49, 159), Point::new(Line(23), Column(79)));
+    }
+
+    #[test]
+    fn delayed_echoes_do_not_interrupt_a_window_drag() {
+        let proxy = Proxy::new(channel().0, Arc::new(|| {}));
+        let term = FairMutex::new(Term::new(Config::default(), &TermSize::new(80, 24), proxy));
+        let mut fit = Fit { own: Size { cols: 90, lines: 24, width: 8, height: 16 }, ..Fit::default() };
+        let first = fit.request(&term).unwrap();
+        fit.own.cols = 100;
+        let second = fit.request(&term).unwrap();
+        assert!(!fit.changed(&term, first.clone(), false));
+        fit.own.cols = 110;
+        let third = fit.request(&term).unwrap();
+        assert!(!fit.changed(&term, second, false));
+        assert_eq!(term.lock().columns(), 110);
+        assert!(fit.changed(&term, first, true), "a snapshot is authoritative");
+        assert_eq!(term.lock().columns(), 90);
+        assert!(fit.pending.is_empty());
+        assert!(fit.request(&term).is_none());
+        assert!(fit.changed(&term, third, false));
+        assert!(fit.taken.is_none());
+    }
+
+    #[test]
+    fn reconnect_during_a_drag_draws_the_snapshot_then_the_latest_grid() {
+        let proxy = Proxy::new(channel().0, Arc::new(|| {}));
+        let term = FairMutex::new(Term::new(Config::default(), &TermSize::new(80, 24), proxy));
+        let mut fit = Fit { own: Size { cols: 90, lines: 24, width: 8, height: 16 }, ..Fit::default() };
+        let first = fit.request(&term).unwrap();
+        fit.own.cols = 100;
+        let second = fit.request(&term).unwrap();
+        assert!(fit.changed(&term, first, true));
+        assert_eq!(term.lock().columns(), 90);
+        assert!(fit.taken.is_none());
+        assert!(fit.changed(&term, second, false));
+        assert_eq!(term.lock().columns(), 100);
+        fit.own.cols = 110;
+        assert!(fit.request(&term).is_some());
     }
 
     #[test]

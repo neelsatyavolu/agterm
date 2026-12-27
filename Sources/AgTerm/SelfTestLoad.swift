@@ -5,11 +5,14 @@ import AgTermCore
 /// `AGTERM_LOAD_CHECK=1`: prints agterm's CPU use with eight tabs: at rest, with the seven hidden ones
 /// printing the way a working agent does, and with the one on screen printing too. Use an optimized build.
 /// A larger number keeps them all printing for that many minutes and prints agterm's memory too.
+/// AGTERM_LOAD_REDRAW_ONLY=1 keeps the scrollback fixed to isolate redraw costs.
 extension SelfTest {
     static func loadCheck(_ controller: MainWindowController, minutes: Int) {
         setbuf(stdout, nil)
         // A spinner title and two redrawn lines, ten times a second, and now and then a new line.
-        let agent = #"i=0; while [ $i -lt 100000 ]; do i=$((i+1)); printf '\033]0;\342\240\213 Load %s\007\r\033[2K\342\234\273 Working %s\033[1A\r\033[2K line\033[1B' $((i/10)) $i; [ $((i%20)) = 0 ] && printf '\r\n\n'; sleep 0.1; done"#
+        let history = ProcessInfo.processInfo.environment["AGTERM_LOAD_REDRAW_ONLY"] == "1"
+            ? "" : #"[ $((i%20)) = 0 ] && printf '\r\n\n'; "#
+        let agent = #"i=0; while [ $i -lt 100000 ]; do i=$((i+1)); printf '\033]0;\342\240\213 Load %s\007\r\033[2K\342\234\273 Working %s\033[1A\r\033[2K line\033[1B' $((i/10)) $i; \#(history)sleep 0.1; done"#
         for _ in 1..<8 { controller.newTab() }
         controller.focus(controller.sessions[0].tabID)
         controller.showWindow(nil)

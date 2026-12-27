@@ -22,7 +22,28 @@ final class AgtermMCPTests: XCTestCase {
 
     func testInstructionsSayWhichServerToUseWhenTheUserHasSeparateOnes() {
         let text = AgtermMCP.instructions(server: "agterm", agents: true, memory: nil, configured: ["agmux-memory", "consult"])
-        XCTAssertTrue(text.contains("`consult` and `agmux-memory`, which the user set up separately"))
+        XCTAssertTrue(text.contains("`consult`, which the user set up separately"))
+        XCTAssertTrue(text.contains("`agmux-memory` is retired"))
+    }
+
+    func testOnlyConfiguredLegacyMemoryIsShadowed() {
+        let own = MCPServer(name: "agterm-app", command: "node", args: ["/some path/mcp/agterm-mcp.bundle.mjs"],
+                            env: ["AGMUX_PROJECT_ID": "repo"])
+        XCTAssertNil(AgtermMCP.retiredMemory(for: own, configured: ["consult"]))
+        let stub = AgtermMCP.retiredMemory(for: own, configured: ["agmux-memory"])
+        XCTAssertEqual(stub, MCPServer(name: "agmux-memory", command: "node",
+                                      args: ["/some path/mcp/retired-memory.mjs", "agterm-app"], env: [:]))
+    }
+
+    func testInlineConfigPreservesOtherSettingsAndRetiresOnlyLegacyMemory() throws {
+        let old = #"{"theme":"paper","mcp":{"other":{},"agmux-memory":{"command":["old"]}},"instructions":["one"]}"#
+        let server = MCPServer(name: "agmux-memory", command: "node", args: ["retired-memory.mjs"], env: [:])
+        let json = try XCTUnwrap(AgentMCPLaunch.openCodeConfig(servers: [server], instructionsFile: "two", existing: old))
+        XCTAssertEqual(AgentMCPLaunch.serverNames(Data(json.utf8), key: "mcp"), ["other", "agmux-memory"])
+        XCTAssertTrue(json.contains(#""instructions":["one","two"]"#))
+        XCTAssertTrue(json.contains(#""theme":"paper""#))
+        XCTAssertFalse(json.contains(#""old""#))
+        XCTAssertNil(AgentMCPLaunch.openCodeConfig(servers: [server], instructionsFile: nil, existing: "bad"))
     }
 
     func testReopenedTabsFromOlderVersionsStillDropTheirInstructions() {

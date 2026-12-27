@@ -45,7 +45,8 @@ enum WindowsRemote {
             let removed = try host.run([WindowsSync.worker, "delete", remote], input: WindowsSync.pathList(plan.delete), timeout: 120)
             guard removed.status == 0 else { throw MacLink.ConnectError(description: "removing old files failed: \(removed.stderr)") }
         }
-        guard !plan.send.isEmpty else { return }
+        // An empty archive still creates the task folder on the first run.
+        guard !plan.send.isEmpty || local.isEmpty else { return }
         let tar = Process()
         tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
         // No AppleDouble `._` files or extended attributes: the PC would keep them as files.

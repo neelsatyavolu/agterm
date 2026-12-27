@@ -8,11 +8,25 @@ Windows run the same file, `Resources/mcp/agterm-mcp.bundle.mjs`.
 
 - The server is called `agterm`. If you already have a server with that name, agterm's is called
   `agterm-app` for that run and yours is left alone.
-- Servers you set up yourself (`consult`, `consult-npm`, `agmux-memory`) keep working. The agent is
-  told to use agterm's where the tools overlap.
+- Your separate consult servers keep working. Where the launcher can override a configured
+  `agmux-memory` by name, it substitutes a server with no tools. Direct calls return an error naming
+  the replacement. Existing processes need a new launch. Cursor namespaces plugins and cannot override
+  a user server this way. The launcher leaves your config files alone.
 - agterm adds the server for one run and edits no config files. `AGTERM_MCP=0` skips it once.
 - The tool names changed with the server, so permission rules saved for `mcp__consult__*` or
   `mcp__agmux-memory__*` don't apply to it. `mcp__agterm__*` is the new form.
+
+## Pi
+
+agterm launches interactive Pi with `--extension` pointing to `Resources/mcp/pi-extension.mjs`.
+It starts the same local server over stdio and registers each tool in Pi with an `agterm_` prefix,
+including `agterm_list_sessions` and `agterm_memory_search`. The extension reports the active
+session file, model, context and turn state. It shuts down its server on session changes and exit.
+In WSL, the Linux extension talks to the Windows server through Node.js interop.
+
+Use `AGTERM_MCP=0 pi` for an unmodified launch. Print, RPC and restricted-tool invocations
+also skip the extension. Run `node scripts/pi-check.mjs` with Pi on PATH to check tool calls
+against a loopback model using a disposable memory store.
 
 ## Tools
 
@@ -24,7 +38,7 @@ Windows run the same file, `Resources/mcp/agterm-mcp.bundle.mjs`.
 | This repo's board | `read_broadcasts`, `broadcast`, `update_broadcast` |
 | Teammates' agents | `list_team_sessions`, `ask_team_session`, `message_team_session` |
 | Second opinions | `list_agents`, `ask_agent`, `ask_agents`, `review_changes` |
-| Memory | `memory_search`, `memory_list`, `memory_get`, `memory_add`, `memory_update`, `memory_supersede`, `memory_set_state` |
+| Memory | `memory_search`, `memory_health`, `memory_list`, `memory_get`, `memory_add`, `memory_update`, `memory_supersede`, `memory_set_state` |
 | Handoffs | `handoff_write`, `handoff_list`, `handoff_get`, `handoff_excerpt` |
 | Other computers | `list_computers`, `run_on_computer` (only when a computer is paired; not in WSL tabs) |
 

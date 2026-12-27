@@ -13,7 +13,7 @@ extension SelfTest {
         let agents = names.split(separator: ",").compactMap { TimelineFeed.Agent(rawValue: String($0)) }
         let dir = ProcessInfo.processInfo.environment["AGTERM_CHAT_LIVE_DIR"] ?? FileManager.default.currentDirectoryPath
         // Codex asks about new hooks before anything else; this run leaves them off rather than trust them.
-        let commands: [TimelineFeed.Agent: String] = [.claude: "claude", .codex: "codex --disable hooks", .grok: "grok", .agy: "agy", .agl: "agl"]
+        let commands: [TimelineFeed.Agent: String] = [.claude: "claude", .codex: "codex --disable hooks", .grok: "grok", .agy: "agy", .agl: "agl", .pi: "pi"]
         window.setContentSize(NSSize(width: 1180, height: 780))
         controller.showWindow(nil)
         for _ in agents.dropFirst() { controller.newTab() }

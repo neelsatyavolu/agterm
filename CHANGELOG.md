@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.8.0 — 2026-12-27
+
+- Added: Use Pi in Chat on Mac, Windows and agterm Remote. Follow the current branch, see commands and edits, and check the model and context usage. Mac tabs can hand off to Pi and reopen the same saved conversation.
+- Added: Interactive Pi sessions on Mac, Windows and WSL get agterm’s tools through a temporary extension. Pi can work with tabs, coordinate with agents and use shared project memory without changing your Pi settings.
+- Fixed: Watching a PC tab on your Mac keeps the PC’s terminal size. Typing takes control of the size, and both windows fit the full grid so the prompt stays visible.
+- Fixed: If Windows blocks the connection to an administrator window, agterm explains how to reconnect. Opening the PC from a Mac no longer tries to start another window in that case.
+- Changed: agterm Remote follows your iPhone’s appearance. Search for tabs, filter by status and preview approval requests from the tab list.
+- Fixed: Remote keeps drafts when you switch tabs and lets you recover replies the Mac didn’t confirm. It waits for fresh tab information after reconnecting.
+- Changed: The sidebar reads the focused agent first and reuses totals for unchanged Claude and Codex conversations.
+- Fixed: Codex updates context counts from response records and handles token counter resets and pricing in forked conversations. Grok excludes cache writes and flags missing costs.
+- Fixed: Changes handle Windows line endings, filenames such as [id].swift and lines that look like patch headers. Remote counts the whole Codex patch even when the preview is shortened.
+- Changed: Use agterm’s memory and handoff tools in agent tabs. Calls to the retired agmux-memory server now report which tools to use on supported launches.
+- Fixed: A first task in an empty folder can run on a paired Windows PC.
+
 ## 1.7.0 — 2026-12-26
 
 - Added: See and use a paired PC's tabs from your Mac. Click "This Mac" beside the window buttons (or press ⌃⌘M) and pick the PC: the sidebar lists its tabs, and the one you open is live, so you can type in it, open new ones with + and close them. Everything keeps running on the PC when you switch back or lose the connection. The Mac talks straight to the PC, and nothing is sent while you're on This Mac. The PC needs agterm 1.7 with "Let my other computers run tasks on this PC" turned on in Settings → Computers.

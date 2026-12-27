@@ -118,7 +118,7 @@ fn summarize(rows: &[Row]) -> WslTab {
             tab.cwd = Some(deepest.cwd.clone());
         }
         tab.home = deepest.home.clone();
-        tab.running = Some(Running { argv: deepest.argv.clone(), cwd: deepest.cwd.clone(), start: first.start, ..Running::default() });
+        tab.running = Some(Running { pids: same.iter().map(|r| r.pid).collect(), argv: deepest.argv.clone(), cwd: deepest.cwd.clone(), start: first.start, ..Running::default() });
     }
     tab.claude_session = same.iter().find_map(|r| crate::claude::parse_session(r.session.as_bytes()));
     tab

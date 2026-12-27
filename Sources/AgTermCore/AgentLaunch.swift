@@ -162,8 +162,11 @@ public enum AgentLaunch {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard trimmed.hasPrefix("[mcp_servers."), trimmed.hasSuffix("]") else { continue }
             let key = trimmed.dropFirst("[mcp_servers.".count).dropLast()
-            let name = key.hasPrefix("\"") ? key.dropFirst().prefix { $0 != "\"" } : key.prefix { $0 != "." }
-            names.insert(String(name))
+            if let quote = key.first, quote == "\"" || quote == "'" {
+                names.insert(String(key.dropFirst().prefix { $0 != quote }))
+            } else {
+                names.insert(String(key.prefix { $0 != "." }))
+            }
         }
         return names
     }

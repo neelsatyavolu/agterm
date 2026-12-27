@@ -64,16 +64,17 @@ struct AgentDelivery {
         }
         guard stillThere() else { return .exited }
         // As one paste where the agent takes them: a long message otherwise reaches it in pieces.
-        tab.view.sendPastHold("\u{15}" + DropText.wrap(ChatInput.closingList(text), bracketed: tab.view.getTerminal().bracketedPasteMode))
+        let clear = agent == "pi" ? "" : "\u{15}"
+        tab.view.sendPastHold(clear + DropText.wrap(ChatInput.closingList(text), bracketed: tab.view.getTerminal().bracketedPasteMode))
         await pause(0.3)
         guard stillThere() else {
-            tab.view.sendPastHold("\u{15}")
+            if agent != "pi" { tab.view.sendPastHold("\u{15}") }
             return .exited
         }
         guard !tab.isAsking else { return .asking }
         tab.view.sendPastHold("\r")
         // Claude Code and Grok put your draft back themselves, so what's in their box then is yours.
-        if draft?.bringBack.isEmpty != true { await pressEnterUntilSent() }
+        if agent != "pi", draft?.bringBack.isEmpty != true { await pressEnterUntilSent() }
         if let draft {
             await pause(0.3)
             for key in draft.bringBack where stillThere() && !tab.isAsking {

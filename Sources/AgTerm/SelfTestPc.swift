@@ -55,7 +55,11 @@ extension SelfTest {
             computer.rows.count == before + 1 && computer.selectedID != first && computer.session?.tabID == computer.selectedID
         }), let opened = computer.selectedID, let session = computer.session else { return false }
         await pause(3)
-        session.view.send(txt: "echo typed-$(40+2)-$((40+2))\r")
+        let standIn = pairing.host == "127.0.0.1" && FileManager.default.fileExists(atPath: "\(outDir)/worker.log")
+        guard let pane = session.view.superview as? PcTerminalPane, let link = session.view.link as? HelperLink else { return false }
+        report("just looking leaves the PC in charge", link.sizeTaken)
+        if standIn { report("the initial screen includes its grid", pane.grid != nil) }
+        session.view.send(txt: standIn ? "echo typed-$((40+2))\r" : "echo typed-$(40+2)-$((40+2))\r")
         guard await wait("typing reaches it", until: { screen().contains("typed-42") || screen().contains("-42\n") }) else { return false }
         await pause(0.5)
         var echoes: [Int] = []
@@ -75,6 +79,42 @@ extension SelfTest {
         }
         await pause(1)
         snapshot(window, "\(outDir)/pc-side.png")
+        if standIn {
+            // A second viewer of our throwaway tab types at a much larger size.
+            let second = PcLink(pairing)
+            let other: HelperLink? = await withCheckedContinuation { continuation in
+                second.attach(opened) { continuation.resume(returning: try? $0.get()) }
+            }
+            guard let other else { return false }
+            defer { other.detach() }
+            await pause(0.3)
+            other.takeSize = { winsize(ws_row: 53, ws_col: 166, ws_xpixel: 0, ws_ypixel: 0) }
+            other.write(Array("echo other-$((4+5))\r".utf8)[...])
+            let terminal = session.view.getTerminal()
+            guard await wait("another window takes the grid", until: {
+                link.sizeTaken && terminal.cols == 166 && terminal.rows == 53 && screen().contains("other-9")
+            }) else { return false }
+            window.setContentSize(NSSize(width: 880, height: 540))
+            session.view.send(txt: "\u{1b}[I")
+            await pause(0.5)
+            report("resizing and focus reports leave the other window in charge", link.sizeTaken && !other.sizeTaken
+                   && terminal.cols == 166 && terminal.rows == 53 && pane.bounds.contains(session.view.frame))
+            snapshot(window, "\(outDir)/pc-monitor.png")
+            // A full-screen program doesn't redraw when only the Mac font changes.
+            session.view.feed(text: "\u{1b}[?1049h\u{1b}[53;160Hcorner\u{1b}[6n")
+            let fontSize = Preferences.shared.appearance.fontSize
+            Preferences.shared.update { $0.fontSize = 22 }
+            await pause(0.3)
+            report("zooming preserves the PC screen", screen().contains("corner") && link.sizeTaken && !other.sizeTaken)
+            Preferences.shared.update { $0.fontSize = fontSize }
+            await pause(0.3)
+            session.view.feed(text: "\u{1b}[?1049l")
+            session.view.send(txt: "echo own-$((8+1))\r")
+            guard await wait("typing takes back the Mac grid", until: {
+                !link.sizeTaken && other.sizeTaken && terminal.cols != 166 && screen().contains("own-9")
+            }) else { return false }
+            window.setContentSize(NSSize(width: 1100, height: 680))
+        }
         Preferences.shared.update { $0.themeID = "paper" }
         await pause(0.5)
         snapshot(window, "\(outDir)/pc-side-paper.png")
@@ -83,13 +123,14 @@ extension SelfTest {
         snapshot(window, "\(outDir)/pc-top-paper.png")
         controller.toggleTabsOnLeft()
         // Only the stand-in: its worker is stopped for a few seconds, then started again.
-        if FileManager.default.fileExists(atPath: "\(outDir)/worker.log") {
+        if standIn {
             FileManager.default.createFile(atPath: "\(outDir)/drop", contents: nil)
             guard await wait("a lost connection is noticed", until: { computer.reconnecting }) else { return false }
             await pause(0.5)
             snapshot(window, "\(outDir)/pc-reconnecting.png")
             guard await wait("it comes back by itself", until: { computer.connected }) else { return false }
             await pause(2)
+            report("reconnecting starts passive", (computer.session?.view.link as? HelperLink)?.sizeTaken == true)
             computer.session?.view.send(txt: "echo again-$((50+5))\r")
             guard await wait("typing works again", until: { screen().contains("again-55") }) else { return false }
         }

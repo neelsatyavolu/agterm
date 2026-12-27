@@ -8,9 +8,11 @@ final class DemoTests: XCTestCase {
 
     func testDemo() throws {
         let app = XCUIApplication()
+        app.launchArguments = ["-aiReplyConsent", "NO"]
         app.launch()
         let tryDemo = app.buttons["try-demo"]
         XCTAssertTrue(tryDemo.waitForExistence(timeout: 10), "the pairing screen has no demo button (already paired?)")
+        save(app, "0-pair")
         tryDemo.tap()
 
         let rows = app.buttons.matching(identifier: "tab-row")
@@ -20,6 +22,7 @@ final class DemoTests: XCTestCase {
 
         // Answer the sample approval: the edit runs and the agent reports back.
         rows.element(boundBy: 0).tap()
+        app.buttons["Screen"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["screen"].waitForExistence(timeout: 5))
         save(app, "2-approval")
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "1")).firstMatch.tap()
@@ -27,6 +30,7 @@ final class DemoTests: XCTestCase {
 
         // A reply asks once about third-party AI, then gets the demo's answer in Chat.
         app.buttons["Chat"].tap()
+        XCTAssertTrue(text(app, containing: "retry event instead").waitForExistence(timeout: 5))
         save(app, "3-chat")
         let reply = app.textViews["reply"].exists ? app.textViews["reply"] : app.textFields["reply"]
         reply.tap()
@@ -43,11 +47,52 @@ final class DemoTests: XCTestCase {
         XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 5), "a working tab offers Stop")
         save(app, "4-working")
 
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        rows.element(boundBy: 2).tap()
+        app.buttons["Chat"].tap()
+        XCTAssertTrue(text(app, containing: "Updated eight packages").waitForExistence(timeout: 5), "Pi transcript unavailable")
+        save(app, "5-pi-chat")
+
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons["New Tab"].tap()
+        app.buttons["Shell"].tap()
+        app.buttons["Open"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["screen"].waitForExistence(timeout: 5))
+
         // Exit Demo returns to pairing.
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.navigationBars.buttons["More"].tap()
         app.buttons["Exit Demo"].tap()
         XCTAssertTrue(tryDemo.waitForExistence(timeout: 5))
+    }
+
+    func testFilterAndKeepDraftsSeparate() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let demo = app.buttons["try-demo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        demo.tap()
+        let rows = app.buttons.matching(identifier: "tab-row")
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
+        app.buttons["filter-needsYou"].tap()
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertTrue(rows.firstMatch.label.contains("checkout"))
+        app.buttons["filter-all"].tap()
+        let search = app.textFields["search-tabs"]
+        search.tap()
+        search.typeText("feat/dark")
+        XCTAssertEqual(rows.count, 1)
+        rows.firstMatch.tap()
+        let field = app.textViews["reply"].exists ? app.textViews["reply"] : app.textFields["reply"]
+        field.tap()
+        field.typeText("Keep this draft")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons["Clear search"].tap()
+        rows.element(boundBy: 2).tap()
+        XCTAssertNotEqual(field.value as? String, "Keep this draft")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        rows.element(boundBy: 1).tap()
+        XCTAssertEqual(field.value as? String, "Keep this draft")
     }
 
     private func text(_ app: XCUIApplication, containing part: String) -> XCUIElement {

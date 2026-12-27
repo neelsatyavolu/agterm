@@ -10,9 +10,34 @@ pub fn list(agent: &str) -> Commands {
         "codex" => CODEX,
         "grok" => GROK,
         "agy" => AGY,
+        "pi" => PI,
         _ => &[],
     }
 }
+
+const PI: Commands = &[
+    ("settings", "Open settings"),
+    ("model", "Choose a model"),
+    ("scoped-models", "Choose models for Ctrl+P"),
+    ("export", "Export this session"),
+    ("import", "Import a session file"),
+    ("share", "Share this session as a secret GitHub gist"),
+    ("copy", "Copy the last reply"),
+    ("name", "Name this session"),
+    ("session", "Show session details and usage"),
+    ("changelog", "Show what changed in Pi"),
+    ("hotkeys", "Show keyboard shortcuts"),
+    ("fork", "Start from an earlier message"),
+    ("clone", "Duplicate this session"),
+    ("tree", "Switch branches of this conversation"),
+    ("login", "Sign in to a provider"),
+    ("logout", "Sign out of a provider"),
+    ("new", "Start a new session"),
+    ("compact", "Summarize the conversation to free up context"),
+    ("resume", "Resume a session"),
+    ("reload", "Reload extensions, prompts, skills and settings"),
+    ("quit", "Quit Pi"),
+];
 
 const AGY: Commands = &[
     ("add-dir", "Add a working directory"),

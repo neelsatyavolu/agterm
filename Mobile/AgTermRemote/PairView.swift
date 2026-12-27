@@ -5,68 +5,59 @@ import VisionKit
 
 /// First run, or after the Mac removed this phone: scan the Mac's code, or paste its link.
 struct PairView: View {
-    @EnvironmentObject private var remote: Remote
+    @Environment(Remote.self) private var remote
     @State private var scanning = false
     @State private var problem: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("AGTERM REMOTE")
-                .font(Ink.label).tracking(1).foregroundStyle(Ink.fg3)
-                .padding(.bottom, 16)
-            Text("Your Mac's tabs, in your pocket.")
-                .font(.system(size: 28, weight: .regular, design: .serif))
-                .foregroundStyle(Ink.fg)
-                .padding(.bottom, 12)
-            Text("Watch each agent's screen live, answer its prompts, type replies and stop it, from anywhere.")
-                .font(.system(size: 17, design: .serif))
-                .foregroundStyle(Ink.fg2)
-                .padding(.bottom, 32)
-
-            VStack(alignment: .leading, spacing: 12) {
-                step("1", "On your Mac, open agterm Settings → Teams & Phone.")
-                step("2", "Turn on the phone switch and click Pair a Phone.")
-                step("3", "Scan the code with this iPhone.")
-            }
-            .padding(.bottom, 32)
-
-            if let message = problem ?? remote.unpairedReason {
-                Text(message)
-                    .font(.system(size: 14))
-                    .foregroundStyle(Ink.danger)
-                    .padding(.bottom, 16)
-            }
-
-            if remote.isPairing {
-                HStack(spacing: 10) {
-                    ProgressView().tint(Ink.fg2)
-                    Text("Pairing…").font(Ink.mono(13)).foregroundStyle(Ink.fg2)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                Text("AGTERM REMOTE")
+                    .font(Ink.label).tracking(1).foregroundStyle(Ink.fg3)
+                Text("Pair your Mac")
+                    .font(.system(.largeTitle, design: .serif))
+                    .foregroundStyle(Ink.fg)
+                Text("Watch your tabs, answer prompts and send replies from your iPhone.")
+                    .font(.body)
+                    .foregroundStyle(Ink.fg2)
+                Hairline()
+                VStack(alignment: .leading, spacing: 16) {
+                    step("01", "On your Mac, open agterm Settings → Teams & Phone.")
+                    step("02", "Turn on the phone switch and click Pair a Phone.")
+                    step("03", "Scan the code with this iPhone or paste the pairing link.")
                 }
-            } else {
-                HStack(spacing: 12) {
-                    Button("Scan Code") { problem = nil; scanning = true }
+                if let message = problem ?? remote.unpairedReason {
+                    Text(message).font(.subheadline).foregroundStyle(Ink.danger)
+                }
+                if remote.isPairing {
+                    Text("Pairing…").font(Ink.label).foregroundStyle(Ink.fg2)
+                } else {
+                    VStack(spacing: 12) {
+                        Button { problem = nil; scanning = true } label: {
+                            Label("Scan Code", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity)
+                        }
                         .buttonStyle(InkButtonStyle(kind: .accent))
-                    Button("Paste Link", action: paste)
-                        .buttonStyle(InkButtonStyle(kind: .ghost))
+                        Button(action: paste) {
+                            Label("Paste Link", systemImage: "doc.on.clipboard").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(InkButtonStyle())
+                        Button("No Mac nearby? Try the demo") { problem = nil; remote.startDemo() }
+                            .font(.subheadline)
+                            .foregroundStyle(Ink.accent)
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("try-demo")
+                    }
                 }
-                // App Review, and anyone without agterm yet, can look around with sample tabs.
-                Button("No Mac nearby? Try the demo") { problem = nil; remote.startDemo() }
-                    .font(.system(size: 15))
-                    .foregroundStyle(Ink.accent)
-                    .padding(.top, 20)
-                    .accessibilityIdentifier("try-demo")
+                Hairline()
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Connects through the agmux relay over TLS. Keep agterm running on your Mac.")
+                        .font(.footnote).foregroundStyle(Ink.fg3)
+                    Link("Privacy Policy", destination: privacyPolicyURL)
+                        .font(.footnote).foregroundStyle(Ink.fg2).frame(minHeight: 44)
+                }
             }
-            Spacer()
-            Text("Connects through the agmux relay over TLS. agterm on the Mac must be running.")
-                .font(.system(size: 12))
-                .foregroundStyle(Ink.fg3)
-            Link("Privacy Policy", destination: privacyPolicyURL)
-                .font(.system(size: 12))
-                .foregroundStyle(Ink.fg2)
-                .padding(.top, 6)
+            .padding(24)
         }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Ink.bg)
         .sheet(isPresented: $scanning) {
             ScannerSheet { link in
@@ -79,7 +70,7 @@ struct PairView: View {
     private func step(_ number: String, _ text: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(number).font(Ink.mono(13, .medium)).foregroundStyle(Ink.accent)
-            Text(text).font(.system(size: 15)).foregroundStyle(Ink.fg)
+            Text(text).font(.body).foregroundStyle(Ink.fg)
         }
     }
 

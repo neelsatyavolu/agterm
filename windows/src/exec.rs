@@ -7,6 +7,7 @@
 
 use crate::remote::{self, computers};
 use crate::{agents, agterm_mcp, launch, memory, mcp, node, paths, permissions};
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -39,12 +40,21 @@ pub fn run(argv0: &str, mut args: Vec<String>) -> i32 {
         args = permissions::skipping(kind, args);
     }
     let mut command = Command::new(&real);
-    if std::env::var("AGTERM_MCP").as_deref() != Ok("0") {
-        let ctx = context(&agent, batch);
-        let plan = launch::plan(&agent, &args, &ctx, |text| instructions_file(&ctx.tab_id, text));
+    let interactive = kind != "pi" || (std::io::stdin().is_terminal() && std::io::stdout().is_terminal());
+    if interactive && std::env::var("AGTERM_MCP").as_deref() != Ok("0") {
+        let ctx = context(kind, batch);
+        let plan = launch::plan(kind, &args, &ctx, |text| instructions_file(&ctx.tab_id, text));
         if let Some(plan) = plan {
             args = plan.args;
-            command.envs(plan.env);
+            for (key, value) in plan.env {
+                let value = match std::env::var(&key) {
+                    Ok(existing) if !existing.is_empty() && mcp::inline_config_variable(kind) == Some(&key) => merge_inline(&existing, &value),
+                    _ => Some(value),
+                };
+                if let Some(value) = value {
+                    command.env(key, value);
+                }
+            }
         }
     }
     match command.args(&args).spawn() {
@@ -90,29 +100,74 @@ fn context(agent: &str, batch: bool) -> launch::Context {
     }
 }
 
+/// OpenCode and Kilo may already have inline settings. Leave unrecognised
+/// formats alone, and preserve unrelated servers and instruction files.
+fn merge_inline(existing: &str, added: &str) -> Option<String> {
+    let mut config = serde_json::from_str::<serde_json::Value>(existing).ok()?.as_object()?.clone();
+    let extra = serde_json::from_str::<serde_json::Value>(added).ok()?;
+    config.entry("mcp").or_insert_with(|| serde_json::json!({})).as_object_mut()?.extend(extra["mcp"].as_object()?.clone());
+    if let Some(files) = extra["instructions"].as_array() {
+        config.entry("instructions").or_insert_with(|| serde_json::json!([])).as_array_mut()?.extend(files.iter().cloned());
+    }
+    serde_json::to_string(&config).ok()
+}
+
 /// MCP servers the user already gave this agent, for the server's name and the instructions.
 fn configured_servers(agent: &str, cwd: &Path) -> Vec<String> {
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).unwrap_or_default();
-    let keys = |path: PathBuf, pointer: &str| -> Vec<String> {
-        let Ok(data) = std::fs::read(path) else { return Vec::new() };
-        let Ok(value) = serde_json::from_slice::<serde_json::Value>(&data) else { return Vec::new() };
-        value.pointer(pointer).and_then(|v| v.as_object()).map(|o| o.keys().cloned().collect()).unwrap_or_default()
+    let (global, local) = mcp::config_files(agent);
+    let mut paths = match (agent, std::env::var_os("CODEX_HOME"), std::env::var_os("CLAUDE_CONFIG_DIR")) {
+        ("codex", Some(dir), _) => vec![PathBuf::from(dir).join("config.toml")],
+        ("claude", _, Some(dir)) => vec![PathBuf::from(dir).join(".claude.json")],
+        _ => global.iter().map(|file| home.join(file)).collect(),
     };
-    match agent {
-        "claude" => {
-            let mut names = keys(home.join(".claude.json"), "/mcpServers");
-            for dir in cwd.ancestors() {
-                names.extend(keys(dir.join(".mcp.json"), "/mcpServers"));
-            }
-            names
+    paths.extend(cwd.ancestors().flat_map(|dir| local.iter().map(move |file| dir.join(file))));
+    let mut names = Vec::new();
+    for file in paths {
+        if let Ok(text) = std::fs::read_to_string(file) {
+            names.extend(server_names(agent, cwd, &text));
         }
-        "codex" => {
-            let codex_home = std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".codex"));
-            mcp::codex_server_names(&std::fs::read_to_string(codex_home.join("config.toml")).unwrap_or_default())
-        }
-        "cursor-agent" => std::iter::once(home.as_path()).chain(cwd.ancestors()).flat_map(|dir| keys(dir.join(".cursor").join("mcp.json"), "/mcpServers")).collect(),
-        _ => Vec::new(),
     }
+    if let Some(content) = mcp::inline_config_variable(agent).and_then(|key| std::env::var(key).ok()) {
+        names.extend(server_names(agent, cwd, &content));
+    }
+    names
+}
+
+fn server_names(agent: &str, cwd: &Path, text: &str) -> Vec<String> {
+    if agent == "codex" {
+        return mcp::codex_server_names(text);
+    }
+    let key = match agent {
+        "opencode" | "kilo" => "mcp",
+        "amp" => "amp.mcpServers",
+        _ => "mcpServers",
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+        // JSONC settings may contain comments or trailing commas. Check only
+        // the two relevant keys, skipping commented-out registrations.
+        return text.lines().map(str::trim_start)
+            .filter(|line| !line.starts_with(['/', '*']))
+            .flat_map(|line| ["agterm", agterm_mcp::RETIRED_MEMORY].into_iter().filter(move |name| {
+                line.split_once(&format!("\"{name}\"")).is_some_and(|(_, rest)| rest.trim_start().starts_with(':'))
+            }))
+            .map(String::from).collect();
+    };
+    let mut names = Vec::new();
+    let mut collect = |config: &serde_json::Value| {
+        if let Some(servers) = config[key].as_object() {
+            names.extend(servers.keys().cloned());
+        }
+    };
+    collect(&value);
+    if agent == "claude" {
+        for (folder, project) in value["projects"].as_object().into_iter().flatten() {
+            if cwd.starts_with(folder) {
+                collect(project);
+            }
+        }
+    }
+    names
 }
 
 /// The instructions as a file for one tab, for agents that read instruction files (OpenCode, Kilo).
@@ -142,6 +197,32 @@ fn ignore_ctrl_c() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_global_and_local_memory_only_for_this_project() {
+        let cwd = Path::new("/repo/sub");
+        let old = "agmux-memory";
+        let config = r#"{"projects":{"/repo":{"mcpServers":{"agmux-memory":{}}}}}"#;
+        assert_eq!(server_names("claude", cwd, config), [old]);
+        assert!(server_names("claude", Path::new("/repo-other"), config).is_empty());
+        assert_eq!(server_names("codex", cwd, "[mcp_servers.'agmux-memory'] # user"), [old]);
+        assert_eq!(server_names("amp", cwd, r#"{"amp.mcpServers":{"agmux-memory":{}}}"#), [old]);
+        assert_eq!(server_names("opencode", cwd, r#"{"mcp":{"agmux-memory":{},}}"#), [old]);
+        assert!(server_names("opencode", cwd, "{\n // \"agmux-memory\": {}\n}").is_empty());
+        assert_eq!(server_names("kilo", cwd, r#"{"mcp":{"agmux-memory":{}}}"#), [old]);
+    }
+
+    #[test]
+    fn inline_merge_keeps_other_servers_and_settings() {
+        let user = r#"{"model":"keep","instructions":["a"],"mcp":{"agmux-memory":{"command":"old"},"other":{}}}"#;
+        let extra = r#"{"instructions":["b"],"mcp":{"agmux-memory":{"command":"new"},"agterm":{}}}"#;
+        let merged: serde_json::Value = serde_json::from_str(&merge_inline(user, extra).unwrap()).unwrap();
+        assert_eq!(merged["model"], "keep");
+        assert_eq!(merged["instructions"], serde_json::json!(["a","b"]));
+        assert_eq!(merged["mcp"].as_object().unwrap().len(), 3);
+        assert_eq!(merged["mcp"]["agmux-memory"]["command"], "new");
+        assert_eq!(merge_inline("invalid", extra), None);
+    }
 
     #[test]
     fn the_prompt_file_becomes_the_agents_first_prompt() {

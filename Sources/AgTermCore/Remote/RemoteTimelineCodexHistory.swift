@@ -140,19 +140,6 @@ enum CodexHistoryRows {
                         "changes": item["changes"] ?? .null])
     }
 
-    /// `history_diff_body_lines`: file headers before the first hunk are metadata.
-    static func countDiffLines(_ diff: String) -> (additions: Int, deletions: Int) {
-        var body = false
-        var add = 0
-        var del = 0
-        for line in rustLines(diff) {
-            if line.startsWith("@@") || line.startsWith("*** ") { body = true }
-            guard body || !(line.startsWith("+++") || line.startsWith("---")) else { continue }
-            if line.startsWith("+") { add += 1 } else if line.startsWith("-") { del += 1 }
-        }
-        return (add, del)
-    }
-
     /// `file_changes_from_patch_apply_end`.
     static func changesFromPatchApplyEnd(_ payload: JSONValue) -> [CodexFileChange] {
         guard payload["success"]?.bool == true, let changes = payload["changes"]?.object else { return [] }
@@ -168,7 +155,7 @@ enum CodexHistoryRows {
             case "delete": (add, del, diff) = (0, rustLines(whole).count, signed(whole, "-"))
             default:
                 if !unified.isEmpty {
-                    let counts = countDiffLines(unified)
+                    let counts = TimelineTools.countDiffPlusMinus(unified)
                     (add, del, diff) = (counts.additions, counts.deletions, unified)
                 } else {
                     (add, del, diff) = (rustLines(content).count, 0, content)
@@ -197,7 +184,7 @@ enum CodexHistoryRows {
             path = nil
             let diff = lines.joined(separator: "\n")
             guard !diff.isBlank else { return }
-            let counts = countDiffLines(diff)
+            let counts = TimelineTools.countDiffPlusMinus(diff)
             changes.append(CodexFileChange(path: current, diff: diff, additions: counts.additions, deletions: counts.deletions))
         }
         let headers = ["*** Update File: ", "*** Add File: ", "*** Delete File: "]

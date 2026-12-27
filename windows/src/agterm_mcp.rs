@@ -19,7 +19,8 @@ pub fn server_name(configured: &[String]) -> &'static str {
 }
 
 /// Separate servers the user configured for what agterm's own server does too.
-const OVERLAPPING: [&str; 4] = ["consult", "consult-mcp", "consult-npm", "agmux-memory"];
+const OVERLAPPING: [&str; 3] = ["consult", "consult-mcp", "consult-npm"];
+pub const RETIRED_MEMORY: &str = "agmux-memory";
 
 const HEADING: &str = "## agterm (the terminal you run in)
 You are running in a tab of agterm, a terminal for coding agents, on a Windows PC. Its MCP server, `@SERVER@`, is how
@@ -69,6 +70,9 @@ pub enum Saved {
 
 pub fn instructions(server: &str, memory: Option<&Saved>, configured: &[String]) -> String {
     let mut text = HEADING.replace("@SERVER@", server);
+    if configured.iter().any(|name| name == RETIRED_MEMORY) {
+        text += &format!("\n- Use only `{server}` for project memory and handoffs in this tab.");
+    }
     let twice: Vec<String> = OVERLAPPING.iter().filter(|n| configured.iter().any(|c| c == *n)).map(|n| format!("`{n}`")).collect();
     if !twice.is_empty() {
         text += &format!("\n- You also have {}, which the user set up separately. Where the tools overlap, use `{server}`'s.", twice.join(" and "));
@@ -107,7 +111,7 @@ says which and whether each answers.", names.join(", "))
 pub fn prompt_args(agent: &str, prompt: &str) -> Option<Vec<String>> {
     let prompt = prompt.to_string();
     Some(match agent {
-        "claude" | "codex" | "grok" | "cursor-agent" | "agl" => vec![prompt],
+        "claude" | "codex" | "grok" | "cursor-agent" | "agl" | "pi" => vec![prompt],
         "gemini" | "agy" | "qwen" => vec!["-i".into(), prompt],
         "opencode" => vec!["--prompt".into(), prompt],
         _ => return None,
@@ -177,9 +181,10 @@ mod tests {
 
     #[test]
     fn instructions_cover_memory_and_separate_servers() {
-        let text = instructions("agterm", Some(&Saved::Digest("- [fact] X".into())), &["agmux-memory".into()]);
+        let text = instructions("agterm", Some(&Saved::Digest("- [fact] X".into())), &["agmux-memory".into(), "consult".into()]);
         assert!(text.starts_with("## agterm (the terminal you run in)\n"));
-        assert!(text.contains("- [fact] X") && text.contains("`agmux-memory`, which the user set up separately"));
+        assert!(text.contains("- [fact] X") && text.contains("`consult`, which the user set up separately"));
+        assert!(!text.contains("agmux-memory") && text.contains("Use only `agterm`"));
         assert!(!instructions("agterm", None, &[]).contains("Project memory"));
         let unread = instructions("agterm", Some(&Saved::Unread), &[]);
         assert!(unread.contains("`memory_list`"));

@@ -27,11 +27,12 @@ enum HandoffWriter {
         // Read the session on the main thread; everything after is files.
         let cwd = session.cwd, branch = session.git?.branch
         let claudeID = session.claudeSessionID, started = session.agentStartedAt
+        let piFile = session.piSessionFile ?? session.agentRecordID
         let screen = session.recentText(rows: 600)
         DispatchQueue.global(qos: .userInitiated).async {
             let result: Result<String, Failure>
             do {
-                let text = brief(agent: agent, cwd: cwd, branch: branch, claudeID: claudeID, started: started, screen: screen)
+                let text = brief(agent: agent, cwd: cwd, branch: branch, claudeID: claudeID, started: started, piFile: piFile, screen: screen)
                 let path = try write(text, cwd: cwd, from: agent, to: target)
                 result = .success(target.commandLine(prompt: Handoff.prompt(briefPath: path, fromAgent: agent)))
             } catch let failure as Failure {
@@ -43,8 +44,13 @@ enum HandoffWriter {
         }
     }
 
-    private static func brief(agent: String, cwd: String, branch: String?, claudeID: String?, started: Date?, screen: String) -> String {
+    private static func brief(agent: String, cwd: String, branch: String?, claudeID: String?, started: Date?, piFile: String?, screen: String) -> String {
         let entries: [MobileTimelineEntry]? = {
+            if agent == "pi", let piFile, let data = try? Data(contentsOf: URL(fileURLWithPath: piFile), options: .mappedIfSafe) {
+                var feed = TimelineFeed(agent: .pi)
+                _ = feed.feed(chunk: data)
+                return feed.entries
+            }
             if agent == "claude", let claudeID, let url = TranscriptDiff.claudeTranscript(claudeID),
                let text = try? String(contentsOf: url, encoding: .utf8) {
                 return RemoteTimeline.claude(transcript: text)

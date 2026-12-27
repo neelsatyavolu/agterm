@@ -14,17 +14,35 @@ extension AgentIntegration {
     static func addingMCP(agent: String, userArgs: [String], env: [String: String]) -> [String]? {
         guard AgentMCPLaunch.supported.contains(agent) else { return nil }
         let cwd = FileManager.default.currentDirectoryPath
-        let configured = configuredServers(for: agent, cwd: cwd)
+        var configured = configuredServers(for: agent, cwd: cwd)
+        let inline = AgentMCPLaunch.inlineConfigVariable(agent).flatMap { env[$0] }
+        if let inline {
+            configured.formUnion(AgentMCPLaunch.serverNames(Data(inline.utf8), key: "mcp"))
+        }
         let own = agtermServer(cwd: cwd, env: env, configured: configured)
         // Perch's browser tools, with this tab as the agent's session (PerchLink).
         let perch = PerchLink.mcpServer(agent: agent, tabID: env["AGTERM_TAB_ID"], cwd: cwd, configured: configured)
-        let servers = [own, perch].compactMap { $0 }
+        var servers = [own, perch].compactMap { $0 }
+        // Cursor namespaces plugin tools, so a second plugin entry cannot override user settings.
+        if agent != "cursor-agent", let own, let retired = AgtermMCP.retiredMemory(for: own, configured: configured) {
+            servers.append(retired)
+        }
         let instructions = [own.map { AgtermMCP.instructions(server: $0.name, agents: wantConsult, memory: savedMemory(cwd), configured: configured) },
                             perch == nil ? nil : Perch.instructions,
                             RemoteInstructions.text(MacPairings.computers)].compactMap { $0 }.joined(separator: "\n\n")
         // A reopened Claude tab recognises these by their heading, so it can leave them out.
         assert(instructions.isEmpty || AgentLaunch.isAgtermInstructions(instructions), "new instruction heading")
         switch agent {
+        case "pi":
+            guard let own, let bundle = own.args.first else { return nil }
+            let path = URL(fileURLWithPath: bundle).deletingLastPathComponent().appendingPathComponent("pi-extension.mjs").path
+            guard let args = AgentMCPLaunch.pi(userArgs: userArgs, extensionPath: path) else { return nil }
+            for (key, value) in own.env { setenv(key, value, 1) }
+            setenv("AGTERM_PI_BUNDLE", bundle, 1)
+            setenv("AGTERM_PI_NODE", own.command, 1)
+            setenv("AGTERM_PI_INSTRUCTIONS", instructions, 1)
+            if let tab = env["AGTERM_TAB_ID"] { setenv("AGTERM_PI_RECORD", piRecord(tab).path, 1) }
+            return args
         case "claude":
             return AgentLaunch.claude(userArgs: userArgs, servers: servers, instructions: instructions)
         case "codex":
@@ -40,9 +58,9 @@ extension AgentIntegration {
             guard let dir = writeCursorPlugin(servers: servers, instructions: instructions, tabID: env["AGTERM_TAB_ID"]) else { return nil }
             return AgentMCPLaunch.cursor(userArgs: userArgs, pluginDir: dir)
         default:
-            // A config you set yourself in the variable is left as it is.
-            guard let variable = AgentMCPLaunch.inlineConfigVariable(agent), env[variable] == nil,
-                  let config = AgentMCPLaunch.openCodeConfig(servers: servers, instructionsFile: instructions.isEmpty ? nil : instructionsFile(instructions, tabID: env["AGTERM_TAB_ID"]))
+            // Keep unrelated inline settings when retiring an old memory registration.
+            guard let variable = AgentMCPLaunch.inlineConfigVariable(agent), inline == nil || configured.contains("agmux-memory"),
+                  let config = AgentMCPLaunch.openCodeConfig(servers: servers, instructionsFile: instructions.isEmpty ? nil : instructionsFile(instructions, tabID: env["AGTERM_TAB_ID"]), existing: inline)
             else { return nil }
             setenv(variable, config, 1)
             return nil
@@ -83,6 +101,10 @@ extension AgentIntegration {
             agtermProjectsDir: supportDir.appendingPathComponent("projects").path,
             isRepoRoot: { files.fileExists(atPath: $0 + "/.git") },
             modified: { (try? files.attributesOfItem(atPath: $0))?[.modificationDate] as? Date })
+    }
+
+    static func piRecord(_ tab: String) -> URL {
+        supportDir.appendingPathComponent("pi").appendingPathComponent(fileName(tab) + ".json")
     }
 
     // MARK: Files
@@ -182,7 +204,8 @@ extension AgentIntegration {
         switch agent {
         case "claude":
             var names = Set<String>()
-            if let config = json(home + "/.claude.json") {
+            let configDir = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"] ?? home
+            if let config = json(configDir + "/.claude.json") {
                 names.formUnion((config["mcpServers"] as? [String: Any])?.keys ?? [:].keys)
                 if let projects = config["projects"] as? [String: [String: Any]] {
                     for (dir, settings) in projects where cwd == dir || cwd.hasPrefix(dir + "/") {
@@ -199,7 +222,13 @@ extension AgentIntegration {
         case "codex":
             let codexHome = ProcessInfo.processInfo.environment["CODEX_HOME"] ?? home + "/.codex"
             let toml = (try? String(contentsOfFile: codexHome + "/config.toml", encoding: .utf8)) ?? ""
-            return AgentLaunch.codexServerNames(toml)
+            var names = AgentLaunch.codexServerNames(toml)
+            for folder in AgentLaunch.folders(upFrom: cwd) where folder != "/" {
+                if let config = try? String(contentsOfFile: folder + "/.codex/config.toml", encoding: .utf8) {
+                    names.formUnion(AgentLaunch.codexServerNames(config))
+                }
+            }
+            return names
         default:
             return AgentMCPLaunch.configFiles(agent: agent, home: home, cwd: cwd).reduce(into: Set<String>()) { names, file in
                 if let data = FileManager.default.contents(atPath: file.path) {

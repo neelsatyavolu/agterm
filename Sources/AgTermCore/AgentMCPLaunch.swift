@@ -12,7 +12,16 @@ import Foundation
 /// Kimi Code, and Cline (only by replacing its whole MCP settings file).
 public enum AgentMCPLaunch {
     /// Agents agterm adds its MCP servers to.
-    public static let supported: Set<String> = ["claude", "codex", "opencode", "kilo", "cursor-agent", "amp"]
+    public static let supported: Set<String> = ["claude", "codex", "opencode", "kilo", "cursor-agent", "amp", "pi"]
+
+    /// Pi loads one extension per interactive session. Keep automation and restricted tool sets intact.
+    public static func pi(userArgs: [String], extensionPath: String) -> [String]? {
+        let skip: Set<String> = ["--no-extensions", "-ne", "--no-tools", "-nt", "--tools", "-t", "--mode",
+                                 "--print", "-p", "--export", "--list-models", "--help", "--version"]
+        guard AgentKind.named("pi")?.startsSession(userArgs) == true,
+              !userArgs.contains(where: { skip.contains(String($0.prefix { $0 != "=" })) || $0 == extensionPath }) else { return nil }
+        return ["--extension", extensionPath] + userArgs
+    }
 
     /// The variable OpenCode or Kilo reads an inline config from, nil for other agents.
     public static func inlineConfigVariable(_ command: String) -> String? {
@@ -24,15 +33,23 @@ public enum AgentMCPLaunch {
     }
 
     /// OpenCode / Kilo inline config: local servers, plus the memory instructions file if given.
-    public static func openCodeConfig(servers: [MCPServer], instructionsFile: String?) -> String? {
+    public static func openCodeConfig(servers: [MCPServer], instructionsFile: String?, existing: String? = nil) -> String? {
         guard !servers.isEmpty else { return nil }
-        var mcp: [String: Any] = [:]
+        var config: [String: Any] = [:]
+        if let existing {
+            let data = Data(stripJSONC(existing).utf8)
+            guard let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  parsed["mcp"] == nil || parsed["mcp"] is [String: Any],
+                  parsed["instructions"] == nil || parsed["instructions"] is [String] else { return nil }
+            config = parsed
+        }
+        var mcp = config["mcp"] as? [String: Any] ?? [:]
         for server in servers {
             mcp[server.name] = ["type": "local", "command": [server.command] + server.args,
                                 "environment": server.env, "enabled": true]
         }
-        var config: [String: Any] = ["mcp": mcp]
-        if let instructionsFile { config["instructions"] = [instructionsFile] }
+        config["mcp"] = mcp
+        if let instructionsFile { config["instructions"] = (config["instructions"] as? [String] ?? []) + [instructionsFile] }
         return json(config)
     }
 

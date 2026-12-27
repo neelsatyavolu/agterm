@@ -49,7 +49,14 @@ public enum InputBox: Equatable, Sendable {
     }
 
     /// `x` and `y` are the cursor's column and row.
-    public static func read(_ rows: [Row], x: Int, y: Int) -> InputBox {
+    public static func read(_ rows: [Row], x: Int, y: Int, agent: String? = nil) -> InputBox {
+        // Pi 0.70 has no prompt glyph. Only send into a blank editor bounded by its two rules.
+        if agent == "pi" {
+            guard y > 0, y + 1 < rows.count, x == 0 else { return .cutOff }
+            func rule(_ row: Row) -> Bool { row.text.prefix(5).elementsEqual("─────") }
+            guard rule(rows[y - 1]), rule(rows[y + 1]) else { return .cutOff }
+            return rows[y].text.allSatisfy { $0 == " " || $0 == "\0" } ? .empty : .draft
+        }
         guard rows.indices.contains(y) else { return .unknown }
         for index in stride(from: y, through: 0, by: -1) {
             let row = rows[index]

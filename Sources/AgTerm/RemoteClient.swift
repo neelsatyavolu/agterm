@@ -407,7 +407,7 @@ final class RemoteClient: ObservableObject {
     /// Finds the tab's transcript and reads what's new in the background.
     private func refreshTranscript(_ s: TerminalSession) {
         let id = s.tabID
-        guard s.agentName == "claude" || s.agentName == "codex", let target = TranscriptFollower.Target(s), !refreshing.contains(id) else {
+        guard ["claude", "codex", "pi"].contains(s.agentName ?? ""), let target = TranscriptFollower.Target(s), !refreshing.contains(id) else {
             if s.agentName == nil { transcripts[id] = nil; followers[id] = nil }
             return
         }
@@ -416,7 +416,7 @@ final class RemoteClient: ObservableObject {
         refreshing.insert(id)
         reader.async { [weak self] in
             follower.refresh(target)
-            // What `RemoteTimeline.claude/.codex` give the phone: kinds it paints, newest 250. The feed adds chat-only rows.
+            // Send the phone only kinds it paints, newest 250. The feed adds chat-only rows.
             let result = follower.path.map { path in
                 Transcript(path: path, version: follower.version,
                            entries: Array(follower.entries.filter { RemoteTimeline.isRenderableKind($0.kind) }.suffix(RemoteTimeline.maxEntries)),

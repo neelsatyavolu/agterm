@@ -73,7 +73,7 @@ public struct AgentKind: Hashable, Sendable {
         AgentKind("qodo", "Qodo"),
         AgentKind("kiro", "Kiro CLI", commands: ["kiro-cli"]),
         AgentKind("continue", "Continue", commands: ["cn"]),
-        AgentKind("pi", "Pi"),
+        AgentKind("pi", "Pi", utility: ["install", "remove", "uninstall", "update", "list", "config"]),
     ]
 
     public static func named(_ id: String) -> AgentKind? { all.first { $0.id == id } }

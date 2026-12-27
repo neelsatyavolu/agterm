@@ -236,34 +236,38 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         }
         // Agent tabs: what changed since that agent started. Claude, Codex and Grok are counted from
         // their own transcripts (works outside git repos); other agents from a git snapshot.
-        for session in sessions where session.agentName != nil {
+        // Transcript reads are serial. Start with the focused tab on restore.
+        var agents = sessions.filter { $0.agentName != nil }
+        if let focusedSession, let index = agents.firstIndex(where: { $0 === focusedSession }), index > 0 {
+            agents.insert(agents.remove(at: index), at: 0)
+        }
+        for session in agents {
             // Every agent gets a snapshot when it starts: the diff panel's Agent view compares with it.
             if session.agentBaseline == nil, !session.agentBaselineRequested { requestBaseline(session) }
             if session.agentName == "claude", let id = session.claudeSessionID {
-                transcripts.claude(sessionID: id) { [weak session] usage in session?.updateAgentUsage(usage ?? AgentUsage()) }
-                if session.needsTranscriptTitle {
-                    transcripts.claudeTitle(sessionID: id) { [weak session] title in session?.updateTranscriptTitle(title) }
+                transcripts.claude(sessionID: id) { [weak session] usage in
+                    guard let session, session.agentName == "claude", session.claudeSessionID == id else { return }
+                    session.updateAgentUsage(usage ?? AgentUsage())
+                    if session.needsTranscriptTitle { session.updateTranscriptTitle(usage?.transcriptTitle) }
                 }
                 continue
             }
             if session.agentName == "codex" {
                 // Its own rollout: another Codex can be running in the same folder. None before its first message.
                 guard let rollout = session.codexRolloutPath else { continue }
-                transcripts.codex(rollout: rollout) { [weak session] usage in
+                let needsTitle = session.needsTranscriptTitle
+                transcripts.codex(rollout: rollout, needsTitle: needsTitle) { [weak session] usage in
                     // /new may have moved on while it was being read.
-                    if let session, session.codexRolloutPath == rollout { session.updateAgentUsage(usage ?? AgentUsage()) }
-                }
-                if session.needsTranscriptTitle {
-                    transcripts.codexTitle(rollout: rollout) { [weak session] title in
-                        if let session, session.codexRolloutPath == rollout { session.updateTranscriptTitle(title) }
-                    }
+                    guard let session, session.codexRolloutPath == rollout else { return }
+                    session.updateAgentUsage(usage ?? AgentUsage())
+                    if needsTitle { session.updateTranscriptTitle(usage?.transcriptTitle) }
                 }
                 continue
             }
             // Until its first message Antigravity has no conversation, and the git diff shows.
             if session.agentName == "agy", !session.isCloud, let group = session.foregroundGroup {
                 transcripts.agy(group: group) { [weak session] read in
-                    guard let read, let session, session.agentName == "agy" else { return }
+                    guard let read, let session, session.agentName == "agy", session.foregroundGroup == group else { return }
                     session.updateAgentUsage(read.usage)
                     session.updateTranscriptTitle(read.title)
                     if let id = read.usage.conversation, let since = session.agentRunningSince { TeamsClaims.shared.record(.agy, id, since: since) }
@@ -273,8 +277,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
             // Grok writes its totals only when a turn ends, so until its first one the git diff shows.
             if session.agentName == "grok", let target = TranscriptFollower.Target(session) {
                 transcripts.grok(target) { [weak session] usage in
-                    guard let usage else { return }
-                    session?.updateAgentUsage(usage)
+                    guard let usage, let session, session.agentName == "grok", session.agentRunningSince == target.since else { return }
+                    session.updateAgentUsage(usage)
                     if let id = usage.conversation, let since = target.since { TeamsClaims.shared.record(.grok, id, since: since) }
                 }
                 if session.agentUsage != nil { continue }
@@ -286,6 +290,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
                     .compactMap { other in other.agentRunningSince.map(other.agentReturns) }
                 transcripts.other(tabID: session.tabID, target) { [weak self, weak session] read in
                     guard let self, let session, session.agentName == target.agent, session.agentRunningSince == target.since else { return }
+                    if target.agent == "pi", session.piSessionFile != target.piSessionFile { return }
                     // Another tab can have claimed it while this was reading.
                     if self.sessions.contains(where: { $0 !== session && $0.agentRecordID != nil && $0.agentRecordID == read?.id }) { return }
                     session.updateAgentRecord(read)

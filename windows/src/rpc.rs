@@ -96,7 +96,20 @@ pub fn serve(name: &str, handler: Handler) -> std::io::Result<()> {
     Ok(())
 }
 
-/// One call to a running server, for tests and the self-test.
+/// A permission failure must not be mistaken for a closed window.
+pub fn available(name: &str) -> Result<bool, String> {
+    let name = name.to_fs_name::<GenericFilePath>().map_err(|e| e.to_string())?;
+    match Stream::connect(name) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            Err("Windows denied access to agterm. Reopen agterm on the PC without Run as administrator.".into())
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// One call to a running server.
 pub fn call(name: &str, method: &str, params: Value) -> Result<Value, String> {
     let mut stream = interprocess::local_socket::Stream::connect(name.to_fs_name::<GenericFilePath>().map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;

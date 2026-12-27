@@ -5,7 +5,7 @@ public enum AgentCatalog {
     /// Command names from `AgentKind.all`, plus the package folder names some install under
     /// when run by node or python.
     private static let names: [String: String] = {
-        var names = ["claude-code": "claude", "gemini-cli": "gemini", "qwen-code": "qwen", "kilocode": "kilo"]
+        var names = ["claude-code": "claude", "gemini-cli": "gemini", "qwen-code": "qwen", "kilocode": "kilo", "pi-coding-agent": "pi"]
         for agent in AgentKind.all {
             for command in agent.commands { names[command] = agent.id }
         }

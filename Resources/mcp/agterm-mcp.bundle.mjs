@@ -38927,6 +38927,9 @@ function agtermRequest(socketPath) {
       return await roomRequest(method, params, { ...options, socketPath });
     } catch (err) {
       const message = errorMessage7(err);
+      if (process.platform === "win32" && /^room RPC connection failed: connect (EPERM|EACCES) /.test(message)) {
+        throw new Error("Windows denied access to agterm. Reopen agterm on the PC without Run as administrator, then retry.");
+      }
       throw new Error(message.startsWith("room RPC unavailable") ? "agterm isn't answering; it may have quit" : message.replace(/^room RPC/, "agterm"));
     }
   };
@@ -42394,6 +42397,7 @@ ${excerpt}${caveat}`);
 var RENAMED = {
   memory_search: "search",
   memory_list: "memory_list",
+  memory_health: "memory_health",
   memory_get: "memory_get",
   memory_add: "memory_add",
   memory_update: "memory_update",
@@ -42403,7 +42407,7 @@ var RENAMED = {
   handoff_get: "session_get",
   handoff_excerpt: "session_excerpt"
 };
-var READ_ONLY2 = /* @__PURE__ */ new Set(["memory_search", "memory_list", "memory_get", "handoff_list", "handoff_get", "handoff_excerpt"]);
+var READ_ONLY2 = /* @__PURE__ */ new Set(["memory_search", "memory_health", "memory_list", "memory_get", "handoff_list", "handoff_get", "handoff_excerpt"]);
 var DESCRIPTIONS = {
   memory_search: "Search this repo's memory: what agents saved and their handoffs from past sessions. Use it when a task touches something earlier work may have covered. Results are short; memory_get and handoff_get give the full text.",
   memory_list: "List what is saved in this repo's memory, newest first. [BINDING] entries are constraints to follow; [IMPORTANT] ones are worth attention.",

@@ -245,6 +245,30 @@ fn type_past_draft(link: &Link, agent: &str, message: &[u8], still_there: &dyn F
     let mut bring_back: &[&[u8]] = &[];
     let mut put_away = false;
     let screen = (link.screen)();
+    if agent == "pi" {
+        // Pi has no safe stash key. Never clear its editor or retry Enter:
+        // the first Enter may have opened a picker.
+        if screen.pi_editor() != InputBox::Empty {
+            return Err(Some(WRITING.into()));
+        }
+        if !still_there() {
+            return Err(None);
+        }
+        if (link.asking)() {
+            return Err(Some(ASKING.into()));
+        }
+        (link.write)(message.to_vec());
+        pause(300);
+        if !still_there() {
+            return Err(None);
+        }
+        if (link.asking)() || (link.screen)().pi_editor() != InputBox::Draft {
+            return Err(Some("Pi's editor changed. Check the terminal before sending again.".into()));
+        }
+        (link.write)(b"\r".to_vec());
+        pause(300);
+        return Ok(());
+    }
     match screen.input_box() {
         InputBox::Empty | InputBox::Unknown => {}
         InputBox::CutOff => return Err(Some(WRITING.into())),
@@ -413,6 +437,48 @@ mod tests {
         let (hub, typed, _) = drafting("codex", false);
         hub.deliver("a", "hello").unwrap();
         assert_eq!(&*typed.lock().unwrap(), b"\x03\x15hello\r\x1b[A\x1b[A");
+    }
+
+    #[test]
+    fn pi_delivery_requires_an_empty_editor_and_never_clears_or_retries() {
+        let border = "────────────";
+        let send = |before: Screen, after: Screen| {
+            let hub = Hub::new();
+            let typed = Arc::new(Mutex::new(Vec::new()));
+            let (sink, seen) = (typed.clone(), typed.clone());
+            let link = Link {
+                write: Arc::new(move |bytes| sink.lock().unwrap().extend(bytes)),
+                read: Arc::new(|_| String::new()),
+                bracketed: Arc::new(|| false),
+                asking: Arc::new(|| false),
+                screen: Arc::new(move || if seen.lock().unwrap().is_empty() { before.clone() } else { after.clone() }),
+                hold: Arc::new(|| ()),
+                release: Arc::new(|_| ()),
+            };
+            hub.update(vec![tab("a", Some("pi"), &[])], HashMap::from([("a".to_string(), link)]));
+            let sent = hub.deliver("a", "hello");
+            let bytes = typed.lock().unwrap().clone();
+            (sent, bytes)
+        };
+        let screen = draft::tests::screen;
+        let empty = screen(&[border, "", border], 0, 1);
+        let full = screen(&[border, "hello", border], 5, 1);
+        for before in [
+            screen(&[border, "draft", border], 0, 1),
+            screen(&[border, "~dim", border], 0, 1),
+            screen(&[border, " ", border], 1, 1),
+            screen(&[border, "", "line two", border], 0, 1),
+            screen(&["Select model", "› choice"], 0, 1),
+            Screen::default(),
+        ] {
+            let (sent, bytes) = send(before, full.clone());
+            assert!(sent.is_err() && bytes.is_empty());
+        }
+        let (sent, bytes) = send(empty.clone(), Screen::default());
+        assert!(sent.is_err() && bytes == b"hello");
+        let scrolled = screen(&["─── ↑ 3 more ────", "wrapped", "hello", border], 5, 2);
+        assert_eq!(send(empty.clone(), scrolled), (Ok(()), b"hello\r".to_vec()));
+        assert_eq!(send(empty, full), (Ok(()), b"hello\r".to_vec()));
     }
 
     #[test]

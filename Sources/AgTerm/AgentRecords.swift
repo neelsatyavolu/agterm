@@ -10,14 +10,19 @@ final class AgentRecords {
     static let agents: Set<String> = ["opencode", "kilo", "pi", "gemini", "kimi", "droid"]
 
     private let home: URL
+    private let pi: PiSessions
     /// The folder a conversation's first line names, by file: two folders can share a name on disk.
     private var folders: [URL: String] = [:]
     private var reads: [String: (tally: AgentTally, offsets: [URL: UInt64], since: Int, edited: Int)] = [:]
 
-    init(home: URL = URL(fileURLWithPath: NSHomeDirectory())) { self.home = home }
+    init(home: URL = URL(fileURLWithPath: NSHomeDirectory())) {
+        self.home = home
+        pi = PiSessions(home: home)
+    }
 
     func read(_ target: AgentConversation.Target) -> (id: String, tally: AgentTally)? {
-        guard let conversation = AgentConversation.pick(from: conversations(target), for: target) else { return nil }
+        let selected = target.agent == "pi" ? pi.conversation(for: target) : AgentConversation.pick(from: conversations(target), for: target)
+        guard let conversation = selected else { return nil }
         let key = target.agent + ":" + conversation.id
         var read = reads[key] ?? (AgentTally(), [:], 0, 0)
         switch target.agent {
@@ -58,9 +63,6 @@ final class AgentRecords {
         case "opencode", "kilo":
             let data = ProcessInfo.processInfo.environment["XDG_DATA_HOME"].map(URL.init(fileURLWithPath:)) ?? home.appendingPathComponent(".local/share")
             return Self.sessions(data.appendingPathComponent("\(target.agent)/\(target.agent).db"), cwd: cwd)
-        case "pi":
-            let name = "--" + cwd.drop { $0 == "/" }.map { "/\\:".contains($0) ? "-" : String($0) }.joined() + "--"
-            return files(in: ".pi/agent/sessions/" + name) { $0.pathExtension == "jsonl" && isIn(cwd, $0) }
         case "droid":
             return files(in: ".factory/sessions/" + cwd.replacingOccurrences(of: "/", with: "-")) { $0.pathExtension == "jsonl" && isIn(cwd, $0) }
         case "gemini":

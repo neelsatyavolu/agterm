@@ -39,6 +39,13 @@ pub fn state_file() -> PathBuf {
     data_dir().join("state.json")
 }
 
+/// Pi's extension reports its current session file and context for this tab.
+pub fn pi_record(tab: &str, wsl_home: Option<&Path>) -> PathBuf {
+    let name: String = tab.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+    let dir = wsl_home.map_or_else(data_dir, |home| home.join(".cache/agterm"));
+    dir.join(format!("pi-{name}.json"))
+}
+
 fn short_hash(text: &str) -> String {
     Sha256::digest(text.as_bytes()).iter().take(4).map(|b| format!("{b:02x}")).collect()
 }

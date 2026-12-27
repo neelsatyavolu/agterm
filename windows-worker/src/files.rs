@@ -242,6 +242,15 @@ mod tests {
     }
 
     #[test]
+    fn empty_archive_creates_a_task_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("empty");
+        let mut archive = &[0u8; 1024][..];
+        assert!(receive(&root, &mut archive, &mut Vec::new()).unwrap());
+        assert!(root.is_dir());
+    }
+
+    #[test]
     fn pack_and_receive_round_trip_with_mtimes() {
         let src = tempfile::tempdir().unwrap();
         write(src.path(), "a.txt", "alpha");

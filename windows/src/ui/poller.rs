@@ -148,7 +148,7 @@ fn native(all: &[procs::Proc], watch: &Watch) -> Detected {
     Detected {
         agent: tab.agent,
         branch: tab.cwd.as_deref().and_then(|c| gitinfo::branch(std::path::Path::new(c))),
-        running: tab.agent.is_some().then(|| Running { argv: tab.agent_argv, cwd: tab.cwd.clone().unwrap_or_default(), start: tab.agent_start, ..Running::default() }),
+        running: tab.agent.is_some().then(|| Running { pids: tab.agent_pids.clone(), argv: tab.agent_argv, cwd: tab.cwd.clone().unwrap_or_default(), start: tab.agent_start, ..Running::default() }),
         cwd: tab.cwd,
         at_prompt: tab.pids.len() == 1,
         pids: tab.pids,

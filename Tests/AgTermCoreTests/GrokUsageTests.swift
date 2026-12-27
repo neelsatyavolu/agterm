@@ -14,9 +14,19 @@ final class GrokUsageTests: XCTestCase {
         let grok = try XCTUnwrap(GrokUsage(usage: usage, signals: nil))
         XCTAssertEqual(grok.tokens, 720_604 - 614_656 + 29_565)
         XCTAssertEqual(grok.costUSD, 1.393228, accuracy: 0.000001)
+        XCTAssertFalse(grok.costIncomplete)
         XCTAssertEqual(grok.model, "grok-4.7-build-fast")
         XCTAssertEqual(grok.added, 0)
         XCTAssertEqual(grok.removed, 0)
+    }
+
+    func testCacheWritesAreExcludedAndMissingCostIsUnknown() throws {
+        let row = #"{"session":{"inputTokens":100,"cachedReadTokens":60,"cacheCreationTokens":5,"outputTokens":10}}"#
+        let grok = try XCTUnwrap(GrokUsage(usage: row, signals: nil))
+        XCTAssertEqual(grok.tokens, 45)
+        XCTAssertTrue(grok.costIncomplete)
+        let free = try XCTUnwrap(GrokUsage(usage: #"{"session":{"costUsdTicks":0}}"#, signals: nil))
+        XCTAssertFalse(free.costIncomplete)
     }
 
     func testReadsLinesFromSignals() throws {

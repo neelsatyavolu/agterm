@@ -27,7 +27,7 @@ public enum AgentControls {
         switch agent {
         case .claude: claudeModels
         case .grok: grokModels
-        case .codex, .agy, .agl: []
+        case .codex, .agy, .agl, .pi: []
         }
     }
 
@@ -36,7 +36,7 @@ public enum AgentControls {
         switch agent {
         case .claude: claudeEfforts
         case .grok: grokEfforts
-        case .codex, .agy, .agl: []
+        case .codex, .agy, .agl, .pi: []
         }
     }
 
@@ -51,7 +51,7 @@ public enum AgentControls {
     public static func effortPicker(_ agent: TimelineFeed.Agent) -> String? {
         switch agent {
         case .claude, .grok, .agy: "/effort"
-        case .codex, .agl: nil
+        case .codex, .agl, .pi: nil
         }
     }
 

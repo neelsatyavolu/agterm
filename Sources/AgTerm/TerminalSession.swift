@@ -261,6 +261,11 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
     /// message where the agent takes one; nil if nothing resumable runs. Call `pollProcess` first.
     func resumeCommand(prompt: String? = nil) -> String? {
         guard let info = foreground, !info.isShell, !signals.exited else { return nil }
+        // Node can replace its argv with just "pi", hiding --no-session.
+        if agentName == "pi", !isCloud, let record = currentPiRecord() {
+            guard let file = record.file else { return nil }
+            return AgentResume.continueCommandLine(agent: "pi", argv: info.argv, conversation: file)
+        }
         let codexID = isCloud ? info.codexSessionID : codexRollout.flatMap(ProcInfo.firstLine).flatMap(AgentResume.codexSessionID)
         return AgentResume.commandLine(argv: info.argv, claudeSessionID: info.claudeSessionID, prompt: prompt)
             ?? codexResume(argv: info.argv, sessionID: codexID, prompt: prompt)
@@ -273,6 +278,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         guard !isCloud else { return nil }
         switch agentName {
         case "agy": return foregroundGroup.flatMap(AgyConversations.open)?.deletingPathExtension().lastPathComponent
+        case "pi": return piSessionFile ?? agentRecordID
         case "grok": return agentConversationID
         default: return agentRecordID
         }
@@ -305,7 +311,14 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
     /// Re-reads font and colors from `Theme`; called when Settings change.
     func applyAppearance() {
         let font = Theme.terminalFont
-        if view.font != font { view.font = font }
+        if view.font != font {
+            let pane = view.superview as? PcTerminalPane
+            // At zero size SwiftTerm changes the font without resizing and soft-resetting
+            // the PC's grid, which can lose cells on the alternate screen.
+            if pane?.grid != nil { view.frame.size = .zero }
+            view.font = font
+            pane?.fit()
+        }
         view.nativeBackgroundColor = Theme.bg
         view.nativeForegroundColor = Theme.fg
         view.caretColor = Theme.accent
@@ -657,6 +670,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         codexTurn = nil
         transcriptTitle = nil
         agentRecordID = nil
+        piRecord = nil
         agentBaseline = nil
         agentBaselineRequested = false
         agentDiff = nil
@@ -668,10 +682,43 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
     /// The conversation `AgentRecords` found this tab in, so no other tab takes it.
     private(set) var agentRecordID: String?
 
+    /// Written atomically by the Pi extension, including after /new and /resume.
+    private struct PiRecord: Decodable {
+        let pid: pid_t
+        let file: String?
+        let model: String?
+        let used: Int?
+        let window: Int?
+    }
+    private var piRecord: PiRecord?
+    private func currentPiRecord() -> PiRecord? {
+        guard let data = try? Data(contentsOf: AgentIntegration.piRecord(tabID)),
+              let record = try? JSONDecoder().decode(PiRecord.self, from: data), record.pid == agentPid else { return nil }
+        return record
+    }
+
+    var piSessionFile: String? { piRecord?.file }
+    var piModel: String? { piRecord?.model }
+    var piContext: ContextUse? {
+        guard let used = piRecord?.used, let window = piRecord?.window, window > 0 else { return nil }
+        return ContextUse(used: used, window: window)
+    }
+
     /// What to look for in the records of an agent that doesn't say which conversation it's in.
     func agentRecordTarget(taken: Set<String>) -> AgentConversation.Target? {
         guard !isCloud, let agentName, AgentRecords.agents.contains(agentName), let since = agentRunningSince else { return nil }
-        return AgentConversation.Target(agent: agentName, cwd: cwd, since: since, argv: foreground?.argv ?? [], title: parsedTitle.topic, taken: taken)
+        var target = AgentConversation.Target(agent: agentName, cwd: cwd, since: since, argv: foreground?.argv ?? [], title: parsedTitle.topic, taken: taken)
+        if agentName == "pi", let record = currentPiRecord() {
+            if record.file != piSessionFile {
+                agentRecordID = nil
+                agentUsage = nil
+                agentDiff = nil
+            }
+            piRecord = record
+            guard record.file != nil else { return nil }
+            target.piSessionFile = record.file
+        }
+        return target
     }
 
     /// Return presses in this tab, with the agent's own start: after a relaunch there may be no others.

@@ -47,6 +47,18 @@ final class ContextUseTests: XCTestCase {
         XCTAssertEqual(feed.contextWindow, 828_400)
     }
 
+    func testCodexResponseUpdatesContextBeforeLegacyMirror() {
+        let feed = feed(.codex, [
+            #"{"type":"session_meta","payload":{"id":"child","session_id":"root"}}"#,
+            #"{"type":"session_meta","payload":{"id":"root"}}"#,
+            #"{"type":"event_msg","payload":{"type":"token_count","info":{"model_context_window":828400}}}"#,
+            #"{"type":"token_usage_record","payload":{"thread_id":"child","usage":{"input_tokens":41000,"cached_input_tokens":40000}}}"#,
+            #"{"type":"token_usage_record","payload":{"thread_id":"root","usage":{"input_tokens":50000}}}"#,
+        ])
+        XCTAssertEqual(feed.contextUsed, 41_000)
+        XCTAssertEqual(feed.contextWindow, 828_400)
+    }
+
     func testGrokSignals() {
         XCTAssertEqual(ContextUse(grokSignals: #"{"contextTokensUsed":1523,"contextWindowTokens":256000}"#, model: nil), ContextUse(used: 1_523, window: 256_000))
         XCTAssertEqual(ContextUse(grokSignals: #"{"contextTokensUsed":9000}"#, model: "grok-4.7")?.window, 500_000)

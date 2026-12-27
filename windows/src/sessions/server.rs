@@ -76,6 +76,8 @@ struct Session {
     pid: u32,
     input: Sender<Vec<u8>>,
     screen: Mutex<Screen>,
+    /// PC first, then the Macs that typed since, most recent last.
+    grids: Mutex<Vec<(String, Size)>>,
     title: Arc<Mutex<Option<String>>>,
     size: Arc<Mutex<Size>>,
     /// Gone once the shell has ended; dropping it closes the Windows console.
@@ -106,11 +108,13 @@ impl Session {
         let listener = Listener { input: input.clone(), title: title.clone(), size: size.clone() };
         let grid = { let s = size.lock().unwrap(); TermSize::new(s.cols as usize, s.lines as usize) };
         let term = Term::new(Config { scrolling_history: SCROLLBACK, ..Config::default() }, &grid, listener);
+        let initial = size.lock().unwrap().clone();
         let session = Arc::new(Session {
             pid: child.process_id().unwrap_or(0),
             input,
             screen: Mutex::new(Screen { term, parser: Processor::new(), unfinished: Vec::new(), windows: Vec::new(), reports: Scanner::default(), program: ProgramStatus::default() }),
             title,
+            grids: Mutex::new(vec![(String::new(), initial)]),
             size,
             master: Mutex::new(Some(pair.master)),
             killer: Mutex::new(child.clone_killer()),
@@ -168,19 +172,47 @@ impl Session {
         (receiver, behind, self.size.lock().unwrap().clone())
     }
 
-    fn resize(&self, size: Size) {
-        if size.cols < 2 || size.lines < 1 || *self.size.lock().unwrap() == size {
+    fn resize(&self, viewer: &str, size: Size) {
+        if size.cols < 2 || size.lines < 1 {
             return;
         }
-        if let Some(master) = self.master.lock().unwrap().as_ref() {
-            let _ = master.resize(pty_size(&size));
+        let mut grids = self.grids.lock().unwrap();
+        if viewer.is_empty() {
+            grids.clear();
+        } else {
+            grids.retain(|(id, _)| id != viewer);
         }
-        self.screen.lock().unwrap().term.resize(TermSize::new(size.cols as usize, size.lines as usize));
-        let told = serde_json::to_vec(&size).unwrap_or_default();
-        *self.size.lock().unwrap() = size;
-        for window in &self.screen.lock().unwrap().windows {
-            window.behind.fetch_add(told.len(), Ordering::Relaxed);
-            let _ = window.frames.send((SIZE, told.clone()));
+        grids.push((viewer.into(), size.clone()));
+        self.apply_size(size);
+    }
+
+    fn forget_viewer(&self, viewer: &str) {
+        if !viewer.is_empty() {
+            let mut grids = self.grids.lock().unwrap();
+            grids.retain(|(id, _)| id != viewer);
+            self.apply_size(grids.last().unwrap().1.clone());
+        }
+    }
+
+    fn apply_size(&self, size: Size) {
+        // Serialize competing windows. Queue the new dimensions before ConPTY redraws,
+        // but let output drain while resize itself is blocking.
+        let master = self.master.lock().unwrap();
+        if *self.size.lock().unwrap() == size {
+            return;
+        }
+        {
+            let mut screen = self.screen.lock().unwrap();
+            screen.term.resize(TermSize::new(size.cols as usize, size.lines as usize));
+            let told = serde_json::to_vec(&size).unwrap_or_default();
+            *self.size.lock().unwrap() = size.clone();
+            for window in &screen.windows {
+                window.behind.fetch_add(told.len(), Ordering::Relaxed);
+                let _ = window.frames.send((SIZE, told.clone()));
+            }
+        }
+        if let Some(master) = master.as_ref() {
+            let _ = master.resize(pty_size(&size));
         }
     }
 }
@@ -276,14 +308,16 @@ impl Server {
                 write_line(reader.get_mut(), &ok)
             }
             ("input", Some(session)) => {
-                write_line(reader.get_mut(), &ok)?;
-                loop {
-                    match read_frame(&mut reader)? {
+                write_line(reader.get_mut(), &Reply { restores_grid: true, ..ok })?;
+                while let Ok(frame) = read_frame(&mut reader) {
+                    match frame {
                         (INPUT, bytes) => drop(session.input.send(bytes)),
-                        (RESIZE, size) => serde_json::from_slice(&size).map(|size| session.resize(size)).unwrap_or(()),
+                        (RESIZE, size) => serde_json::from_slice(&size).map(|size| session.resize(&request.viewer, size)).unwrap_or(()),
                         _ => {}
                     }
                 }
+                session.forget_viewer(&request.viewer);
+                Ok(())
             }
             ("end" | "output" | "input" | "leave", None) => write_line(reader.get_mut(), &failed("That tab isn't running.")),
             (op, _) => write_line(reader.get_mut(), &failed(&format!("This agterm helper doesn't know {op}."))),

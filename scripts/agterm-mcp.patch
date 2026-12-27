@@ -1,0 +1,13 @@
+--- a/agterm-memory-tools.mjs
++++ b/agterm-memory-tools.mjs
+@@ -17,0 +18 @@
++  memory_health: "memory_health",
+@@ -27 +28 @@
+-const READ_ONLY = new Set(["memory_search", "memory_list", "memory_get", "handoff_list", "handoff_get", "handoff_excerpt"]);
++const READ_ONLY = new Set(["memory_search", "memory_health", "memory_list", "memory_get", "handoff_list", "handoff_get", "handoff_excerpt"]);
+--- a/agmux-consult-server.mjs
++++ b/agmux-consult-server.mjs
+@@ -258,0 +259,3 @@
++      if (process.platform === "win32" && /^room RPC connection failed: connect (EPERM|EACCES) /.test(message)) {
++        throw new Error("Windows denied access to agterm. Reopen agterm on the PC without Run as administrator, then retry.");
++      }

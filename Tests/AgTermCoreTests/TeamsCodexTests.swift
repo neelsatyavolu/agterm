@@ -256,6 +256,26 @@ final class TeamsCodexTests: XCTestCase {
         }
     }
 
+    func testLastOnlyAfterResetAdvancesJustTheCurrentSegment() {
+        var counter = CodexSessionCounter()
+        let last = CodexUsageFields(input: 10)
+        XCTAssertEqual(counter.apply(last: nil, total: CodexUsageFields(input: 500)), CodexUsageFields(input: 500))
+        XCTAssertNil(counter.apply(last: nil, total: CodexUsageFields()))
+        XCTAssertEqual(counter.apply(last: last, total: nil), last)
+        XCTAssertEqual(counter.apply(last: nil, total: CodexUsageFields(input: 30)), CodexUsageFields(input: 20))
+    }
+
+    func testForeignResponseDoesNotChangePriceOfNextRequest() {
+        let rows = [
+            #"{"type":"turn_context","payload":{"model":"gpt-5.4"}}"#,
+            #"{"type":"token_usage_record","payload":{"thread_id":"other","model":"unknown"}}"#,
+            line("2026-07-29T14:00:00Z", #""info":{"last_token_usage":{"input_tokens":1000}}"#),
+        ]
+        let events = parse(rows.joined(separator: "\n"))
+        XCTAssertEqual(events.map(\.model), ["gpt-5.4"])
+        XCTAssertEqual(events.first?.costUSD ?? 0, 0.0025, accuracy: 1e-10)
+    }
+
     func testPrefersPerTurnOverCumulativeWhenBothArePresent() {
         let l = line("2026-07-29T14:00:00Z", #""info":{"last_token_usage":{"input_tokens":7},"total_token_usage":{"input_tokens":9999}}"#)
         XCTAssertEqual(parse(l)[0].tokensIn, 7)

@@ -43,7 +43,7 @@ fn action(name: &str) -> (Action, &str) {
     match name.to_lowercase().as_str() {
         "read" | "read_file" | "notebookread" => (Action::Read, "Read"),
         "grep" => (Action::Read, "Grep"),
-        "glob" | "glob_file_search" => (Action::Read, "Find"),
+        "glob" | "glob_file_search" | "find" => (Action::Read, "Find"),
         "ls" | "list_dir" => (Action::Read, "List"),
         "toolsearch" | "search_tool" => (Action::Read, "Find tools"),
         "edit" | "multiedit" | "notebookedit" | "search_replace" | "apply_patch" => (Action::Edit, "Edit"),

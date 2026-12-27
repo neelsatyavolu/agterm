@@ -15,10 +15,11 @@ struct RecordedEdits: Equatable, Sendable {
             ask(block["id"]?.string, block.pointer("/arguments/content"))
         }
         guard message["role"]?.string == "toolResult", let id = message["toolCallId"]?.string else { return }
-        settle(id, failed: message["isError"]?.bool == true, message.pointer("/details/patch")?.string.map { patch in
-            // The file's names come before its first hunk; after that `+++` is a line too.
-            let lines = rustLines(patch).drop { !$0.hasPrefix("@@") }
-            return LineChange(added: lines.filter { $0.hasPrefix("+") }.count, removed: lines.filter { $0.hasPrefix("-") }.count)
+        // Pi versions report either a unified patch or numbered lines ("+ 12 text").
+        let diff = message.pointer("/details/patch")?.string ?? message.pointer("/details/diff")?.string
+        settle(id, failed: message["isError"]?.bool == true, diff.map {
+            let count = TeamsTools.unifiedDiffLines($0)
+            return LineChange(added: count.added, removed: count.removed)
         })
     }
 

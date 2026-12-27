@@ -49,7 +49,7 @@ No administrator rights are needed. Settings and tabs are kept in `%APPDATA%\agt
 - **Notifications.** When an agent in a tab you aren't looking at finishes or needs you. Clicking one opens its tab.
 - **Changes panel.** Ctrl+Shift+E lists the files changed in the tab's git repo with their diffs. Tabs show
   lines changed and estimated cost.
-- **Chat view.** Ctrl+` shows a Claude Code, Codex or Grok tab as a conversation: messages, steps with their
+- **Chat view.** Ctrl+` shows a Claude Code, Codex, Grok or Pi tab as a conversation: messages, steps with their
   output and diffs, a card to answer permission prompts, and a box to write in, where `/` lists the agent's commands and `@` the folder's files. Nothing is sent while the agent is
   asking something, and a message that couldn't be delivered goes back in the box. Files dropped on it (or on a
   terminal) go in as paths, and so does a pasted image, saved first. The line above the box shows the model (click it to switch model or effort),

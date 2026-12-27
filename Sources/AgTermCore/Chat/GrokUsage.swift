@@ -3,9 +3,10 @@ import Foundation
 /// What a Grok conversation has used and changed, from the `usage.json` and `signals.json` Grok
 /// writes beside its chat history when a turn ends. Grok prices its own turns, so no price table.
 public struct GrokUsage: Equatable, Sendable {
-    /// Input and output tokens, not counting cache reads (Grok's input includes them).
+    /// Input and output tokens, excluding cache reads and writes as in GrokTranscript.
     public let tokens: Int
     public let costUSD: Double
+    public let costIncomplete: Bool
     public let model: String?
     public let added: Int
     public let removed: Int
@@ -14,11 +15,12 @@ public struct GrokUsage: Equatable, Sendable {
     static let ticksPerUSD = 10_000_000_000.0
 
     public init?(usage: String, signals: String?) {
-        guard let session = JSONValue.parse(usage)?["session"] else { return nil }
-        let input = session["inputTokens"]?.int ?? 0
-        let cached = session["cachedReadTokens"]?.int ?? 0
-        tokens = max(input - cached, 0) + (session["outputTokens"]?.int ?? 0)
-        costUSD = Double(session["costUsdTicks"]?.int ?? 0) / Self.ticksPerUSD
+        guard let session = JSONValue.parse(usage)?["session"], session.isObject else { return nil }
+        func count(_ name: String) -> Int { max(session[name]?.int ?? 0, 0) }
+        let uncached = max(count("inputTokens") - count("cachedReadTokens"), 0)
+        tokens = max(uncached - count("cacheCreationTokens"), 0) + count("outputTokens")
+        costUSD = Double(count("costUsdTicks")) / Self.ticksPerUSD
+        costIncomplete = session["costUsdTicks"]?.int == nil
         model = session["primaryModelId"]?.string
         let lines = signals.flatMap { JSONValue.parse($0) }
         // Grok has written a negative count; treat it as none.

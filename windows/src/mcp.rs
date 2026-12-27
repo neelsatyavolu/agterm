@@ -7,8 +7,33 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// Agents agterm adds its server to. (Cursor Agent's plugin folder isn't wired on Windows yet.)
-pub const SUPPORTED: [&str; 6] = ["claude", "codex", "opencode", "kilo", "amp", "cursor-agent"];
+/// Agents agterm adds its server to.
+pub const SUPPORTED: [&str; 7] = ["claude", "codex", "opencode", "kilo", "amp", "cursor-agent", "pi"];
+
+/// Explicit extensions load even with -ne. Never add tools to a restricted
+/// run or start the bridge in a machine-readable mode.
+pub const PI_RESTRICTED: &[&str] = &["--no-extensions", "-ne", "--no-tools", "-nt", "--tools", "-t", "--mode", "--print", "-p",
+                                     "--export", "--list-models", "--help", "-h", "--version", "-v"];
+
+/// Config files relative to the user's home and each project folder, respectively.
+/// WSL wrappers check the same paths inside the distro when the agent starts.
+pub fn config_files(agent: &str) -> (&'static [&'static str], &'static [&'static str]) {
+    match agent {
+        "claude" => (&[".claude.json"], &[".mcp.json"]),
+        "codex" => (&[".codex/config.toml"], &[".codex/config.toml"]),
+        "cursor-agent" => (&[".cursor/mcp.json"], &[".cursor/mcp.json"]),
+        "amp" => (&[".config/amp/settings.json", ".config/amp/settings.jsonc"], &[".amp/settings.json", ".amp/settings.jsonc"]),
+        "opencode" => (
+            &[".config/opencode/opencode.json", ".config/opencode/opencode.jsonc", ".config/opencode/config.json"],
+            &["opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"],
+        ),
+        "kilo" => (
+            &[".config/kilo/kilo.json", ".config/kilo/kilo.jsonc", ".config/kilo/opencode.json", ".config/kilo/opencode.jsonc"],
+            &["kilo.json", "kilo.jsonc", "opencode.json", "opencode.jsonc", ".kilo/kilo.json", ".kilo/kilo.jsonc"],
+        ),
+        _ => (&[], &[]),
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Server {
@@ -38,6 +63,7 @@ pub fn utility_commands(agent: &str) -> &'static [&'static str] {
         "codex" => CODEX_UTILITY,
         "opencode" | "kilo" => OPENCODE_UTILITY,
         "amp" => AMP_UTILITY,
+        "pi" => &["install", "remove", "uninstall", "update", "list", "config", "help"],
         "cursor-agent" => CURSOR_UTILITY,
         "grok" => GROK_UTILITY,
         "gemini" | "qwen" => &["mcp", "extensions"],
@@ -49,6 +75,9 @@ pub fn utility_commands(agent: &str) -> &'static [&'static str] {
 
 /// False for `mcp`, `login`, --help, --version and the like.
 pub fn starts_session(agent: &str, args: &[String]) -> bool {
+    if agent == "pi" && args.iter().any(|arg| PI_RESTRICTED.contains(&arg.split('=').next().unwrap_or(""))) {
+        return false;
+    }
     let Some(first) = args.first() else { return true };
     !(utility_commands(agent).contains(&first.as_str()) || ["-h", "--help", "-v", "-V", "--version"].contains(&first.as_str()))
 }
@@ -159,10 +188,10 @@ pub fn opencode_config(servers: &[Server], instructions_file: Option<&str>) -> O
 pub fn codex_server_names(toml: &str) -> Vec<String> {
     toml.lines()
         .filter_map(|l| {
-            let key = l.trim().strip_prefix("[mcp_servers.")?.strip_suffix(']')?;
-            let name = match key.strip_prefix('"') {
-                Some(quoted) => quoted.split('"').next()?,
-                None => key.split('.').next()?,
+            let key = l.trim().strip_prefix("[mcp_servers.")?.split_once(']')?.0.trim();
+            let name = match key.chars().next()? {
+                quote @ ('"' | '\'') => key[1..].split(quote).next()?,
+                _ => key.split('.').next()?.trim(),
             };
             Some(name.to_string())
         })

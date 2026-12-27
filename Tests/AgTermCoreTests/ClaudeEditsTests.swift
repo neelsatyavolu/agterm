@@ -49,6 +49,11 @@ final class ClaudeEditsTests: XCTestCase {
         XCTAssertEqual(total([use("1", "Write", #"{"content":"x\ny"}"#), result("1", nil)]), LineChange(added: 2))
     }
 
+    func testFallbackCountsMultipleChangedWindowsLines() {
+        let input = #"{"old_string":"a\r\nb\r\nc\r\n","new_string":"a\r\nB\r\nC\r\n"}"#
+        XCTAssertEqual(total([use("1", "Edit", input), result("1", nil)]), LineChange(added: 2, removed: 2))
+    }
+
     func testARepeatedCallCountsOnce() {
         let lines = [use("1", "Edit", edit), result("1", nil)]
         XCTAssertEqual(total(lines + lines), LineChange(added: 1, removed: 1))

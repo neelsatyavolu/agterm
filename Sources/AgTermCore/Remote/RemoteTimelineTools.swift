@@ -110,10 +110,7 @@ enum TimelineTools {
 
     /// Lines as `rustLines` counts them: a final newline doesn't start another line.
     static func contentLineCount(_ text: String) -> Int {
-        let bytes = text.utf8
-        guard !bytes.isEmpty else { return 0 }
-        let newlines = bytes.reduce(0) { $1 == 0x0A ? $0 + 1 : $0 }
-        return bytes.last == 0x0A ? newlines : newlines + 1
+        TeamsTools.lineCount(text)
     }
 
     static func looksLikeDiff(_ text: String) -> Bool {
@@ -125,13 +122,8 @@ enum TimelineTools {
     }
 
     static func countDiffPlusMinus(_ text: String) -> (additions: Int, deletions: Int) {
-        var add = 0
-        var del = 0
-        for line in rustLines(text) {
-            if line.startsWith("+++") || line.startsWith("---") || line.startsWith("@@") || line.startsWith("diff ") { continue }
-            if line.startsWith("+") { add += 1 } else if line.startsWith("-") { del += 1 }
-        }
-        return (add, del)
+        let counts = TeamsTools.unifiedDiffLines(text)
+        return (counts.added, counts.removed)
     }
 
     static func simpleReplaceDiff(_ old: String, _ new: String) -> String {

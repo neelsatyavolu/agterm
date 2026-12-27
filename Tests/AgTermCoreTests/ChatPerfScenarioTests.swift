@@ -5,7 +5,7 @@ import XCTest
 /// plus `ChatRows.build` and the row diff, which is what each poll of a growing file costs.
 final class ChatPerfScenarioTests: XCTestCase {
     static let ts = "2026-11-08T12:00:00.000Z"
-    static let agents: [TimelineFeed.Agent] = [.claude, .codex, .grok, .agl]
+    static let agents: [TimelineFeed.Agent] = [.claude, .codex, .grok, .agl, .pi]
 
     // MARK: Line builders, one turn shape per agent
 
@@ -31,6 +31,9 @@ final class ChatPerfScenarioTests: XCTestCase {
             return [GrokTimelineTests.user("<user_query>\n\(user)\n</user_query>"), GrokTimelineTests.assistant(reply)]
         case .agl:
             return [jsonLine(["type": "user", "text": user, "ts": 1]), jsonLine(["type": "assistant", "text": reply, "reasoning": "", "ts": 2])]
+        case .pi:
+            return [jsonLine(["type": "message", "id": "u\(i)", "message": ["role": "user", "content": user]]),
+                    jsonLine(["type": "message", "id": "a\(i)", "message": ["role": "assistant", "content": [["type": "text", "text": reply]]]])]
         case .agy:
             return [] // A database, not lines: see AgyTimelineTests.
         }
@@ -53,6 +56,11 @@ final class ChatPerfScenarioTests: XCTestCase {
         case .agl:
             return [jsonLine(["type": "tool_call", "id": "b\(i)", "name": "bash", "arguments": ["command": cmd], "ts": 3]),
                     jsonLine(["type": "tool_result", "id": "b\(i)", "ok": exit == 0, "output": output + "\n[exit code \(exit)]", "ts": 4])]
+        case .pi:
+            let call: [String: Any] = ["type": "toolCall", "id": "t\(i)", "name": "bash", "arguments": ["command": cmd]]
+            return [jsonLine(["type": "message", "id": "c\(i)", "message": ["role": "assistant", "content": [call]]]),
+                    jsonLine(["type": "message", "id": "r\(i)", "message": ["role": "toolResult", "toolCallId": "t\(i)",
+                                                                              "content": output, "isError": exit != 0]])]
         case .agy:
             return []
         }
@@ -277,6 +285,7 @@ final class ChatPerfScenarioTests: XCTestCase {
                      "[1,2,3]", "{not json"],
             .grok: [jsonLine(["type": "brand_new", "content": "x"]), jsonLine(["type": "assistant", "content": 42]),
                     jsonLine(["type": "tool_result", "tool_call_id": "nope", "content": ["weird": true]]), "[1,2,3]", "{not json"],
+            .pi: [jsonLine(["type": "message", "message": ["role": "unknown"]]), "[1,2,3]", "{not json"],
             .agl: [jsonLine(["type": "brand_new", "x": 1]), jsonLine(["type": "assistant", "text": 42]),
                    jsonLine(["type": "tool_result", "id": "nope", "ok": true, "output": "x"]), "[1,2,3]", "{not json"],
         ]

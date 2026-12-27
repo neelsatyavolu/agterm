@@ -4,7 +4,7 @@ import SwiftUI
 /// Opens a tab on the Mac: an agent (or a plain shell) in one of the folders the Mac offers.
 struct NewTabSheet: View {
     let options: NewTabOptions
-    @EnvironmentObject private var remote: Remote
+    @Environment(Remote.self) private var remote
     @Environment(\.dismiss) private var dismiss
     @AppStorage("newTabAgent") private var agent = "claude"
     @State private var folder = ""
@@ -40,7 +40,7 @@ struct NewTabSheet: View {
                         ProgressView().tint(Ink.fg2)
                     } else {
                         Button("Open") { remote.openTab(provider: agent, folder: folder) }
-                            .disabled(folder.isEmpty || remote.link != .online)
+                            .disabled(folder.isEmpty || !remote.canControl)
                     }
                 }
             }
@@ -49,9 +49,6 @@ struct NewTabSheet: View {
         .onAppear {
             if !choices.contains(where: { $0.id == agent }) { agent = choices.first?.id ?? AgTermWire.shellProvider }
             if folder.isEmpty { folder = options.folders.first ?? "" }
-        }
-        .onChange(of: remote.openedTab) { _, opened in
-            if opened != nil { dismiss() }
         }
     }
 

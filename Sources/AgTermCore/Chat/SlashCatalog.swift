@@ -24,6 +24,12 @@ public enum SlashCatalog {
         case .claude: claude(cwd: cwd, homes: homes)
         case .codex: files(in: homes.codex.appendingPathComponent("prompts"), prefix: "prompts:")
         case .grok: grok(cwd: cwd, homes: homes)
+        case .pi:
+            [URL(fileURLWithPath: cwd).appendingPathComponent(".pi"), homes.user.appendingPathComponent(".pi/agent")].flatMap { dir in
+                files(in: dir.appendingPathComponent("prompts")) + skills(in: dir.appendingPathComponent("skills")).map {
+                    SlashCommand("skill:" + $0.name, $0.about)
+                }
+            }
         case .agl: []
         case .agy: agy(cwd: cwd, homes: homes)
         }

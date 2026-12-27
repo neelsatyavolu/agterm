@@ -162,10 +162,10 @@ final class ChatPaneView: NSView {
         composer.answersPrompt = card.isApproval
         composer.drivesScreen = !card.isHidden && !card.isApproval
         let agent = fixture?.agent ?? session.agentName.flatMap(TimelineFeed.Agent.init(rawValue:))
-        let readsFiles = [.claude, .codex, .grok, .agy].contains(agent)
+        let readsFiles = [.claude, .codex, .grok, .agy, .pi].contains(agent)
         if composer.mentionsFiles != readsFiles { composer.mentionsFiles = readsFiles }
         // A cloud tab's agent can't read a file saved on this Mac.
-        composer.attachesImages = [.claude, .codex, .grok].contains(agent) && !session.isCloud
+        composer.attachesImages = [.claude, .codex, .grok, .pi].contains(agent) && !session.isCloud
         readTranscript(working: working, live: liveOverride ?? (working || !card.isHidden))
         composer.info = info(session, agent: agent)
     }
@@ -174,9 +174,9 @@ final class ChatPaneView: NSView {
     private func info(_ session: TerminalSession, agent: TimelineFeed.Agent?) -> ChatComposerInfo {
         let usage = session.agentUsage
         var info = ChatComposerInfo()
-        info.model = (usage?.model ?? model).flatMap(ModelName.short)
+        info.model = (agent == .pi ? session.piModel ?? model ?? usage?.model : usage?.model ?? model).flatMap(ModelName.short)
         info.effort = effort ?? (agent == .claude ? Self.claudeSettingsEffort : nil)
-        info.context = context
+        info.context = agent == .pi ? session.piContext ?? context : context
         info.tokens = usage?.tokens
         info.cost = usage.flatMap { UsageText.cost($0.costUSD, incomplete: $0.costIncomplete) }
         if let provider = agent.flatMap({ AccountProvider(rawValue: $0.rawValue) }), !session.isCloud {

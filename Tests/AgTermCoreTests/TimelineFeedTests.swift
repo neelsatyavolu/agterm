@@ -95,7 +95,7 @@ final class TimelineFeedTests: XCTestCase {
     // MARK: Partial lines
 
     func testTruncatedLastLineIsLeftForTheNextChunk() {
-        for agent in [TimelineFeed.Agent.claude, .codex, .grok, .agl] {
+        for agent in [TimelineFeed.Agent.claude, .codex, .grok, .agl, .pi] {
             let line: String
             switch agent {
             case .claude: line = claudeLine("assistant", uuid: "a", content: [["type": "text", "text": "partial reply"]])
@@ -103,6 +103,7 @@ final class TimelineFeedTests: XCTestCase {
                                           "payload": ["type": "message", "role": "assistant", "content": [["type": "output_text", "text": "partial reply"]]]])
             case .grok: line = GrokTimelineTests.assistant("partial reply")
             case .agl: line = jsonLine(["type": "assistant", "text": "partial reply", "reasoning": "", "ts": 1])
+            case .pi: line = jsonLine(["type": "message", "message": ["role": "assistant", "content": [["type": "text", "text": "partial reply"]]]])
             case .agy: continue // A database, not lines.
             }
             var feed = TimelineFeed(agent: agent)

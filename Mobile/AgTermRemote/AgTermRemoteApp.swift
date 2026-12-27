@@ -4,16 +4,15 @@ import SwiftUI
 @main
 struct AgTermRemoteApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var remote = Remote()
+    @State private var remote = Remote()
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
             Group {
-                if remote.pairing == nil && !remote.isDemo { PairView() } else { TabListView() }
+                if remote.pairing == nil && !remote.isDemo { PairView() } else { TabListView().id(remote.pairing?.desktopId) }
             }
-            .environmentObject(remote)
-            .preferredColorScheme(.dark)
+            .environment(remote)
             .tint(Ink.accent)
             // The Camera app opens agterm-remote:// pairing links here.
             .onOpenURL { url in

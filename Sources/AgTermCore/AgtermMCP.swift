@@ -14,8 +14,15 @@ public enum AgtermMCP {
         configured.contains("agterm") ? "agterm-app" : "agterm"
     }
 
+    /// Shadow a configured legacy server without editing the agent's settings.
+    public static func retiredMemory(for server: MCPServer, configured: Set<String>) -> MCPServer? {
+        guard configured.contains("agmux-memory"), let path = server.args.first else { return nil }
+        let stub = URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent("retired-memory.mjs")
+        return MCPServer(name: "agmux-memory", command: server.command, args: [stub.path, server.name], env: [:])
+    }
+
     /// Separate servers the user configured for what agterm's own server does too.
-    static let overlapping = ["consult", "consult-mcp", "consult-npm", "agmux-memory"]
+    static let overlapping = ["consult", "consult-mcp", "consult-npm"]
 
     /// What an agent is told at launch. `memory` is the digest of what's saved for its repo, "" when
     /// nothing is, nil without memory. `machine` is "Mac" or "PC".
@@ -33,6 +40,9 @@ public enum AgtermMCP {
         if !twice.isEmpty {
             text += "\n- You also have \(twice.map { "`\($0)`" }.joined(separator: " and ")), which the user set up separately. Where the tools "
                 + "overlap, use `\(server)`'s."
+        }
+        if configured.contains("agmux-memory") {
+            text += "\n- Use only `\(server)` for memory and handoffs. `agmux-memory` is retired."
         }
         if agents { text += "\n\n" + agentInstructions(machine) }
         if let memory { text += "\n\n" + memoryInstructions(memory) }
@@ -85,7 +95,7 @@ public enum AgtermMCP {
         guard let promptFile else { return agent.command }
         let prompt = "\"$(cat \(ShellEscape.path(promptFile)))\""
         switch agent.id {
-        case "claude", "codex", "grok", "cursor-agent", "agl": return "\(agent.command) \(prompt)"
+        case "claude", "codex", "grok", "cursor-agent", "agl", "pi": return "\(agent.command) \(prompt)"
         case "gemini", "agy", "qwen": return "\(agent.command) -i \(prompt)"
         case "opencode": return "\(agent.command) --prompt \(prompt)"
         default: return nil

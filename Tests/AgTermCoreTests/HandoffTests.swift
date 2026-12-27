@@ -14,6 +14,7 @@ final class HandoffTests: XCTestCase {
         XCTAssertEqual(HandoffTarget.claude.commandLine(prompt: "go"), "claude go")
         XCTAssertEqual(HandoffTarget.codex.commandLine(prompt: "go"), "codex go")
         XCTAssertEqual(HandoffTarget.grok.commandLine(prompt: "go"), "grok go")
+        XCTAssertEqual(HandoffTarget.pi.commandLine(prompt: "go"), "pi go")
         XCTAssertEqual(HandoffTarget.gemini.commandLine(prompt: "go"), "gemini -i go")
     }
 

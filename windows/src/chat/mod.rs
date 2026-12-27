@@ -10,13 +10,14 @@ pub mod controls;
 pub mod files;
 pub mod codex;
 pub mod grok;
+mod pi;
 pub mod read;
 pub mod tools;
 
 use crate::changes::diff::{Kind, Line};
 
 /// Agents whose conversations can be shown.
-pub const AGENTS: [&str; 4] = ["claude", "codex", "grok", "agy"];
+pub const AGENTS: [&str; 5] = ["claude", "codex", "grok", "agy", "pi"];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Status {

@@ -82,7 +82,7 @@ public enum GitDiff {
 
     /// One file's patch against `base`; a rename passes both names so git pairs them.
     public static func patchArguments(base: String, file: FileChange) -> [String] {
-        ["--no-optional-locks", "diff", "--no-color", "--no-ext-diff", "-M", "-U3", base, "--"]
+        ["--no-optional-locks", "--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "-M", "-U3", base, "--"]
             + [file.oldPath, file.path].compactMap { $0 }
     }
 
@@ -115,7 +115,7 @@ public enum GitDiff {
     public static func parsePatch(_ patch: String, maxLines: Int) -> DiffDocument {
         var lines: [DiffLine] = []
         var old = 0, new = 0, inHunk = false
-        for raw in patch.split(separator: "\n", omittingEmptySubsequences: false) {
+        for raw in patch.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" }) {
             let line = String(raw)
             if line.hasPrefix("diff --git ") { inHunk = false; continue }
             if !inHunk, line.hasPrefix("Binary files ") {
@@ -150,7 +150,7 @@ public enum GitDiff {
 
     /// A file git doesn't track yet, shown as one hunk of added lines.
     public static func newFile(_ content: String, maxLines: Int) -> DiffDocument {
-        var rows = content.split(separator: "\n", omittingEmptySubsequences: false)
+        var rows = content.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" })
         if rows.last == "" { rows.removeLast() }
         var lines = [DiffLine(kind: .hunk, text: "New file · \(rows.count) line\(rows.count == 1 ? "" : "s")")]
         for (index, row) in rows.enumerated() {

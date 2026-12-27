@@ -99,8 +99,16 @@ final class AgentTerminalView: TerminalView, TerminalViewDelegate {
 
     /// Types for another agent while your keys are held. Not `onInput`: it isn't you typing.
     func sendPastHold(_ text: String) {
+        guard !isRemoteView else { return }
         noteReturn(Array(text.utf8)[...])
         link?.write(Array(text.utf8)[...])
+    }
+
+    /// SwiftTerm generates replies and mouse reports here. Keys and pastes come
+    /// directly to the view delegate below.
+    override func send(source: Terminal, data: ArraySlice<UInt8>) {
+        if isRemoteView, !allowMouseReporting { return }
+        super.send(source: source, data: data)
     }
 
     func send(source: TerminalView, data: ArraySlice<UInt8>) {
@@ -108,7 +116,11 @@ final class AgentTerminalView: TerminalView, TerminalViewDelegate {
             heldInput?.append(contentsOf: data)
             return
         }
-        if isRemoteView, StatusRules.isReply(Array(data)) { return }
+        if isRemoteView {
+            if StatusRules.isReply(Array(data)) { return }
+            // In the alternate screen SwiftTerm can translate a wheel event into arrow keys.
+            if !allowMouseReporting, NSApp.currentEvent?.type == .scrollWheel { return }
+        }
         onInput?(Array(data))
         noteReturn(data)
         link?.write(data)

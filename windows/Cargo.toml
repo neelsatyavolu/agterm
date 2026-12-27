@@ -51,7 +51,7 @@ rusqlite = { version = "0.44.0", features = ["bundled"] }
 [target.'cfg(windows)'.dependencies]
 tauri-winrt-notification = "0.9"
 widestring = "1"
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Power", "Win32_System_Threading", "Win32_System_Time"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Power", "Win32_System_Threading", "Win32_System_Time", "Win32_UI_Shell"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -56,6 +56,15 @@ pub fn list(agent: &str, cwd: &Path, home: &Path, open: &dyn Fn(&str) -> PathBuf
             all.extend(plugins(cwd, &home.join(".claude"), open));
         }
         "codex" => all.extend(files(&home.join(".codex").join("prompts"), "prompts:")),
+        "pi" => {
+            for root in [cwd.join(".pi"), home.join(".pi/agent")] {
+                all.extend(files(&root.join("prompts"), ""));
+                for mut skill in skills(&root.join("skills")) {
+                    skill.name = format!("skill:{}", skill.name);
+                    all.push(skill);
+                }
+            }
+        }
         "grok" => {
             all.extend(above.iter().flat_map(|d| [".grok", ".agents", ".claude"].map(|n| skills_and_commands(&d.join(n)))).flatten());
             all.extend(skills_and_commands(&home.join(".grok")));

@@ -18,6 +18,6 @@ extension InputBox {
 
     public static func read(_ terminal: Terminal, agent: String?) -> InputBox {
         let cursor = terminal.getCursorLocation()
-        return read(rows(terminal, agent: agent), x: cursor.x, y: cursor.y)
+        return read(rows(terminal, agent: agent), x: cursor.x, y: cursor.y, agent: agent)
     }
 }

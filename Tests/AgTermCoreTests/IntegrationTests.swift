@@ -95,8 +95,9 @@ final class AgentLaunchTests: XCTestCase {
         command = "npx"
         [mcp_servers."consult"]
         [mcp_servers.firecrawl.env]
+        [mcp_servers.'agmux-memory']
         """
-        XCTAssertEqual(AgentLaunch.codexServerNames(toml), ["context7", "consult", "firecrawl"])
+        XCTAssertEqual(AgentLaunch.codexServerNames(toml), ["context7", "consult", "firecrawl", "agmux-memory"])
     }
 }
 

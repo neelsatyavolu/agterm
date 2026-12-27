@@ -122,7 +122,7 @@ pub fn agent_wrapper(agent: &str, server: Option<&WindowsServer>, skip: bool) ->
         wslenv += &format!(":AGTERM_COMPUTERS/w:AGTERM_REMOTE/w:{REMOTE_WSLENV}");
     }
     memory_env.insert("WSLENV".to_string(), wslenv);
-    let ctx = Context {
+    let mut ctx = Context {
         tab_id: PLACEHOLDERS[0].0.into(),
         socket: server.socket.clone(),
         node: Some(server.node.clone()),
@@ -131,19 +131,127 @@ pub fn agent_wrapper(agent: &str, server: Option<&WindowsServer>, skip: bool) ->
         computers: server.computers.clone(),
         ..Default::default()
     };
-    if let Some(files) = launch::cursor_files(&ctx).filter(|_| agent == "cursor-agent") {
-        return out + &cursor_start(&files);
+    if !mcp::SUPPORTED.contains(&agent) {
+        return out + "exec \"$real\" \"$@\"\n";
     }
-    match launch::plan(agent, &[], &ctx, |_| None) {
-        Some(plan) => {
-            for (key, value) in &plan.env {
-                out += &format!("[ -z \"${key}\" ] && {key}={} && export {key}\n", sh_word(value));
-            }
-            let words: Vec<String> = plan.args.iter().map(|a| sh_word(a)).collect();
-            out + &format!("exec \"$real\" {} \"$@\"\n", words.join(" "))
+    if agent == "pi" {
+        let flags = mcp::PI_RESTRICTED.join("|");
+        out += &format!(r#"[ -t 0 ] && [ -t 1 ] || exec "$real" "$@"
+for arg do
+  case "${{arg%%=*}}" in {flags}) exec "$real" "$@" ;; esac
+done
+"#);
+        let Some(plan) = launch::plan(agent, &[], &ctx, |_| None) else { return out + "exec \"$real\" \"$@\"\n" };
+        for (key, value) in plan.env {
+            out += &format!("export {key}={}\n", sh_word(&value));
         }
-        None => out + "exec \"$real\" \"$@\"\n",
+        return out + &format!("exec \"$real\" --extension {} \"$@\"\n", sh_word(&plan.args[1]));
     }
+    // The agent reads the distro's settings, not Windows'. Choose the launch
+    // plan here, once its actual home and working directory are known.
+    out += &config_probe(agent, &server.node);
+    for (condition, names) in [
+        ("if [ \"$legacy\" = 1 ] && [ \"$own\" = 1 ]; then", vec!["agmux-memory", "agterm"]),
+        ("elif [ \"$legacy\" = 1 ]; then", vec!["agmux-memory"]),
+        ("elif [ \"$own\" = 1 ]; then", vec!["agterm"]),
+        ("fi", vec![]),
+    ] {
+        ctx.configured = names.into_iter().map(String::from).collect();
+        out += &format!("{condition}\n{}", start_agent(agent, &ctx));
+    }
+    out
+}
+
+/// Probe just the named settings files. Keep the user's arguments out of the
+/// file list and don't require jq or a Linux Node installation.
+fn config_probe(agent: &str, node: &str) -> String {
+    let (global, local) = mcp::config_files(agent);
+    let files = |base: &str, paths: &[&str]| paths.iter().map(|file| format!("\"{base}/{file}\"")).collect::<Vec<_>>().join(" ");
+    let home = match agent {
+        "codex" => r#""${CODEX_HOME:-$HOME/.codex}/config.toml""#.into(),
+        "claude" => String::new(),
+        _ => files("$HOME", global),
+    };
+    let pattern = if agent == "codex" {
+        r#"^[[:space:]]*\[mcp_servers\.[\"']?$1[\"']?(\.|\])"#
+    } else {
+        r#"(^|[,{])[[:space:]]*\"$1\"[[:space:]]*:"#
+    };
+    let inline = mcp::inline_config_variable(agent).map_or(String::new(), |key| {
+        format!("  printf '%s' \"${key}\" | grep -Eq \"$pattern\" && return 0\n")
+    });
+    // Claude stores every project's local servers in a single file. Only
+    // global registrations and the current project's settings apply.
+    let claude = if agent == "claude" {
+        let read = r#"try {
+          const config = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+          const cwd = process.argv[1];
+          const names = c => Object.keys(c.mcpServers || {});
+          const servers = names(config);
+          for (const [dir, project] of Object.entries(config.projects || {})) {
+            if (cwd === dir || cwd.startsWith(dir + '/')) servers.push(...names(project));
+          }
+          process.stdout.write(servers.filter(s => ['agterm', 'agmux-memory'].includes(s)).join(' '));
+        } catch {}"#;
+        format!(r#"file="${{CLAUDE_CONFIG_DIR:-$HOME}}/.claude.json"
+if [ -f "$file" ] && grep -Eqs '"(agterm|agmux-memory)"[[:space:]]*:' "$file"; then
+  for name in $({} -e {} "$PWD" < "$file"); do
+    case "$name" in agterm) own=1 ;; agmux-memory) legacy=1 ;; esac
+  done
+fi
+"#, sh_word(node), sh_word(read))
+    } else { String::new() };
+    format!(r#"has_server() {{
+  pattern="{pattern}"
+{inline}  set -- {home}
+  dir=$PWD
+  while [ -n "$dir" ] && [ "$dir" != / ]; do
+    set -- "$@" {local}
+    dir=${{dir%/*}}
+  done
+  for file do
+    [ -f "$file" ] && grep -Eqs "$pattern" "$file" && return 0
+  done
+  return 1
+}}
+legacy=0; own=0
+has_server agmux-memory && legacy=1
+has_server agterm && own=1
+{claude}"#, local = files("$dir", local))
+}
+
+fn start_agent(agent: &str, ctx: &Context) -> String {
+    if agent == "cursor-agent" {
+        if let Some(files) = launch::cursor_files(ctx) {
+            return cursor_start(&files);
+        }
+    }
+    let mut out = String::new();
+    if let Some(plan) = launch::plan(agent, &[], ctx, |_| None) {
+        for (key, value) in &plan.env {
+            // Preserve inline settings and unrelated servers. Windows Node
+            // reads the user's JSON over stdin, never on its command line.
+            let merge = r#"try {
+              const config = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+              const object = x => x && typeof x === 'object' && !Array.isArray(x);
+              if (!object(config) || ('mcp' in config && !object(config.mcp))) process.exit(1);
+              config.mcp = {...config.mcp, ...JSON.parse(process.argv[1]).mcp};
+              process.stdout.write(JSON.stringify(config));
+            } catch { process.exit(1); }"#;
+            out += &format!(r#"if [ -z "${key}" ]; then
+  export {key}={value}
+elif merged=$(printf '%s' "${key}" | {node} -e {merge} {value}); then
+  export {key}="$merged"
+fi
+"#, value = sh_word(value), node = sh_word(ctx.node.as_deref().unwrap()), merge = sh_word(merge));
+        }
+        let words: Vec<String> = plan.args.iter().map(|a| sh_word(a)).collect();
+        if !words.is_empty() {
+            out += &format!("exec \"$real\" {} \"$@\"\n", words.join(" "));
+            return out;
+        }
+    }
+    out + "exec \"$real\" \"$@\"\n"
 }
 
 /// Writes Cursor's plugin to a folder of this tab's in the distro and starts Cursor with it, or
@@ -239,6 +347,16 @@ mod tests {
     }
 
     #[test]
+    fn pi_uses_linux_extension_path_and_windows_mcp_bundle() {
+        let script = agent_wrapper("pi", Some(&server()), false);
+        assert!(script.contains("exec \"$real\" --extension '/mnt/c/Users/me/agterm/mcp/pi-extension.mjs' \"$@\""));
+        assert!(script.contains("export AGTERM_PI_NODE='/mnt/c/Program Files/nodejs/node.exe'"));
+        assert!(script.contains(r"export AGTERM_PI_BUNDLE='C:\Users\me\agterm\mcp\agterm-mcp.bundle.mjs'"));
+        assert!(script.contains("AGTERM_TEAM_SOCK/w:AGTERM_TAB_ID/w") && script.contains("export AGTERM_PI_RECORD="));
+        assert!(script.contains("--no-tools") && script.contains("--no-extensions") && script.contains("[ -t 0 ] && [ -t 1 ]"));
+    }
+
+    #[test]
     fn paired_computers_reach_wsl_agents_and_shells() {
         assert!(!agent_wrapper("claude", Some(&server()), false).contains("AGTERM_COMPUTERS"));
         let script = agent_wrapper("claude", Some(&WindowsServer { computers: vec![("Studio".into(), false)], ..server() }), false);
@@ -252,7 +370,71 @@ mod tests {
     fn without_node_the_wrapper_runs_the_agent_unchanged() {
         assert!(agent_wrapper("codex", None, false).ends_with("exec \"$real\" \"$@\"\n"));
         let oc = agent_wrapper("opencode", Some(&server()), false);
-        assert!(oc.contains("[ -z \"$OPENCODE_CONFIG_CONTENT\" ] && OPENCODE_CONFIG_CONTENT="));
+        assert!(oc.contains("[ -z \"$OPENCODE_CONFIG_CONTENT\" ]; then\n  export OPENCODE_CONFIG_CONTENT="));
+    }
+
+    #[cfg(unix)]
+    fn recorded_launch(home: &Path, server: &WindowsServer, agent: &str, args: &[&str], inline: &str) -> String {
+        let bin = home.join("bin");
+        let real = home.join("real");
+        let cwd = home.join("my repo/sub");
+        for folder in [&bin, &real, &cwd] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        write_program(&bin.join(agent), agent_wrapper(agent, Some(server), false)).unwrap();
+        write_program(&real.join(agent), "#!/bin/sh\nprintf '%s\\n' \"$@\" \"$OPENCODE_CONFIG_CONTENT\"\n".into()).unwrap();
+        let out = std::process::Command::new(bin.join(agent)).args(args).current_dir(&cwd)
+            .env("PATH", format!("{}:{}:/usr/bin:/bin", bin.display(), real.display())).env("HOME", home)
+            .env("CODEX_HOME", home).env_remove("AGTERM_MCP").env_remove("CLAUDE_CONFIG_DIR").env("OPENCODE_CONFIG_CONTENT", inline)
+            .output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wsl_respects_claude_project_scope_and_existing_inline_json() {
+        use std::process::Command;
+        let Ok(node) = Command::new("node").args(["-p", "process.execPath"]).output() else { return };
+        let node = String::from_utf8(node.stdout).unwrap().trim().to_owned();
+        let server = WindowsServer { node, ..server() };
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let run = |agent, inline| recorded_launch(&home, &server, agent, &[], inline);
+        for project in ["/unrelated", home.to_str().unwrap()] {
+            let config = serde_json::json!({"projects":{project:{"mcpServers":{"agmux-memory":{}}}}});
+            std::fs::write(home.join(".claude.json"), config.to_string()).unwrap();
+            assert_eq!(run("claude", "").contains("retired-memory"), project != "/unrelated");
+        }
+        let user = r#"{"model":"keep","mcp":{"agmux-memory":{"command":["old"]},"other":{}}}"#;
+        let merged: serde_json::Value = serde_json::from_str(&run("opencode", user)).unwrap();
+        assert_eq!(merged["model"], "keep");
+        assert!(merged["mcp"]["agterm"].is_object() && merged["mcp"]["other"].is_object());
+        assert!(merged["mcp"]["agmux-memory"]["command"][1].as_str().unwrap().ends_with("retired-memory.mjs"));
+        assert_eq!(run("opencode", "malformed").trim(), "malformed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wsl_uses_the_distros_config_at_launch_without_changing_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let run = |agent: &str, args: &[&str]| recorded_launch(home, &server(), agent, args, "");
+        assert!(!run("claude", &["hello"]).contains("retired-memory"));
+        let path = home.join("my repo/.mcp.json");
+        let config = r#"{"mcpServers":{"agmux-memory":{},"agterm":{}}}"#;
+        std::fs::write(&path, config).unwrap();
+        let args = run("claude", &["hello there"]);
+        let json: serde_json::Value = serde_json::from_str(args.lines().nth(1).unwrap()).unwrap();
+        let servers = &json["mcpServers"];
+        assert_eq!(servers["agmux-memory"]["args"], serde_json::json!([r"C:\Users\me\agterm\mcp\retired-memory.mjs", "agterm-app"]));
+        assert!(servers["agterm-app"].is_object() && args.contains("hello there"));
+        assert_eq!(std::fs::read_to_string(path).unwrap(), config);
+        assert!(!run("claude", &["mcp"]).contains("retired-memory"));
+        std::fs::write(home.join("config.toml"), "[mcp_servers.\"agmux-memory\"]\n").unwrap();
+        assert!(run("codex", &[]).contains("mcp_servers.agmux-memory="));
+        std::fs::write(home.join("my repo/opencode.json"), r#"{"mcp":{"agmux-memory":{}}}"#).unwrap();
+        assert!(run("opencode", &[]).contains("retired-memory.mjs"));
     }
 
     #[cfg(unix)]

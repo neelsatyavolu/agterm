@@ -84,6 +84,9 @@ pub struct Reply {
     pub size: Size,
     #[serde(default)]
     pub sessions: Vec<String>,
+    /// The helper restores the previous viewer's grid when an input stream closes.
+    #[serde(default)]
+    pub restores_grid: bool,
 }
 
 pub fn write_line(stream: &mut impl Write, value: &impl Serialize) -> std::io::Result<()> {

@@ -92,6 +92,9 @@ struct CodexRolloutParser {
 
     mutating func consume(_ v: JSONValue) {
         let type = v["type"]?.string
+        // A response billed to a different thread must not change our model or price.
+        let native = type == "token_usage_record"
+        if native, v.pointer("/payload/thread_id")?.string != parsedID { return }
         if type == "session_meta" {
             // Forks can contain copied ancestor headers; only the first describes this rollout.
             if headerSeen { return }
@@ -104,9 +107,6 @@ struct CodexRolloutParser {
         if let settings = v.pointer("/payload/thread_settings"), settings.isObject { tier = settings["service_tier"]?.string ?? "" }
         if type == "turn_context" { turnID = v.pointer("/payload/turn_id")?.string ?? "" }
 
-        let native = type == "token_usage_record"
-        // A response record belongs to the thread that billed it.
-        if native, v.pointer("/payload/thread_id")?.string != parsedID { return }
         let copied = !native && boundary.isCopied(v)
         recordTools(v, copied: copied)
 

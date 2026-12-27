@@ -81,14 +81,10 @@ public struct ClaudeEdits: Equatable, Sendable {
 
     /// Without the lines the old and new text start and end with in common.
     private static func replacement(_ edit: JSONValue?) -> LineChange {
-        var old = lines(edit?["old_string"])[...], new = lines(edit?["new_string"])[...]
+        var old = rustLines(edit?["old_string"]?.string ?? "")[...]
+        var new = rustLines(edit?["new_string"]?.string ?? "")[...]
         while let a = old.first, a == new.first { (old, new) = (old.dropFirst(), new.dropFirst()) }
         while let a = old.last, a == new.last { (old, new) = (old.dropLast(), new.dropLast()) }
         return LineChange(added: new.count, removed: old.count)
-    }
-
-    private static func lines(_ text: JSONValue?) -> [Substring] {
-        let text = text?.string ?? ""
-        return text.isEmpty ? [] : (text.hasSuffix("\n") ? text.dropLast() : text[...]).split(separator: "\n", omittingEmptySubsequences: false)
     }
 }

@@ -24,6 +24,8 @@ final class TranscriptFollower: @unchecked Sendable {
         /// Grok: when typing in the tab stopped since the agent started, which tells this tab's
         /// `/new` from a conversation started elsewhere in the same folder.
         var typing: [Date] = []
+        /// Pi's extension and the sidebar both identify the exact session file.
+        var piFile: String?
         /// A file to read instead of looking (self-tests).
         var fixed: URL?
 
@@ -38,6 +40,7 @@ final class TranscriptFollower: @unchecked Sendable {
                       group: [.codex, .agl, .agy].contains(agent) ? session.foregroundGroup : nil,
                       grokSession: agent == .grok ? launched : nil, codexSession: agent == .codex ? launched : nil,
                       typing: agent == .grok ? session.typingStops.filter { stop in since.map { stop >= $0 } ?? false } : [])
+            if agent == .pi { piFile = session.piSessionFile ?? session.agentRecordID }
         }
 
         init(agent: TimelineFeed.Agent, claudeSession: String? = nil, cwd: String, since: Date? = nil, group: pid_t? = nil,
@@ -98,7 +101,7 @@ final class TranscriptFollower: @unchecked Sendable {
             locatedAt = now
             let found = Self.locate(target, following: sameRun ? path : nil)
             // A lookup that finds nothing for the same run (Codex closed its rollout) keeps the file.
-            if found != path, found != nil || !sameRun {
+            if found != path, found != nil || !sameRun || target.agent == .pi {
                 path = found
                 return restart()
             }
@@ -121,6 +124,7 @@ final class TranscriptFollower: @unchecked Sendable {
         guard (try? handle.seek(toOffset: UInt64(current.offset))) != nil, let chunk = try? handle.readToEnd(), !chunk.isEmpty
         else { return bump(changed) }
         changed = current.feed(chunk: chunk) > 0 || changed
+        current.recoverPiBranch(in: path)
         feed = current
         remember(handle, before: current.offset)
         return bump(changed)
@@ -218,6 +222,8 @@ final class TranscriptFollower: @unchecked Sendable {
             // A new rollout since the run started (a fresh session, `/new`), else the resumed one.
             return target.since.flatMap { TranscriptDiff.codexRollout(cwd: target.cwd, since: $0) }
                 ?? target.codexSession.flatMap(codexRollout(sessionID:))
+        case .pi:
+            return target.piFile.map(URL.init(fileURLWithPath:))
         case .grok:
             return locateGrok(target, following: following)
         case .agl:

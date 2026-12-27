@@ -13,9 +13,21 @@ enum SlashBuiltins {
         case .grok: grok
         case .agl: agl
         case .agy: agy
+        case .pi: pi
         }
         return pairs.map { SlashCommand($0.0, $0.1) }
     }
+
+    static let pi: [(String, String)] = [
+        ("settings", "Open settings"), ("model", "Choose a model"), ("scoped-models", "Choose models to cycle through"),
+        ("session", "Show session statistics"), ("name", "Rename this session"), ("tree", "Switch branches"),
+        ("fork", "Fork from an earlier message"), ("clone", "Copy the session at this point"),
+        ("new", "Start a session"), ("resume", "Choose a session"), ("compact", "Summarize earlier messages"),
+        ("copy", "Copy the last reply"), ("export", "Export session history"), ("import", "Open a JSONL session"),
+        ("share", "Share the session as a secret GitHub gist"), ("login", "Connect a provider"), ("logout", "Sign out"),
+        ("changelog", "Show release notes"), ("hotkeys", "Show keyboard shortcuts"),
+        ("reload", "Reload extensions, skills, prompts and themes"), ("quit", "Quit Pi"),
+    ]
 
     static let claude: [(String, String)] = [
         ("add-dir", "Add a new working directory"),

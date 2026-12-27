@@ -101,8 +101,9 @@ enum CodexTimeline {
                 out.append(entry)
             case "file":
                 let path = item.filePath ?? item.content
-                let body = item.content.isBlank ? nil : timelineTruncate(item.content, TimelineTools.resultBodyLimit)
-                let counted = body.map(TimelineTools.countDiffPlusMinus) ?? (additions: 0, deletions: 0)
+                let body = item.content.isBlank ? nil : timelineTruncate(item.content, TimelineTools.diffBodyLimit)
+                let counted = item.additions == nil || item.deletions == nil
+                    ? TimelineTools.countDiffPlusMinus(item.content) : (additions: 0, deletions: 0)
                 out.append(MobileTimelineEntry(id: id, kind: "tool", lead: "Edited", subject: timelineTruncate(path, 120),
                                                status: "ok",
                                                additions: item.additions ?? (counted.additions > 0 ? counted.additions : nil),

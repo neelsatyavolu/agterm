@@ -70,6 +70,8 @@ pub enum FromShell {
     Output(Vec<u8>),
     /// The size the shell has now.
     Size(Size),
+    /// Output reconnected. Its snapshot is drawn at this size.
+    SnapshotSize(Size),
     Exited,
 }
 
@@ -165,7 +167,12 @@ fn follow(mut output: std::io::BufReader<interprocess::local_socket::Stream>, he
             Ok((EXITED, _)) => break,
             Ok(_) => {}
             Err(_) => match connect(helper, again) {
-                Ok((stream, _)) => output = stream,
+                Ok((stream, reply)) => {
+                    if to.send(FromShell::SnapshotSize(reply.size)).is_err() {
+                        return;
+                    }
+                    output = stream;
+                }
                 Err(_) => break,
             },
         }
@@ -201,6 +208,26 @@ mod tests {
         seen
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_reconnected_window_gets_the_grid_before_the_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = dir.path().join("s.sock").to_string_lossy().into_owned();
+        let _server = Server::start(&name).unwrap();
+        let shell = Shell { program: "/bin/sh".into(), env: std::env::vars().collect(), ..Shell::default() };
+        let size = Size { cols: 108, lines: 35, width: 8, height: 16 };
+        let (link, _from) = Link::open(name.clone(), "t", shell, size.clone()).unwrap();
+        // A one-shot connection closes after the reply, forcing follow to reconnect.
+        let (closed, _) = connect(&name, &Request { op: "list".into(), ..Request::default() }).unwrap();
+        let again = Request { op: "output".into(), id: "t".into(), ..Request::default() };
+        let (tx, rx) = sync_channel(MAX_WAITING);
+        std::thread::spawn(move || follow(closed, &name, &again, &tx));
+        let timeout = Duration::from_secs(5);
+        assert!(matches!(rx.recv_timeout(timeout), Ok(FromShell::SnapshotSize(actual)) if actual == size));
+        assert!(matches!(rx.recv_timeout(timeout), Ok(FromShell::Output(_))));
+        link.end();
+    }
+
     /// A window that stops drawing holds a bounded amount of output, and still gets the end of it.
     #[cfg(unix)]
     #[test]
@@ -213,8 +240,11 @@ mod tests {
         std::thread::sleep(Duration::from_secs(3));
         let (mut end, deadline) = (Vec::new(), Instant::now() + Duration::from_secs(20));
         while !String::from_utf8_lossy(&end).contains("THE-END") {
-            let Ok(Some(FromShell::Output(bytes))) = next(&from, Some(deadline)) else { panic!("the end never came") };
-            end.extend(bytes);
+            match next(&from, Some(deadline)) {
+                Ok(Some(FromShell::Output(bytes))) => end.extend(bytes),
+                Ok(Some(FromShell::SnapshotSize(size))) => assert_eq!(size, link.size),
+                _ => panic!("the end never came"),
+            }
             // Only the last piece matters, with room for a split one.
             end.drain(..end.len().saturating_sub(70_000));
         }

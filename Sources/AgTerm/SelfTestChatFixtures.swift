@@ -14,6 +14,7 @@ enum ChatFixtures {
         .grok: ["user", "assistant", "thinking", "tools", "command", "agent"],
         .agl: ["user", "assistant", "thinking", "edit", "command"],
         .agy: ["user", "assistant", "thinking", "tools", "edit", "command", "commands"],
+        .pi: ["user", "assistant", "thinking", "commands", "edit"],
     ]
 
     /// agl's session lines (`~/.agl/sessions/<cwd>/<stamp>-<id>.jsonl`).
@@ -59,17 +60,31 @@ enum ChatFixtures {
         完了 ✅ — שלום — e\u{301} — \(String(repeating: "x", count: 180))
         """
 
+    static let pi = """
+    {"type":"model_change","id":"m","parentId":null,"modelId":"claude-sonnet-4-6"}
+    {"type":"thinking_level_change","id":"t","parentId":"m","thinkingLevel":"medium"}
+    {"type":"message","id":"u","parentId":"t","message":{"role":"user","content":"Fix the tab status label."}}
+    {"type":"message","id":"a","parentId":"u","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Check the current labels before changing them."},{"type":"toolCall","name":"bash","id":"b","arguments":{"command":"grep Waiting Tab.swift"}}]}}
+    {"type":"message","id":"b","parentId":"a","message":{"role":"toolResult","toolCallId":"b","content":[{"type":"text","text":"Waiting"}]}}
+    {"type":"message","id":"c","parentId":"b","message":{"role":"assistant","content":[{"type":"toolCall","name":"edit","id":"e","arguments":{"path":"Tab.swift"}}]}}
+    {"type":"message","id":"d","parentId":"c","message":{"role":"toolResult","toolCallId":"e","details":{"patch":"@@ -1 +1 @@\\n-Waiting\\n+Needs input"}}}
+    {"type":"message","id":"f","parentId":"d","message":{"role":"assistant","content":[{"type":"text","text":"The tab now says **Needs input** when it needs your attention."}],"usage":{"totalTokens":12340}}}
+
+    """
+
     static func write(to dir: String) -> [TimelineFeed.Agent: URL] {
         let base = URL(fileURLWithPath: dir)
         let files: [TimelineFeed.Agent: URL] = [.claude: base.appendingPathComponent("claude.jsonl"),
                                                 .codex: base.appendingPathComponent("codex.jsonl"),
                                                 .grok: base.appendingPathComponent("chat_history.jsonl"),
                                                 .agl: base.appendingPathComponent("agl.jsonl"),
+                                                .pi: base.appendingPathComponent("pi.jsonl"),
                                                 .agy: base.appendingPathComponent("agy.db")]
         try? (claude.joined(separator: "\n") + "\n").write(to: files[.claude]!, atomically: true, encoding: .utf8)
         try? (codex.joined(separator: "\n") + "\n").write(to: files[.codex]!, atomically: true, encoding: .utf8)
         try? (grok.joined(separator: "\n") + "\n").write(to: files[.grok]!, atomically: true, encoding: .utf8)
         try? (agl.joined(separator: "\n") + "\n").write(to: files[.agl]!, atomically: true, encoding: .utf8)
+        try? pi.write(to: files[.pi]!, atomically: true, encoding: .utf8)
         AgyFixture.write(to: files[.agy]!)
         return files
     }

@@ -11,7 +11,7 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "1.0.1"
+    MARKETING_VERSION: "1.1.0"
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: VTQW687WBQ
 targets:
@@ -49,7 +49,6 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: co.xanom.agterm.remote
             CFBundleURLSchemes: [agterm-remote]
-        UIUserInterfaceStyle: Dark
   AgTermRemoteUITests:
     type: bundle.ui-testing
     platform: iOS

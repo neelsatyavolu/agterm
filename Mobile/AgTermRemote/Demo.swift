@@ -8,7 +8,7 @@ enum Demo {
     static let approvalTab = "demo-checkout"
 
     static let options = NewTabOptions(
-        agents: [.init(id: "claude", title: "Claude Code"), .init(id: "codex", title: "Codex")],
+        agents: [.init(id: "claude", title: "Claude Code"), .init(id: "codex", title: "Codex"), .init(id: "pi", title: "Pi")],
         folders: ["~/code/shop-api", "~/code/web"], home: "~")
 
     static var tabs: [RemoteTabRow] {
@@ -22,7 +22,7 @@ enum Demo {
                 ])),
             row("demo-dark-mode", "Add dark mode to settings", .working, agent: "codex", folder: "web",
                 branch: "feat/dark-mode", added: 112, removed: 31),
-            row("demo-deps", "Update dependencies", .done, agent: "claude", folder: "shop-api",
+            row("demo-deps", "Update dependencies", .done, agent: "pi", folder: "shop-api",
                 branch: "main", added: 8, removed: 8),
             row("demo-shell", "zsh", .idle, agent: nil, folder: "~", branch: nil),
         ]

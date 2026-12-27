@@ -135,8 +135,18 @@ final class AgentMCPLaunchTests: XCTestCase {
         XCTAssertEqual(AgentMCPLaunch.serverNames(Data("not json".utf8), key: "mcp"), [])
     }
 
+    func testPiInteractiveLaunch() {
+        let path = "/Program Files/agterm/pi-extension.mjs"
+        XCTAssertEqual(AgentCatalog.agent(argv: ["node", "/node_modules/@mariozechner/pi-coding-agent/dist/cli.js"]), "pi")
+        XCTAssertEqual(AgentMCPLaunch.pi(userArgs: ["--continue"], extensionPath: path), ["--extension", path, "--continue"])
+        for args in [["install", "x"], ["--no-extensions"], ["-ne"], ["--no-tools"], ["--tools=read"], ["-p", "hi"],
+                     ["--mode", "rpc"], ["--list-models"], ["--extension", path]] {
+            XCTAssertNil(AgentMCPLaunch.pi(userArgs: args, extensionPath: path))
+        }
+    }
+
     func testSupportedAgents() {
-        for id in ["claude", "codex", "opencode", "kilo", "cursor-agent", "amp"] {
+        for id in ["claude", "codex", "opencode", "kilo", "cursor-agent", "amp", "pi"] {
             XCTAssertTrue(AgentMCPLaunch.supported.contains(id), id)
         }
         for id in ["grok", "gemini", "droid", "kimi", "cline"] {

@@ -34,6 +34,15 @@ final class RemoteTimelineCodexTests: XCTestCase {
         XCTAssertEqual(entries[1].status, "error")
     }
 
+    func testFileCountsUseFullPatchEvenWhenPreviewIsTruncated() {
+        let patch = "@@\n" + String(repeating: "+row\n", count: 5000) + "-old\n"
+        let file = CodexTimeline.itemsToEntries([item("file", patch)])[0]
+        XCTAssertEqual(file.additions, 5000)
+        XCTAssertEqual(file.deletions, 1)
+        XCTAssertLessThan(file.body?.count ?? 0, patch.count)
+        XCTAssertGreaterThan(file.body?.count ?? 0, TimelineTools.resultBodyLimit)
+    }
+
     func testCommandSplitsIntoSubjectAndOutput() {
         let e = CodexTimeline.itemsToEntries([item("command", "$ cargo test\nrunning 3 tests\nFAILED\n[exit: 101]", timestamp: "2026-08-05T12:00:00Z")])
         XCTAssertEqual(e.count, 1)

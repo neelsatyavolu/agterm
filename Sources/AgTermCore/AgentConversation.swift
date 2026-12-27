@@ -20,6 +20,8 @@ public struct AgentConversation: Equatable, Sendable {
         /// When the agent's process started.
         public var since: Date
         public var argv: [String]
+        /// Pi's extension reports the actual session, including switches made inside the CLI.
+        public var piSessionFile: String?
         /// The tab's title: OpenCode puts its conversation's there.
         public var title: String
         /// Conversations other tabs are in.

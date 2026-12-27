@@ -1,6 +1,8 @@
 # agterm Remote
 
-The iPhone app for agterm. It shows the Mac's tabs as agterm draws them, each tab's live screen in the Mac's colors, and the prompts agents are waiting on as buttons. You can type replies, press keys a phone keyboard lacks (Esc, arrows, Tab, ⇧Tab, ^C) and stop an agent. Claude Code and Codex tabs also have a Chat view built from their transcripts.
+The iPhone app for agterm. It shows the Mac's tabs as agterm draws them, each tab's live screen in the Mac's colors, and the prompts agents are waiting on as buttons. You can type replies, press keys a phone keyboard lacks (Esc, arrows, Tab, ⇧Tab, ^C) and stop an agent. Claude Code, Codex and Pi tabs also have a Chat view built from their transcripts.
+
+Search the tab list by title, agent, folder or branch, or tap a status to narrow the list. The phone follows the system appearance and the terminal keeps the Mac's colors. Each tab keeps its own reply draft in memory until you send it, switch Macs or quit the app. If a connection drops before the Mac confirms a reply, check the tab before restoring and sending the reply again. Remote never resends it automatically.
 
 It talks to the Mac through the [agmux](https://agmux.dev) remote relay, unchanged. agterm is its own desktop on the relay, with its own identity.
 
@@ -38,6 +40,15 @@ open AgTermRemote.xcodeproj
 ```
 
 iPhone, iOS 18 or later. Bundle id `co.xanom.agterm.remote`, team `VTQW687WBQ`.
+
+## Demo tests
+
+Run the simulator checks for filtering, drafts, prompts, Chat and opening a tab without a Mac connection on an unpaired simulator.
+
+```sh
+xcodebuild test -project AgTermRemote.xcodeproj -scheme AgTermRemote \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -only-testing:AgTermRemoteUITests/DemoTests
+```
 
 ## End-to-end test
 

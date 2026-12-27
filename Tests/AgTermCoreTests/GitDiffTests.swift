@@ -43,6 +43,17 @@ final class GitDiffTests: XCTestCase {
         XCTAssertFalse(doc.truncated)
     }
 
+    func testWindowsLinesInPatchAndNewFile() {
+        let patch = "@@ -1 +1,2 @@\n-old\r\n+new\r\n+\r\n"
+        let doc = GitDiff.parsePatch(patch, maxLines: 10)
+        XCTAssertEqual(Array(doc.lines.dropFirst()), [
+            DiffLine(kind: .removed, text: "old", old: 1),
+            DiffLine(kind: .added, text: "new", new: 1),
+            DiffLine(kind: .added, text: "", new: 2),
+        ])
+        XCTAssertEqual(GitDiff.newFile("new\r\n\r\n", maxLines: 10), GitDiff.newFile("new\n\n", maxLines: 10))
+    }
+
     func testPatchStopsAtLimit() {
         let body = (1...50).map { "+line \($0)" }.joined(separator: "\n")
         let doc = GitDiff.parsePatch("@@ -0,0 +1,50 @@\n" + body, maxLines: 10)
@@ -67,8 +78,8 @@ final class GitDiffTests: XCTestCase {
     func testArgumentsCompareAgainstBaseAndFollowRenames() {
         XCTAssertEqual(GitDiff.numstatArguments(base: "abc"),
                        ["--no-optional-locks", "diff", "--numstat", "-z", "-M", "--no-ext-diff", "abc"])
-        XCTAssertEqual(GitDiff.patchArguments(base: "abc", file: FileChange(path: "n.swift", oldPath: "o.swift")),
-                       ["--no-optional-locks", "diff", "--no-color", "--no-ext-diff", "-M", "-U3", "abc", "--", "o.swift", "n.swift"])
+        XCTAssertEqual(GitDiff.patchArguments(base: "abc", file: FileChange(path: "[id].swift", oldPath: "o.swift")),
+                       ["--no-optional-locks", "--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "-M", "-U3", "abc", "--", "o.swift", "[id].swift"])
     }
 
     func testUntrackedForAgentScopeAreOnlyNewOnes() {

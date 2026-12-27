@@ -37,6 +37,23 @@ fn starts_with_rule(row: &Row) -> bool {
 }
 
 impl Screen {
+    /// Pi has no prompt glyph. Only a blank line at column zero between
+    /// the two editor rules is safe for starting a message.
+    pub fn pi_editor(&self) -> InputBox {
+        let rule = |row: &Row| row.len() >= 5 && row.iter().all(|(c, _)| *c == '─');
+        let Some(row) = self.rows.get(self.y) else { return InputBox::Unknown };
+        if self.y == 0 || rule(row) || !self.rows.get(self.y + 1).is_some_and(rule) {
+            return InputBox::Unknown;
+        }
+        if !rule(&self.rows[self.y - 1]) {
+            // After pasting, a wrapped message may span several rows.
+            // Pi inserts an up arrow and a row count when the first lines scroll away.
+            let top = |r: &Row| rule(r) || r.iter().take(5).map(|c| c.0).eq("─── ↑".chars());
+            return if self.rows[..self.y].iter().any(top) { InputBox::Draft } else { InputBox::Unknown };
+        }
+        if self.x != 0 || row.iter().any(|(c, _)| !matches!(c, ' ' | '\0')) { InputBox::Draft } else { InputBox::Empty }
+    }
+
     pub fn input_box(&self) -> InputBox {
         for y in (0..=self.y).rev() {
             let Some(row) = self.rows.get(y) else { return InputBox::Unknown };

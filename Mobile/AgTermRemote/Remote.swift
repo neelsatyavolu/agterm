@@ -5,36 +5,35 @@ import Foundation
 /// Holds everything the screens show: the Mac's tabs, the live screen of the open tab and,
 /// when asked for, its conversation.
 @MainActor
-final class Remote: ObservableObject {
+@Observable
+final class Remote {
     enum Link: Equatable { case unpaired, connecting, online, macOffline }
 
-    @Published private(set) var pairing: Pairing?
+    private(set) var pairing: Pairing?
     /// Showing `Demo`'s sample tabs instead of a Mac's.
-    @Published private(set) var isDemo = false
-    @Published private(set) var link: Link = .unpaired
-    @Published private(set) var macName: String?
-    @Published private(set) var tabs: [RemoteTabRow] = []
+    private(set) var isDemo = false
+    private(set) var link: Link = .unpaired
+    private(set) var macName: String?
+    private(set) var tabs: [RemoteTabRow] = []
+    /// A relay connection can come back before the Mac sends its current tabs.
+    private(set) var receivedTabs = false
+    var canControl: Bool { link == .online && receivedTabs }
     /// Agents and folders the Mac offers for a new tab.
-    @Published private(set) var newTabOptions: NewTabOptions?
+    private(set) var newTabOptions: NewTabOptions?
     /// Set while a new tab is being opened; then the id of the tab the Mac opened, to show it.
-    @Published private(set) var openingTab = false
-    @Published var openedTab: String?
+    private(set) var openingTab = false
+    var openedTab: String?
     private var openRequest: String?
-    @Published private(set) var screens: [String: ScreenSnapshot] = [:]
-    @Published private(set) var timelines: [String: [MobileTimelineEntry]] = [:]
+    private(set) var screens: [String: ScreenSnapshot] = [:]
+    private(set) var timelines: [String: [MobileTimelineEntry]] = [:]
     /// Something worth a line at the bottom of the screen ("That agterm tab is closed.").
-    @Published var notice: String?
+    var notice: String?
     /// Why the phone was signed out, or why pairing failed; shown on the pairing screen.
-    @Published private(set) var unpairedReason: String?
-    @Published private(set) var isPairing = false
-    /// A reply the Mac never got, handed back so the reply box can show it again.
-    @Published private(set) var returnedDraft: ReturnedDraft?
-
-    struct ReturnedDraft: Equatable {
-        let id = UUID()
-        let tab: String
-        let text: String
-    }
+    private(set) var unpairedReason: String?
+    private(set) var isPairing = false
+    /// Drafts stay in memory across navigation. A failed send never replaces newer typing.
+    var drafts: [String: String] = [:]
+    var unconfirmed: [String: [String]] = [:]
 
     private var socket: URLSessionWebSocketTask?
     /// Bumped per socket, so callbacks from a replaced socket are ignored.
@@ -96,7 +95,7 @@ final class Remote: ObservableObject {
         generation += 1
         let current = generation
         socket = task
-        if link != .online { link = .connecting }
+        link = .connecting
         lastInbound = Date()
         task.resume()
         send(["type": "hello", "role": "phone", "token": pairing.phoneToken, "desktopId": pairing.desktopId])
@@ -115,6 +114,7 @@ final class Remote: ObservableObject {
     private func closeSocket() {
         generation += 1
         heartbeat?.cancel()
+        for request in pendingReplies.keys { giveBack(request) }
         if let request = openRequest { giveUpOpening(request, "Lost the connection while opening the tab.") }
         socket?.cancel(with: .goingAway, reason: nil)
         socket = nil
@@ -146,11 +146,9 @@ final class Remote: ObservableObject {
                 let message = try await task.receive()
                 guard current == generation else { return }
                 lastInbound = Date()
-                switch message {
-                case .string(let text): handle(Data(text.utf8))
-                case .data(let data): handle(data)
-                @unknown default: break
-                }
+                guard let incoming = await Self.decode(message) else { continue }
+                guard current == generation else { return }
+                handle(incoming)
             } catch {
                 guard current == generation else { return }
                 // 4001: the relay doesn't know this token. 4003: the Mac revoked it, or it expired.
@@ -166,7 +164,7 @@ final class Remote: ObservableObject {
 
     // MARK: Incoming
 
-    private struct Incoming: Decodable {
+    private struct Incoming: Decodable, Sendable {
         let type: String
         var threadId: String?
         var requestId: String?
@@ -179,27 +177,39 @@ final class Remote: ObservableObject {
         var agterm: NewTabOptions?
     }
 
-    private func handle(_ data: Data) {
-        let message: Incoming
+    /// Keep large screen and transcript decoding off the main actor, in receive order.
+    private nonisolated static func decode(_ frame: URLSessionWebSocketTask.Message) async -> Incoming? {
+        let data: Data
+        switch frame {
+        case .string(let text): data = Data(text.utf8)
+        case .data(let bytes): data = bytes
+        @unknown default: return nil
+        }
         do {
-            message = try JSONDecoder().decode(Incoming.self, from: data)
+            return try JSONDecoder().decode(Incoming.self, from: data)
         } catch {
             NSLog("agterm Remote: unreadable message: %@", String(describing: error))
-            return
+            return nil
         }
+    }
+
+    private func handle(_ message: Incoming) {
         switch message.type {
         case "hello.ok":
             backoff = 1
             registerPush()
         case "desktop.online":
+            receivedTabs = false
             link = .online
             macName = message.deviceName ?? macName
             send(["type": "threads.list"])
             subscribe(renew: false)
         case "desktop.offline":
+            for request in pendingReplies.keys { giveBack(request) }
             link = .macOffline
         case "threads.snapshot":
             tabs = message.threads ?? []
+            receivedTabs = true
             newTabOptions = message.agterm ?? newTabOptions
         case "thread.created":
             if let row = message.thread, !tabs.contains(where: { $0.id == row.id }) { tabs.append(row) }
@@ -215,8 +225,9 @@ final class Remote: ObservableObject {
         case "timeline.snapshot":
             guard let thread = message.threadId else { return }
             if let tab = AgTermWire.tabID(screenThread: thread) {
-                if let screen = message.screen { screens[tab] = screen }
-            } else {
+                // The previous tab's lease can keep sending for another 45 seconds.
+                if tab == watching, !watchingChat, let screen = message.screen { screens[tab] = screen }
+            } else if thread == watching, watchingChat {
                 timelines[thread] = message.entries ?? []
             }
         case "message.accepted":
@@ -250,10 +261,13 @@ final class Remote: ObservableObject {
 
     // MARK: Watching a tab
 
-    /// Leases the open tab's live screen and, when `chat`, its conversation (Claude Code and
-    /// Codex transcripts). The Mac stops sending once a lease lapses, so leaving needs no message.
+    /// Lease only the visible view. The Mac stops sending once the previous lease lapses.
     func watch(_ tab: String, chat: Bool) {
         guard !isDemo else { return }
+        if watching != tab {
+            screens = [:]
+            timelines = [:]
+        }
         watching = tab
         watchingChat = chat
         subscribe(renew: false)
@@ -269,15 +283,17 @@ final class Remote: ObservableObject {
 
     func stopWatching(_ tab: String) {
         guard watching == tab else { return }
+        screens = [:]
+        timelines = [:]
         watching = nil
         renewal?.cancel()
     }
 
     /// A renewal only extends the leases; anything else asks for full frames too.
     private func subscribe(renew: Bool) {
-        guard let watching else { return }
-        send(["type": "thread.subscribe", "threadId": watching, "screen": true, "renew": renew])
-        if watchingChat { send(["type": "thread.subscribe", "threadId": watching, "lease": true, "renew": renew]) }
+        guard link == .online, let watching else { return }
+        let lease = watchingChat ? "lease" : "screen"
+        send(["type": "thread.subscribe", "threadId": watching, lease: true, "renew": renew])
     }
 
     // MARK: Acting on a tab
@@ -286,21 +302,25 @@ final class Remote: ObservableObject {
     /// False when the Mac can't be reached, so the caller keeps the draft.
     func reply(_ text: String, to tab: String) -> Bool {
         if isDemo { return demoReply(text, to: tab) }
-        guard link == .online else {
+        guard canControl else {
             notice = "Not connected to the Mac. Your reply wasn't sent."
             return false
         }
         let request = UUID().uuidString
         pendingReplies[request] = (tab, text)
-        return send(["type": "message.send", "requestId": request, "threadId": tab, "text": text]) { [weak self] in
+        let queued = send(["type": "message.send", "requestId": request, "threadId": tab, "text": text]) { [weak self] in
             self?.giveBack(request)
         }
+        if !queued {
+            pendingReplies[request] = nil
+            notice = "Your reply couldn't be sent. Try again when connected."
+        }
+        return queued
     }
 
     private func giveBack(_ request: String) {
         guard let reply = pendingReplies.removeValue(forKey: request) else { return }
-        returnedDraft = ReturnedDraft(tab: reply.tab, text: reply.text)
-        notice = "Your reply didn't reach the Mac. It's back in the reply box."
+        unconfirmed[reply.tab, default: []].append(reply.text)
     }
 
     /// Presses keys in the tab exactly, without clearing the line or adding Enter.
@@ -313,7 +333,7 @@ final class Remote: ObservableObject {
     /// Asks the Mac for a new tab running `provider` (an agent id, or `AgTermWire.shellProvider`) in `folder`.
     func openTab(provider: String, folder: String) {
         if isDemo { return demoOpenTab(provider: provider, folder: folder) }
-        guard link == .online else {
+        guard canControl else {
             notice = "Not connected to the Mac."
             return
         }
@@ -426,10 +446,7 @@ final class Remote: ObservableObject {
         isDemo = false
         pairing = paired
         unpairedReason = nil
-        tabs = []
-        newTabOptions = nil
-        screens = [:]
-        timelines = [:]
+        clearTabs()
         link = .connecting
         connect()
     }
@@ -484,8 +501,17 @@ final class Remote: ObservableObject {
         pairing = nil
         link = .unpaired
         unpairedReason = reason
+        clearTabs()
+    }
+
+    private func clearTabs() {
+        drafts = [:]
+        unconfirmed = [:]
+        notice = nil
+        openedTab = nil
         macName = nil
         tabs = []
+        receivedTabs = false
         newTabOptions = nil
         screens = [:]
         timelines = [:]
@@ -501,6 +527,7 @@ final class Remote: ObservableObject {
         unpairedReason = nil
         link = .online
         macName = Demo.macName
+        receivedTabs = true
         tabs = Demo.tabs
         newTabOptions = Demo.options
         screens = Demo.screens

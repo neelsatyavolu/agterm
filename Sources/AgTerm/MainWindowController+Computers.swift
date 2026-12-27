@@ -67,7 +67,6 @@ extension MainWindowController {
 
     func view(_ pairing: MacPairing) {
         viewed?.stop()
-        viewed?.session?.view.removeFromSuperview()
         let computer = ViewedComputer(pairing)
         computer.onChange = { [weak self] in
             self?.updateComputerNotice()
@@ -83,9 +82,8 @@ extension MainWindowController {
     /// Back to this Mac's tabs.
     func leaveComputer() {
         guard let computer = viewed else { return }
-        let old = computer.session?.view
         computer.stop()
-        old?.removeFromSuperview()
+        container.subviews.filter { $0 is PcTerminalPane }.forEach { $0.removeFromSuperview() }
         viewed = nil
         computerNotice.removeFromSuperview()
         select(selected)
@@ -103,16 +101,16 @@ extension MainWindowController {
             session.setFocused(false, now: now)
         }
         panePicker.isHidden = true
-        let shown = viewed.session?.view
-        container.subviews.filter { $0 is AgentTerminalView && $0 !== shown && !sessions.map(\.view).contains($0) }.forEach { $0.removeFromSuperview() }
-        if let session = viewed.session, let view = shown {
-            view.translatesAutoresizingMaskIntoConstraints = true
-            if view.superview !== container { container.addSubview(view) }
-            container.show(.pane(session.tabID), views: [session.tabID: view], focused: session.tabID)
+        let shown = viewed.session?.view.superview as? PcTerminalPane
+        container.subviews.filter { $0 is PcTerminalPane && $0 !== shown }.forEach { $0.removeFromSuperview() }
+        if let session = viewed.session {
+            let pane = shown ?? PcTerminalPane(session.view)
+            if pane.superview !== container { container.addSubview(pane) }
+            container.show(.pane(session.tabID), views: [session.tabID: pane], focused: session.tabID)
+            container.needsLayout = true // A reattached tab can have the same id and a new view.
             container.layoutSubtreeIfNeeded()
             session.setFocused(window?.isKeyWindow ?? true, now: now)
-            session.pushSize()
-            window?.makeFirstResponder(view)
+            window?.makeFirstResponder(session.view)
         }
         updateComputerNotice()
     }

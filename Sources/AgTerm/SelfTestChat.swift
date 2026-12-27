@@ -3,8 +3,8 @@ import AgTermCore
 import AppKit
 
 extension SelfTest {
-    /// Chat view: `AGTERM_CHAT_CHECK=1 AGTERM_SELFTEST=<dir>`. Opens five tabs as Claude Code,
-    /// Codex, Grok, agl and Antigravity chats fed from fixture transcripts written to
+    /// Chat view: `AGTERM_CHAT_CHECK=1 AGTERM_SELFTEST=<dir>`. Opens six tabs as Claude Code,
+    /// Codex, Grok, agl, Antigravity and Pi chats fed from fixture transcripts written to
     /// `<dir>/chat-fixtures`, takes `chat-<agent>-ink.png` and `-paper.png`, then checks finished
     /// turns folding (and opening), a live turn, streaming appends, a half-written last line,
     /// Antigravity steps arriving and finishing, the approval card, the composer typing into the
@@ -18,7 +18,7 @@ extension SelfTest {
         UserDefaults.standard.set(true, forKey: MainWindowController.tabsOnLeftKey)
         controller.applyTabPlacement()
         window.setContentSize(NSSize(width: 1180, height: 780))
-        for _ in 0..<4 { controller.newTab() }
+        for _ in chatAgents.dropFirst() { controller.newTab() }
         controller.showWindow(nil)
         // The first shots are named "ink": start in Ink whatever the saved theme is.
         Preferences.shared.update { $0.themeID = "ink" }
@@ -83,7 +83,7 @@ extension SelfTest {
         }
     }
 
-    static let chatAgents: [TimelineFeed.Agent] = [.claude, .codex, .grok, .agl, .agy]
+    static let chatAgents: [TimelineFeed.Agent] = [.claude, .codex, .grok, .agl, .agy, .pi]
 
     /// Rows with every finished turn's steps in line, for checks about what a transcript holds.
     static func flat(_ rows: [ChatRow]) -> [ChatRow] {

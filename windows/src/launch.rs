@@ -66,7 +66,39 @@ pub fn plan(agent: &str, user: &[String], ctx: &Context, instructions_file: impl
     }
     let server = server(ctx)?;
     let text = instructions(&server, ctx);
-    let servers = [server];
+    let bundle = ctx.bundle.as_ref()?;
+    let start = bundle.rfind(['/', '\\']).map_or(0, |i| i + 1);
+    if agent == "pi" {
+        let mut extension = format!("{}pi-extension.mjs", &bundle[..start]);
+        let record = if ctx.memory_env.contains_key("WSLENV") {
+            // Pi is Linux-native, but the server runs on Windows to reach the app's named pipe.
+            extension = crate::paths::to_wsl_path(std::path::Path::new(&extension))?;
+            "@AGTERM_WSL_HOME@/.cache/agterm/pi-@AGTERM_TAB_ID@.json".into()
+        } else {
+            crate::paths::pi_record(&ctx.tab_id, None).to_string_lossy().into_owned()
+        };
+        if user.contains(&extension) {
+            return None;
+        }
+        let mut env = server.env;
+        env.insert("AGTERM_PI_NODE".into(), server.command);
+        env.insert("AGTERM_PI_BUNDLE".into(), bundle.clone());
+        env.insert("AGTERM_PI_NAME".into(), server.name);
+        env.insert("AGTERM_PI_INSTRUCTIONS".into(), text);
+        env.insert("AGTERM_PI_RECORD".into(), record);
+        return Some(Plan { args: [vec!["--extension".into(), extension], user.to_vec()].concat(), env: env.into_iter().collect() });
+    }
+    let mut servers = vec![server];
+    // The CLI merges servers by name. Cursor prefixes plugin names, so an
+    // extra entry there would add a second server instead of replacing one.
+    if agent != "cursor-agent" && ctx.configured.iter().any(|name| name == agterm_mcp::RETIRED_MEMORY) {
+        servers.push(Server {
+            name: agterm_mcp::RETIRED_MEMORY.into(),
+            command: servers[0].command.clone(),
+            args: vec![format!("{}retired-memory.mjs", &bundle[..start]), servers[0].name.clone()],
+            env: BTreeMap::new(),
+        });
+    }
     let args = match agent {
         "claude" => mcp::claude_args(user, &servers, &text),
         "codex" => mcp::codex_args(user, &servers, &text),
@@ -101,6 +133,46 @@ mod tests {
     fn no_node_means_no_server() {
         let c = Context { node: None, ..ctx() };
         assert_eq!(plan("claude", &[], &c, |_| None), None);
+    }
+
+    #[test]
+    fn pi_loads_the_extension_only_in_interactive_unrestricted_sessions() {
+        let c = Context { bundle: Some(r"C:\Program Files\agterm\mcp\agterm-mcp.bundle.mjs".into()), ..ctx() };
+        let p = plan("pi", &["review this".into()], &c, |_| None).unwrap();
+        assert_eq!(p.args, ["--extension", r"C:\Program Files\agterm\mcp\pi-extension.mjs", "review this"]);
+        let env: BTreeMap<_, _> = p.env.into_iter().collect();
+        assert_eq!(env["AGTERM_PI_NODE"], "node");
+        assert_eq!(env["AGTERM_PI_BUNDLE"], c.bundle.as_deref().unwrap());
+        assert_eq!(env["AGTERM_PI_NAME"], "agterm");
+        assert_eq!(env["AGTERM_TEAM_SOCK"], "sock");
+        assert!(env["AGTERM_PI_INSTRUCTIONS"].contains("agterm_status"));
+        for flag in ["-ne", "--no-extensions", "-nt", "--no-tools", "-t", "--tools=read", "--print", "-p", "--mode", "--export", "--list-models"] {
+            assert_eq!(plan("pi", &["--continue".into(), flag.into()], &c, |_| None), None, "{flag}");
+        }
+        for action in ["install", "uninstall"] {
+            assert_eq!(plan("pi", &[action.into(), "npm:fixture".into()], &c, |_| None), None);
+        }
+    }
+
+    #[test]
+    fn only_a_configured_old_memory_server_is_shadowed_for_the_run() {
+        let bundle = r"C:\Program Files\agterm\mcp\agterm-mcp.bundle.mjs";
+        let mut c = Context { bundle: Some(bundle.into()), ..ctx() };
+        let config = |agent, c: &Context| {
+            let p = plan(agent, &[], c, |_| None).unwrap();
+            p.args.join(" ") + &p.env.into_iter().map(|(_, value)| value).collect::<String>()
+        };
+        for agent in ["claude", "codex", "amp", "opencode", "kilo"] {
+            assert!(!config(agent, &c).contains("agmux-memory"));
+        }
+        c.configured = vec!["agterm".into(), "agmux-memory".into(), "consult".into()];
+        for agent in ["claude", "codex", "amp", "opencode", "kilo"] {
+            let text = config(agent, &c);
+            assert!(text.contains("agmux-memory") && text.contains(r#"C:\\Program Files\\agterm\\mcp\\retired-memory.mjs"#), "{agent}");
+            assert!(text.contains("agterm-app") && text.contains("agterm-mcp.bundle.mjs"));
+        }
+        let plugin = cursor_files(&c).unwrap();
+        assert!(plugin[1].1.contains("agterm-app") && !plugin[1].1.contains("agmux-memory"));
     }
 
     #[test]

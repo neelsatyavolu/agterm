@@ -48,7 +48,10 @@ final class HelperLink: PtyLink {
     /// Main queue: ended, detached, or the exit was delivered.
     private var closed = false
     /// Another window gave the tab its size; typing here takes it back.
-    private var sizeTaken = false
+    private(set) var sizeTaken = false
+    /// A PC tab starts passive, even on older PCs which don't announce their grid until it changes.
+    var onPeerSize: ((WindowSize?) -> Void)?
+    var takeSize: (() -> winsize?)?
 
     // Shared with the read queue, under `lock`.
     private let lock = NSLock()
@@ -57,7 +60,12 @@ final class HelperLink: PtyLink {
     private var released = false
     private var exited = false
     private var exitStatus: Int32?
-    private var pending: [[UInt8]] = []
+    /// Size changes must reach the terminal before the output drawn at that size.
+    private struct Chunk {
+        var bytes: [UInt8] = []
+        var size: WindowSize?
+    }
+    private var pending: [Chunk] = []
     private var head = 0
     private var pendingBytes = 0
     private var paused = false
@@ -74,6 +82,7 @@ final class HelperLink: PtyLink {
     /// what the tab already shows (restored history, What's New).
     init(endpoint: SessionEndpoint, connection: WireConnection, info: SessionInfo, ptyFd: Int32?, showReplay: Bool) {
         self.endpoint = endpoint
+        sizeTaken = endpoint is PcLink
         self.connection = connection
         id = info.id
         sessionID = info.id
@@ -92,6 +101,7 @@ final class HelperLink: PtyLink {
 
     func resize(_ size: winsize) {
         guard !closed else { return }
+        if sizeTaken, endpoint is PcLink { return }
         guard writer != nil else {
             let window = WindowSize(cols: size.ws_col, rows: size.ws_row, width: size.ws_xpixel, height: size.ws_ypixel)
             lock.lock()
@@ -106,6 +116,10 @@ final class HelperLink: PtyLink {
     }
 
     private func resendSize() {
+        if let size = takeSize?() {
+            sizeTaken = false
+            return resize(size)
+        }
         sizeTaken = false
         lock.lock()
         let window = self.window
@@ -148,11 +162,11 @@ final class HelperLink: PtyLink {
     private func listen(to connection: WireConnection, showReplay: Bool) {
         connection.onMessage = { [weak self] message in
             switch message {
-            case .output(let bytes): self?.enqueue(bytes)
-            case .replay(let bytes) where showReplay: self?.enqueue(bytes)
+            case .output(let bytes) where !bytes.isEmpty: self?.enqueue(bytes)
+            case .replay(let bytes) where showReplay && !bytes.isEmpty: self?.enqueue(bytes)
             case .exited(let id, let status) where id == self?.id: self?.finish(status)
-            case .resize:
-                DispatchQueue.main.async { [weak self] in self?.sizeTaken = true }
+            case .resize(let size):
+                self?.enqueue(Data(), size: size)
             case .foreground(let info):
                 DispatchQueue.main.async { [weak self] in
                     guard let self, !self.closed else { return }
@@ -169,19 +183,21 @@ final class HelperLink: PtyLink {
         connection.startReading(queue: readQueue)
     }
 
-    private func enqueue(_ bytes: Data) {
+    private func enqueue(_ bytes: Data, size: WindowSize? = nil) {
         lock.lock()
         guard !released else { return lock.unlock() }
         // Fast output arrives as many small frames; merged, the view parses big runs.
         var offset = bytes.startIndex
-        if pending.count > head, pending[pending.count - 1].count < Self.mergeLimit {
-            let take = min(bytes.count, Self.chunkLimit - pending[pending.count - 1].count)
-            pending[pending.count - 1].append(contentsOf: bytes[offset..<offset + take])
+        if bytes.isEmpty {
+            pending.append(Chunk(size: size))
+        } else if pending.count > head, (1..<Self.mergeLimit).contains(pending[pending.count - 1].bytes.count) {
+            let take = min(bytes.count, Self.chunkLimit - pending[pending.count - 1].bytes.count)
+            pending[pending.count - 1].bytes.append(contentsOf: bytes[offset..<offset + take])
             offset += take
         }
         while offset < bytes.endIndex {
             let end = min(offset + Self.chunkLimit, bytes.endIndex)
-            pending.append([UInt8](bytes[offset..<end]))
+            pending.append(Chunk(bytes: [UInt8](bytes[offset..<end])))
             offset = end
         }
         pendingBytes += bytes.count
@@ -253,6 +269,8 @@ final class HelperLink: PtyLink {
             DispatchQueue.main.async { [weak self] in
                 if let self { self.replacePty(fd) } else { Darwin.close(fd) }
             }
+        } else if endpoint is PcLink {
+            enqueue(Data())
         } else if let window {
             try? fresh.send(.resize(window))
         }
@@ -291,13 +309,18 @@ final class HelperLink: PtyLink {
                 pending.removeFirst(head)
                 head = 0
             }
-            pendingBytes -= chunk.count
+            pendingBytes -= chunk.bytes.count
             let resume = paused && pendingBytes <= Self.lowWater
             if resume { paused = false }
             let current = connection
             lock.unlock()
             if resume { current.resumeReading() }
-            onData?(chunk)
+            if chunk.bytes.isEmpty {
+                sizeTaken = true
+                onPeerSize?(chunk.size)
+            } else {
+                onData?(chunk.bytes)
+            }
             if DispatchTime.now().uptimeNanoseconds - start >= Self.timeSlice {
                 DispatchQueue.main.async { [weak self] in self?.drain() }
                 return
@@ -329,6 +352,8 @@ final class HelperLink: PtyLink {
         onData = nil
         onExit = nil
         onForeground = nil
+        onPeerSize = nil
+        takeSize = nil
         return current
     }
 }

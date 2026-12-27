@@ -58,12 +58,19 @@ public struct AgentTally: Equatable, Sendable {
         guard let v = JSONValue.parse(line) else { return }
         switch agent {
         case "pi":
+            if v["type"]?.string == "model_change", let name = v["modelId"]?.string {
+                model = name
+                return
+            }
             guard let message = v["message"] else { return }
             edits.pi(message)
             guard message["role"]?.string == "assistant" else { return }
+            let usage = message["usage"]
+            let cost = usage?["cost"]
+            let parts = ["input", "output", "cacheRead", "cacheWrite"].compactMap { cost?[$0]?.number }
             add(v["id"]?.string ?? "\(calls.count)", message["model"]?.string,
-                Self.spec(message["usage"], input: "input", output: ["output"], read: "cacheRead", write: "cacheWrite"),
-                usd: message.pointer("/usage/cost/total")?.number)
+                Self.spec(usage, input: "input", output: ["output"], read: "cacheRead", write: "cacheWrite"),
+                usd: cost?["total"]?.number ?? (parts.count == 4 ? parts.reduce(0, +) : nil))
         case "droid":
             if let message = v["message"] { edits.droid(message) }
         case "gemini":

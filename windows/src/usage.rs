@@ -91,6 +91,8 @@ struct Reader {
     /// Codex's requests; `counter` says which count.
     turns: Vec<Turn>,
     counter: Counter,
+    context_window: u64,
+    context_sent: u64,
     folder: Option<String>,
     /// Codex: the speed it's set to.
     service: Service,
@@ -184,7 +186,8 @@ impl Reader {
         }
         let counts = [count(usage, "input"), count(usage, "output"), count(usage, "cacheRead"), count(usage, "cacheWrite"), 0];
         let usd = usage["cost"]["total"].as_f64().filter(|c| *c > 0.0);
-        self.reply(line["id"].as_str().unwrap_or_default().into(), &message["model"], counts, usd);
+        let id = line["id"].as_str().map(String::from).unwrap_or_else(|| format!("line {}", self.replies.len()));
+        self.reply(id, &message["model"], counts, usd);
     }
 
     /// Gemini writes the whole conversation again when it changes an earlier message.
@@ -237,6 +240,9 @@ impl Reader {
         }
         if line["type"] == "token_usage_record" {
             let added = self.counter.record(payload, at);
+            if let Some(request) = &added {
+                self.codex_context(request.counts[0], 0);
+            }
             return self.codex_request(added, at);
         }
         if payload["type"] != "token_count" {
@@ -246,11 +252,22 @@ impl Reader {
             self.usage.limits = Some(limits(&payload["rate_limits"], line["timestamp"].as_str()));
         }
         let sent = count(&payload["info"]["last_token_usage"], "input_tokens");
-        if let (1.., Some(window)) = (sent, payload["info"]["model_context_window"].as_u64()) {
-            self.usage.context = Some((sent, window));
-        }
+        self.codex_context(sent, count(&payload["info"], "model_context_window"));
         let added = self.counter.total(line, at);
         self.codex_request(added, at);
+    }
+
+    /// Native response records and the context limit can arrive separately.
+    fn codex_context(&mut self, sent: u64, window: u64) {
+        if window > 0 {
+            self.context_window = window;
+        }
+        if sent > 0 {
+            self.context_sent = sent;
+        }
+        if self.context_sent > 0 && self.context_window > 0 {
+            self.usage.context = Some((self.context_sent, self.context_window));
+        }
     }
 
     fn codex_request(&mut self, added: Option<Added>, at: i64) {
@@ -278,14 +295,16 @@ fn limits(rate: &Value, at: Option<&str>) -> Value {
 
 fn grok(session: &Path) -> Option<Usage> {
     let file: Value = serde_json::from_slice(&std::fs::read(session.join("usage.json")).ok()?).ok()?;
-    let s = &file["session"];
+    let s = file.get("session").filter(|s| s.is_object())?;
     let signals: Value = std::fs::read(session.join("signals.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     let (sent, window) = (count(&signals, "contextTokensUsed"), count(&signals, "contextWindowTokens"));
     Some(Usage {
         model: s["primaryModelId"].as_str().map(String::from),
-        tokens: (count(s, "inputTokens")).saturating_sub(count(s, "cachedReadTokens")) + count(s, "outputTokens"),
+        tokens: count(s, "inputTokens").saturating_sub(count(s, "cachedReadTokens"))
+            .saturating_sub(count(s, "cacheCreationTokens")) + count(s, "outputTokens"),
         // Grok counts in ten-billionths of a dollar.
-        cost: s["costUsdTicks"].as_f64().unwrap_or(0.0) / 1e10,
+        cost: s["costUsdTicks"].as_f64().unwrap_or(0.0).max(0.0) / 1e10,
+        partial: !s["costUsdTicks"].is_number(),
         context: (sent > 0 && window > 0).then_some((sent, window)),
         // Grok has written a negative count, which reads as none.
         lines: Some((count(&signals, "agentLinesAdded"), count(&signals, "agentLinesRemoved"))),
@@ -502,11 +521,47 @@ mod tests {
     }
 
     #[test]
+    fn codex_context_follows_native_responses_for_this_thread() {
+        let mut reader = Reader::default();
+        reader.codex(&json!({"type":"session_meta","payload":{"id":"own"}}));
+        reader.codex(&json!({"type":"event_msg","payload":{"type":"token_count","info":{"model_context_window":100000}}}));
+        for (thread, input) in [("own", 1500), ("other", 9000)] {
+            reader.codex(&json!({"type":"token_usage_record","payload":{"thread_id":thread,"response_id":thread,"usage":{"input_tokens":input}}}));
+        }
+        assert_eq!(reader.usage.context, Some((1500, 100000)));
+        reader.codex(&json!({"type":"event_msg","payload":{"type":"token_count","info":{"model_context_window":200000}}}));
+        assert_eq!(reader.usage.context, Some((1500, 200000)));
+    }
+
+    #[test]
+    fn grok_excludes_cache_writes_and_flags_missing_prices() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("usage.json");
+        std::fs::write(&path, r#"{"session":{"inputTokens":100,"outputTokens":5,"cachedReadTokens":40,"cacheCreationTokens":10}}"#).unwrap();
+        let usage = grok(dir.path()).unwrap();
+        assert_eq!((usage.tokens, usage.partial), (55, true));
+        std::fs::write(path, "{}").unwrap();
+        assert!(grok(dir.path()).is_none());
+    }
+
+    #[test]
     fn reads_groks_own_figures() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("usage.json"), r#"{"session":{"inputTokens":182260,"outputTokens":318,"cachedReadTokens":123648,"costUsdTicks":3619120000,"primaryModelId":"grok-4.7-build-fast"}}"#).unwrap();
         let usage = Meter::default().read("grok", dir.path()).unwrap();
         assert_eq!((usage.cost_text().as_deref(), usage.tokens), (Some("$0.36"), 58_930));
+    }
+
+    #[test]
+    fn pi_numbered_edits_and_idless_replies() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("pi.jsonl");
+        let reply = json!({"message":{"role":"assistant","model":"local","usage":{"input":12,"output":3,"cacheRead":1024,"cost":{"total":0.1}}}});
+        let result = |id: &str, failed: bool| json!({"message":{"role":"toolResult","toolCallId":id,"isError":failed,
+            "details":{"diff":"  8 kept\n- 9 old\n+ 9 new\n+10 extra"}}});
+        std::fs::write(&file, format!("{reply}\n{reply}\n{}\n{}\n", result("a", false), result("b", true))).unwrap();
+        let usage = Meter::default().read("pi", &file).unwrap();
+        assert_eq!((usage.tokens, usage.cost, usage.lines), (30, 0.2, Some((2, 1))));
     }
 
     #[test]

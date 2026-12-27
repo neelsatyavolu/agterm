@@ -5,7 +5,7 @@ import Foundation
 /// poll; a file that got shorter or was replaced needs a new feed.
 public struct TimelineFeed {
     public enum Agent: String, Sendable {
-        case claude, codex, grok, agl, agy
+        case claude, codex, grok, agl, agy, pi
     }
 
     public let agent: Agent
@@ -30,8 +30,10 @@ public struct TimelineFeed {
     private var codexConverter = CodexTimeline.Converter()
     private var codexTail: [JSONValue] = []
     private var codexSubagents = CodexSubagents()
+    private var codexThreadID: String?
     private var grok = GrokTimeline()
     private var agl = AglTimeline()
+    private var pi = PiTimeline()
 
     /// The reasoning effort the latest request used, when the transcript records it (Claude, Codex).
     public private(set) var effort: String?
@@ -65,6 +67,20 @@ public struct TimelineFeed {
         return used
     }
 
+    /// Pi's /tree can jump to an ancestor older than a large file's visible tail.
+    /// Recover the branch once, reading in chunks and skipping embedded image bytes.
+    public mutating func recoverPiBranch(in file: URL) {
+        guard agent == .pi, startOffset > 0, pi.missingBranch else { return }
+        var full = TimelineFeed(agent: .pi)
+        guard let end = TranscriptFile.read(file.path, from: 0, line: { line in
+            full.pi.feed(line, start: full.offset)
+            full.offset += line.utf8.count + 1
+        }) else { return }
+        full.offset = Int(end)
+        full.rebuild()
+        self = full
+    }
+
     /// Antigravity keeps a database, not a log: its whole conversation, read again whenever it changed.
     public mutating func load(agySteps steps: [AgyStep]) {
         entries = AgyTimeline.entries(steps)
@@ -86,14 +102,24 @@ public struct TimelineFeed {
         case .codex:
             let trimmed = line.rustTrimmed
             guard !trimmed.isEmpty, let record = JSONValue.parse(trimmed) else { return }
-            if record["type"]?.string == "turn_context", let model = record.pointer("/payload/model")?.string, !model.isEmpty {
+            let type = record["type"]?.string
+            if type == "turn_context", let model = record.pointer("/payload/model")?.string, !model.isEmpty {
                 self.model = model
                 effort = record.pointer("/payload/effort")?.string ?? effort
             }
-            if record["type"]?.string == "event_msg", record.pointer("/payload/type")?.string == "token_count",
-               let used = record.pointer("/payload/info/last_token_usage/input_tokens")?.int, used > 0 {
+            // A fork can include its parent's header and response records.
+            if type == "session_meta", codexThreadID == nil {
+                codexThreadID = record.pointer("/payload/id")?.string
+            }
+            if type == "token_usage_record", let thread = record.pointer("/payload/thread_id")?.string,
+               codexThreadID == nil || codexThreadID == thread,
+               let used = record.pointer("/payload/usage/input_tokens")?.int, used > 0 {
                 contextUsed = used
-                contextWindow = record.pointer("/payload/info/model_context_window")?.int ?? contextWindow
+            }
+            if type == "event_msg", record.pointer("/payload/type")?.string == "token_count",
+               let info = record.pointer("/payload/info") {
+                if let used = info.pointer("/last_token_usage/input_tokens")?.int, used > 0 { contextUsed = used }
+                if let window = info["model_context_window"]?.int, window > 0 { contextWindow = window }
             }
             codexSubagents.consume(record)
             // No string in it can be longer than the line itself.
@@ -101,6 +127,8 @@ public struct TimelineFeed {
         case .grok:
             grok.feed(line)
             model = grok.model
+        case .pi:
+            pi.feed(line, start: start)
         case .agl:
             agl.feed(line)
             model = agl.model
@@ -144,6 +172,11 @@ public struct TimelineFeed {
             }
         case .grok:
             entries = grok.entries
+        case .pi:
+            entries = pi.entries
+            model = pi.model
+            effort = pi.effort
+            contextUsed = pi.context
         case .agl:
             entries = agl.entries
         case .agy:

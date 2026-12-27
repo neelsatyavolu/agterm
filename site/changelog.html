@@ -39,6 +39,26 @@
       </header>
 
       <div class="cl">
+        <section class="cl-release" id="v1.8.0" aria-labelledby="v1.8.0-title">
+          <header class="cl-head">
+            <h2 id="v1.8.0-title"><a href="#v1.8.0">1.8.0</a></h2>
+            <p class="meta"><time datetime="2026-12-27">December 27, 2026</time></p>
+          </header>
+          <ul class="cl-items">
+            <li><span class="cl-kind cl-added">Added</span><span>Use Pi in Chat on Mac, Windows and agterm Remote. Follow the current branch, see commands and edits, and check the model and context usage. Mac tabs can hand off to Pi and reopen the same saved conversation.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>Interactive Pi sessions on Mac, Windows and WSL get agterm’s tools through a temporary extension. Pi can work with tabs, coordinate with agents and use shared project memory without changing your Pi settings.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Watching a PC tab on your Mac keeps the PC’s terminal size. Typing takes control of the size, and both windows fit the full grid so the prompt stays visible.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>If Windows blocks the connection to an administrator window, agterm explains how to reconnect. Opening the PC from a Mac no longer tries to start another window in that case.</span></li>
+            <li><span class="cl-kind cl-changed">Changed</span><span>agterm Remote follows your iPhone’s appearance. Search for tabs, filter by status and preview approval requests from the tab list.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Remote keeps drafts when you switch tabs and lets you recover replies the Mac didn’t confirm. It waits for fresh tab information after reconnecting.</span></li>
+            <li><span class="cl-kind cl-changed">Changed</span><span>The sidebar reads the focused agent first and reuses totals for unchanged Claude and Codex conversations.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Codex updates context counts from response records and handles token counter resets and pricing in forked conversations. Grok excludes cache writes and flags missing costs.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Changes handle Windows line endings, filenames such as [id].swift and lines that look like patch headers. Remote counts the whole Codex patch even when the preview is shortened.</span></li>
+            <li><span class="cl-kind cl-changed">Changed</span><span>Use agterm’s memory and handoff tools in agent tabs. Calls to the retired agmux-memory server now report which tools to use on supported launches.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>A first task in an empty folder can run on a paired Windows PC.</span></li>
+          </ul>
+        </section>
+
         <section class="cl-release" id="v1.7.0" aria-labelledby="v1.7.0-title">
           <header class="cl-head">
             <h2 id="v1.7.0-title"><a href="#v1.7.0">1.7.0</a></h2>

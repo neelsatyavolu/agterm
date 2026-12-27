@@ -98,23 +98,48 @@ public enum TeamsTools {
     /// Line count of a text block, as Rust's `str::lines`: empty text is zero
     /// lines and a trailing newline does not start another.
     public static func lineCount(_ text: String) -> Int {
-        rustLines(text).count
+        let bytes = text.utf8
+        guard !bytes.isEmpty else { return 0 }
+        let newlines = bytes.reduce(0) { $1 == 0x0A ? $0 + 1 : $0 }
+        return bytes.last == 0x0A ? newlines : newlines + 1
     }
 
     /// Added and removed line counts from a unified diff; `+++`/`---` headers excluded.
     public static func unifiedDiffLines(_ diff: String) -> (added: Int, removed: Int) {
         var added = 0
         var removed = 0
-        for line in rustLines(diff) {
-            let bytes = Array(line.utf8.prefix(3))
-            if bytes == Array("+++".utf8) || bytes == Array("---".utf8) { continue }
-            switch bytes.first {
+        // Count both sides so a following file's headers are skipped even without
+        // a "diff --git" separator. Codex also emits bare @@ with no ranges.
+        var remaining: Int? = 0
+        for line in diff.utf8.split(separator: 0x0A) {
+            if line.starts(with: "diff ".utf8) { remaining = 0 }
+            if line.starts(with: "*** ".utf8) { remaining = nil }
+            if line.starts(with: "@@".utf8) { remaining = hunkSize(String(decoding: line, as: UTF8.self)) }
+            if remaining == 0, line.starts(with: "+++".utf8) || line.starts(with: "---".utf8) { continue }
+            switch line.first {
             case UInt8(ascii: "+"): added += 1
             case UInt8(ascii: "-"): removed += 1
-            default: break
+            case UInt8(ascii: " "): break
+            default: continue
+            }
+            if let n = remaining, n > 0 {
+                remaining = max(0, n - (line.first == UInt8(ascii: " ") ? 2 : 1))
             }
         }
         return (added, removed)
+    }
+
+    /// "@@ -12,7 +19 @@" includes seven old lines and one new line.
+    private static func hunkSize(_ header: String) -> Int? {
+        func length(_ range: Substring) -> Int? {
+            guard let comma = range.firstIndex(of: ",") else { return 1 }
+            return Int(range[range.index(after: comma)...])
+        }
+        let fields = header.split(separator: " ", maxSplits: 3)
+        guard fields.count == 4, fields[1].first == "-", fields[2].first == "+",
+              let old = length(fields[1]), let new = length(fields[2]),
+              old >= 0, new >= 0, old <= Int.max - new else { return nil }
+        return old + new
     }
 
     /// Line delta of an old-to-new string replacement (Claude `Edit`, Grok `search_replace`).

@@ -10,6 +10,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// A running agent, as the process list shows it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Running {
+    /// The agent and its wrappers, for matching Pi's extension report.
+    pub pids: Vec<u32>,
     pub argv: Vec<String>,
     pub cwd: String,
     /// Seconds since the epoch.
@@ -134,6 +136,34 @@ fn headed_meta(path: &Path) -> Option<Meta> {
     Some(Meta { id: text("id")?, cwd: text("cwd")?, created: created.or_else(|| made(path))? })
 }
 
+/// Pi can switch to an arbitrary session file while running. Its per-tab
+/// extension report takes priority over the folder and start-time heuristic.
+#[derive(serde::Deserialize)]
+pub struct PiReport {
+    pid: u32,
+    pub file: Option<String>,
+    pub model: Option<String>,
+    pub used: Option<u64>,
+    pub window: Option<u64>,
+}
+
+impl PiReport {
+    pub fn read(path: &Path, running: &Running) -> Option<Self> {
+        let report: Self = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+        (running.pids.contains(&report.pid) && changed_since(path, running.start.saturating_sub(2))).then_some(report)
+    }
+
+    pub fn conversation(&self, distro: Option<&str>) -> Option<Conversation> {
+        let file = self.file.as_deref()?;
+        let path = distro.map_or_else(|| PathBuf::from(file), |d| crate::paths::from_wsl(file, d));
+        let header = first_line(&path)?;
+        if header["type"] != "session" {
+            return None;
+        }
+        Some(Conversation { id: header["id"].as_str()?.into(), path })
+    }
+}
+
 /// Gemini keeps each project's chats in a folder of its own, which names the project.
 fn gemini_meta(path: &Path) -> Option<Meta> {
     let line = first_line(path)?;
@@ -171,7 +201,19 @@ impl Finder {
                 let sessions = folders.into_iter().filter(|f| changed_since(f, running.start)).flat_map(|f| children(&f));
                 self.newest(sessions, running, taken, false, grok_meta)
             }
-            "pi" => self.newest(files(&home.join(".pi").join("agent").join("sessions"), "jsonl"), running, taken, resumed(running), headed_meta),
+            "pi" if running.argv.iter().any(|a| a == "--no-session") => None,
+            "pi" => {
+                let root = std::env::var_os("PI_CODING_AGENT_DIR").map(PathBuf::from).filter(|_| home == crate::claude::home())
+                    .unwrap_or_else(|| home.join(".pi/agent")).join("sessions");
+                let folder = format!("--{}--", running.cwd.strip_prefix(['/', '\\']).unwrap_or(&running.cwd).replace(['/', '\\', ':'], "-"));
+                let dir = root.join(folder);
+                let paths = if dir.is_dir() {
+                    children(&dir).into_iter().filter(|p| p.extension().is_some_and(|ext| ext == "jsonl")).collect()
+                } else {
+                    files(&root, "jsonl").collect::<Vec<_>>()
+                };
+                self.newest(paths.into_iter(), running, taken, resumed(running), headed_meta)
+            }
             "droid" => self.newest(files(&home.join(".factory").join("sessions"), "jsonl"), running, taken, resumed(running), headed_meta),
             "gemini" => {
                 let chats = children(&home.join(".gemini").join("tmp")).into_iter().flat_map(|p| children(&p.join("chats")));
@@ -278,6 +320,22 @@ mod tests {
         std::fs::File::options().write(true).open(home.path().join(".pi/agent/sessions/--r--/y_old-one.jsonl")).unwrap().set_modified(UNIX_EPOCH).unwrap();
         let running = Running { argv: ["pi", "--session", "old-one"].map(String::from).into(), cwd: "/r".into(), start: start + 60, ..Running::default() };
         assert_eq!(Finder::default().find("pi", home.path(), &running, &HashSet::new()).unwrap().id, "old-one");
+    }
+
+    #[test]
+    fn pi_reports_follow_custom_session_paths_and_ignore_stale_tabs() {
+        let home = tempfile::tempdir().unwrap();
+        let report = home.path().join("pi-tab.json");
+        let session = home.path().join("custom location.jsonl");
+        let running = Running { pids: vec![234], ..Running::default() };
+        std::fs::write(&session, r#"{"type":"session","id":"current","cwd":"/r"}"#).unwrap();
+        std::fs::write(&report, serde_json::json!({"pid":234,"file":session,"used":507,"window":10000,"model":"test"}).to_string()).unwrap();
+        let live = PiReport::read(&report, &running).unwrap();
+        assert_eq!(live.conversation(None), Some(Conversation { id: "current".into(), path: session }));
+        assert_eq!(live.used.zip(live.window), Some((507, 10000)));
+        assert!(PiReport::read(&report, &Running { pids: vec![235], ..Running::default() }).is_none());
+        std::fs::write(&report, r#"{"pid":234,"file":null}"#).unwrap();
+        assert_eq!(PiReport::read(&report, &running).unwrap().conversation(None), None);
     }
 
     #[test]
