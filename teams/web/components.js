@@ -4,10 +4,18 @@
 import { esc, fmtDate, html, initials, raw, since, syncPill } from "./dom.js";
 import { fmt, providerColor } from "./charts.js";
 import { prettyMixLabel } from "./labels.js";
+import { signInUrl } from "./api.js";
 
 /** The agterm mark, as on agterm.dev: a prompt chevron and a cursor. */
 export function brandMark(cls = "mark") {
   return `<svg class="${cls}" viewBox="12 14 34 36" fill="none" aria-hidden="true"><path d="M18 22l11 10-11 10" stroke="currentColor" stroke-width="5" stroke-linecap="square"/><rect x="35" y="20" width="5" height="24" fill="var(--accent)"/></svg>`;
+}
+
+/** The ways to sign in, Xanom first. */
+export function signInButtons(next) {
+  return html`<a class="btn lg primary" href="${signInUrl("xanom", next)}"><i data-lucide="circle-user"></i>Continue with Xanom</a>
+    <a class="btn lg" href="${signInUrl("github", next)}"><i data-lucide="github"></i>Continue with GitHub</a>
+    <a class="btn lg" href="${signInUrl("google", next)}"><i data-lucide="chrome"></i>Continue with Google</a>`;
 }
 
 export const RANGES = [

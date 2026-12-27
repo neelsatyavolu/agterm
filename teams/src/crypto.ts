@@ -7,6 +7,12 @@ export async function sha256(input: string): Promise<string> {
   return hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input)));
 }
 
+/** A PKCE S256 challenge. */
+export async function sha256Base64Url(input: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input)));
+  return btoa(String.fromCharCode(...digest)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
 /** URL-safe random token. 32 bytes → 64 hex chars. */
 export function mintToken(bytes = 32): string {
   const b = new Uint8Array(bytes);

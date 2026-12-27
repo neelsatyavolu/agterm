@@ -18,6 +18,14 @@ const MAX_QUESTION = 8_000;
 const MAX_MESSAGE = 4_000;
 const MAX_ANSWER = 100_000;
 const MAX_ERROR = 500;
+/** Computers report every 30 s, but a row is only written this often. */
+const COMPUTER_WRITE_EVERY = 60;
+const COMPUTER_TTL = LIVE_TTL + COMPUTER_WRITE_EVERY;
+/** How long a computer has to answer "Allow?". */
+const LINK_TTL = 5 * 60;
+/** A link request's body: the asking computer's one-time X25519 key, base64url. */
+const LINK_KEY = /^[A-Za-z0-9_-]{43}$/;
+const LINK_SESSION = "computer";
 const EFFORTS = new Set(["low", "medium", "high"]);
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -44,7 +52,7 @@ async function publicId(userId: string, deviceId: string, sessionKey: string): P
 
 export async function putLive(req: Request, env: Env, principal: Principal): Promise<Response> {
   const deviceId = requireDevice(principal);
-  const body = await readJson<{ sessions?: unknown }>(req);
+  const body = await readJson<{ sessions?: unknown; computer?: { system?: unknown } | null }>(req);
   if (!Array.isArray(body.sessions)) throw badRequest("sessions must be a list.");
   if (body.sessions.length > MAX_SESSIONS) throw badRequest(`At most ${MAX_SESSIONS} sessions.`);
   const sessions = body.sessions.map(parseReported);
@@ -58,6 +66,15 @@ export async function putLive(req: Request, env: Env, principal: Principal): Pro
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(principal.userId, deviceId, s.key, await publicId(principal.userId, deviceId, s.key), machine, s.agent, s.title,
       s.project, s.branch, s.status, s.canAsk ? 1 : 0, at));
+  }
+  // Sent by apps that can answer a link request.
+  const system = body.computer?.system;
+  if (system === "mac" || system === "windows") {
+    statements.push(env.DB.prepare(
+      `INSERT INTO my_computers (user_id, device_id, public_id, system, reported_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (user_id, device_id) DO UPDATE SET system = excluded.system, reported_at = excluded.reported_at
+       WHERE my_computers.reported_at <= excluded.reported_at - ? OR my_computers.system <> excluded.system`,
+    ).bind(principal.userId, deviceId, await publicId(principal.userId, deviceId, LINK_SESSION), system, at, COMPUTER_WRITE_EVERY));
   }
   await env.DB.batch(statements);
   return noStore({ count: sessions.length, liveSeconds: LIVE_TTL });
@@ -88,6 +105,36 @@ export async function listLive(env: Env, principal: Principal): Promise<Response
   return noStore({ sessions });
 }
 
+interface ComputerRow { public_id: string; device_id: string; system: string }
+
+/** The user's other computers that are on and can be asked to connect. */
+export async function listComputers(env: Env, principal: Principal): Promise<Response> {
+  const deviceId = requireDevice(principal);
+  const rows = await env.DB.prepare(
+    `SELECT public_id, device_id, system FROM my_computers WHERE user_id = ? AND device_id <> ? AND reported_at >= ?`,
+  ).bind(principal.userId, deviceId, now() - COMPUTER_TTL).all<ComputerRow>();
+  const computers = await Promise.all((rows.results ?? []).map(async (r) => ({
+    id: r.public_id, name: await machineName(env, principal.userId, r.device_id), system: r.system,
+  })));
+  return noStore({ computers: computers.sort((a, b) => a.name.localeCompare(b.name)) });
+}
+
+/**
+ * Asks another of the user's computers to let this one in. It carries this computer's one-time public
+ * key; the answer is that computer's pairing code, encrypted to it, so this server can't read it.
+ */
+export async function createLink(req: Request, env: Env, principal: Principal, computerId: string): Promise<Response> {
+  const deviceId = requireDevice(principal);
+  const key = (await readJson<{ key?: unknown }>(req)).key;
+  if (typeof key !== "string" || !LINK_KEY.test(key)) throw badRequest("key must be an X25519 public key.");
+  const target = await env.DB.prepare("SELECT device_id FROM my_computers WHERE user_id = ? AND public_id = ? AND reported_at >= ?")
+    .bind(principal.userId, computerId, now() - COMPUTER_TTL).first<{ device_id: string }>();
+  if (!target) throw notFound("That computer isn't on, or agterm isn't open there.");
+  if (target.device_id === deviceId) throw badRequest("That is this computer.");
+  const id = await insertRequest(env, principal.userId, deviceId, target.device_id, LINK_SESSION, "link", key, null);
+  return noStore({ id, expiresInSeconds: LINK_TTL }, 201);
+}
+
 export async function createRequest(req: Request, env: Env, principal: Principal, sessionId: string): Promise<Response> {
   const deviceId = requireDevice(principal);
   const body = await readJson<{ kind?: unknown; body?: unknown; effort?: unknown }>(req);
@@ -103,9 +150,15 @@ export async function createRequest(req: Request, env: Env, principal: Principal
   if (!target) throw notFound("That session isn't live any more; call list_sessions again.");
   if (target.device_id === deviceId) throw badRequest("That session is on this computer.");
   if (kind === "ask" && !target.can_ask) throw badRequest(`A copy of this ${target.agent} session can't be asked; send it a message instead.`);
+  const id = await insertRequest(env, principal.userId, deviceId, target.device_id, target.session_key, kind, content, effort);
+  return noStore({ id, machine: target.machine, agent: target.agent }, 201);
+}
+
+async function insertRequest(env: Env, userId: string, deviceId: string, toDeviceId: string, sessionKey: string,
+  kind: "ask" | "message" | "link", content: string, effort: string | null): Promise<string> {
   const id = newId("mmr");
   const at = now();
-  const fromMachine = await machineName(env, principal.userId, deviceId);
+  const fromMachine = await machineName(env, userId, deviceId);
   // One statement, so concurrent requests can't all see room under the cap.
   const inserted = await env.DB.prepare(
     `INSERT INTO my_session_requests
@@ -114,12 +167,12 @@ export async function createRequest(req: Request, env: Env, principal: Principal
      WHERE (SELECT COUNT(*) FROM my_session_requests
             WHERE user_id = ? AND from_device_id = ?
               AND ((status = 'pending' AND created_at >= ?) OR (status = 'claimed' AND claimed_at >= ?))) < ?`,
-  ).bind(id, principal.userId, deviceId, fromMachine, target.device_id, target.session_key, kind, content, effort, at,
-    principal.userId, deviceId, at - PENDING_TTL, at - CLAIMED_TTL, MAX_OPEN).run();
+  ).bind(id, userId, deviceId, fromMachine, toDeviceId, sessionKey, kind, content, effort, at,
+    userId, deviceId, at - PENDING_TTL, at - CLAIMED_TTL, MAX_OPEN).run();
   if (inserted.meta.changes !== 1) {
     throw new HttpError(429, `This computer already has ${MAX_OPEN} requests waiting; wait for one to finish.`, "rate_limited");
   }
-  return noStore({ id, machine: target.machine, agent: target.agent }, 201);
+  return id;
 }
 
 interface RequestRow { id: string; from_device_id: string; status: string; answer: string | null; error: string | null; kind: string }
@@ -147,8 +200,8 @@ export async function expire(env: Env, at = now()): Promise<void> {
     ).bind(at, at - PENDING_TTL),
     env.DB.prepare(
       `UPDATE my_session_requests SET status = 'failed', finished_at = ?, error = 'No answer came back in time.'
-       WHERE status = 'claimed' AND claimed_at < ?`,
-    ).bind(at, at - CLAIMED_TTL),
+       WHERE status = 'claimed' AND claimed_at < CASE kind WHEN 'link' THEN ? ELSE ? END`,
+    ).bind(at, at - LINK_TTL, at - CLAIMED_TTL),
     env.DB.prepare("DELETE FROM my_session_requests WHERE created_at < ?").bind(at - KEEP_TTL),
     env.DB.prepare("DELETE FROM my_live_sessions WHERE reported_at < ?").bind(at - LIVE_TTL),
   ]);

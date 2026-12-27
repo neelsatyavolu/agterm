@@ -24,7 +24,8 @@ import { teamPlan } from "../web/views/plan.js";
 import { membersDirectory, sortMembers } from "../web/views/members.js";
 import { privacy } from "../web/views/privacy.js";
 import { teamHelp } from "../web/views/help.js";
-import { landing } from "../web/views/landing.js";
+import { landing, signInForApp } from "../web/views/landing.js";
+import * as join from "../web/views/join.js";
 import { disclosureBlock, NEVER, NEVER_SHORT, SHARED } from "../web/disclosure.js";
 import {
   leaderboardView,
@@ -1088,5 +1089,17 @@ describe("all-provider mix", () => {
     const markup = mixRows(providers.map((key) => ({ key, tokens: 100, share: 1 / 12, activeMs: 60000, timeShare: 1 / 12 })));
     for (const provider of providers) expect(markup).toMatch(new RegExp(`>${provider === "ClaudeCode" ? "Claude Code" : provider}\\s*<`));
     assertClean(markup);
+  });
+});
+
+describe("signing in", () => {
+  const preview = { team: { name: "Core" }, inviter: null, memberCount: 2, ownerName: "Ana" };
+  it.each([
+    ["the front page", () => landing({ next: "/link?code=a" })],
+    ["the page the app opens", () => signInForApp({ next: "/link?code=a" })],
+    ["an invite", () => join.joinSignIn(preview, "tok")],
+  ])("%s offers Xanom first, then GitHub and Google, as real links", (_, page) => {
+    const providers = [...String(page()).matchAll(/<a class="btn lg[^"]*" href="\/api\/auth\/(\w+)\/start\?next=/g)].map((m) => m[1]);
+    expect(providers).toEqual(["xanom", "github", "google"]);
   });
 });

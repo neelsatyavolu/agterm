@@ -105,11 +105,17 @@ describe("provider accounts backward compatibility", () => {
     for (const table of ["my_session_requests", "my_live_sessions"]) {
       await env.DB.prepare(`DROP TABLE ${table}`).run();
     }
+    // Xanom sign-in (migration 021) adds a table and an index, and lets `identities` name one more provider.
+    await env.DB.prepare("DROP TABLE my_computers").run();
+    await env.DB.prepare("DROP INDEX idx_users_email").run();
     // Compare against the actual pre-feature schema, not a slice of the new schema.
     const head = new DatabaseSync(":memory:");
     try {
       // schema.sql as of agmux e2f26037, before this feature.
       head.exec(readFileSync(new URL("./fixtures/schema-before-provider-accounts.sql", import.meta.url), "utf8"));
+      const identities = head.prepare("SELECT sql FROM sqlite_master WHERE tbl_name = 'identities' AND sql IS NOT NULL ORDER BY type DESC").all();
+      await env.DB.prepare("DROP TABLE identities").run();
+      for (const { sql } of identities) await env.DB.prepare(String(sql)).run();
       expect((await env.DB.prepare(catalogSql).all()).results).toEqual(head.prepare(catalogSql).all());
       // Restore 016 (the Worker writes it), then compare later steps against this schema.
       await env.DB.prepare("ALTER TABLE metric_hourly ADD COLUMN sessions_started INTEGER").run();

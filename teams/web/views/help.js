@@ -74,7 +74,7 @@ export function teamHelp({ team, role }) {
                 <b>Create a team (or accept an invite)</b>
                 <div class="m">
                   Owners create the team here, then copy the invite link from Settings. Invitees open
-                  <span class="mono">teams.agterm.dev/join/…</span>, sign in with GitHub or Google,
+                  <span class="mono">teams.agterm.dev/join/…</span>, sign in with Xanom, GitHub or Google,
                   read the disclosure, and accept. Until they accept, nothing uploads for them.
                 </div>
               </div>

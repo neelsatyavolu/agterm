@@ -18,6 +18,10 @@ export interface Env {
   GITHUB_CLIENT_SECRET?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
+  /** Xanom Accounts (OpenID Connect). The issuer defaults to https://accounts.xanom.co. */
+  XANOM_CLIENT_ID?: string;
+  XANOM_CLIENT_SECRET?: string;
+  XANOM_ISSUER?: string;
 
   /** GitHub App (org leaderboard PR sync) — not the user OAuth app. */
   GITHUB_APP_ID?: string;

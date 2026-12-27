@@ -1,8 +1,8 @@
 /* 1 · Landing / sign in   —   2 · No teams yet   —   3 · Create team */
 
 import { html, raw, toast } from "../dom.js";
-import { api, signInUrl } from "../api.js";
-import { brandMark, emptyState } from "../components.js";
+import { api } from "../api.js";
+import { brandMark, emptyState, signInButtons } from "../components.js";
 import { disclosureBlock } from "../disclosure.js";
 
 export function landing({ next }) {
@@ -30,12 +30,7 @@ export function landing({ next }) {
             sessions your team runs in agterm or agmux. Aggregates only. Never prompts, diffs or source code.
           </p>
           <div class="landing-actions">
-            <a class="btn lg primary" href="${signInUrl("github", next)}"
-              ><i data-lucide="github"></i>Continue with GitHub</a
-            >
-            <a class="btn lg" href="${signInUrl("google", next)}"
-              ><i data-lucide="chrome"></i>Continue with Google</a
-            >
+            ${raw(signInButtons(next))}
           </div>
           <p class="landing-fine">
             First 3 seats are free. Members use the
@@ -90,6 +85,27 @@ export function landing({ next }) {
   `;
 }
 
+/** Sign in for the desktop app: what it opens when you click Sign in there. No team is involved. */
+export function signInForApp({ next }) {
+  return html`
+    <section class="center">
+      <div class="col">
+        <div class="landing-brand" style="justify-content:center">${raw(brandMark())}<b>agterm</b></div>
+        <div class="pnl">
+          <div class="empty">
+            <h3>Sign in to agterm</h3>
+            <p>Use the same account on each of your computers to connect them. You don't need a team.</p>
+            <div class="signin-list">${raw(signInButtons(next))}</div>
+          </div>
+        </div>
+        <p class="hint" style="text-align:center">
+          <a class="landing-text-link" href="#/privacy">What agterm shares</a>
+        </p>
+      </div>
+    </section>
+  `;
+}
+
 export function noTeams() {
   return html`
     <section class="center">
@@ -105,7 +121,7 @@ export function noTeams() {
           )}
         </div>
         <p class="hint" style="text-align:center">
-          Already invited? Open the <span class="mono">teams.agterm.dev/join/…</span> link your owner
+          Your own computers connect without a team. Already invited to one? Open the <span class="mono">teams.agterm.dev/join/…</span> link your owner
           sent you.
         </p>
       </div>

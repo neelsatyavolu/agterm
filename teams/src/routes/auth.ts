@@ -14,7 +14,7 @@ import {
   unauthorized,
 } from "../http";
 import { resolveAvatarUrl, sanitizeAvatarUrl } from "../avatar";
-import { authorizeUrl, fetchProfile, isOAuthProvider, type OAuthProfile, type OAuthProvider } from "../oauth";
+import { PROVIDER_NAMES, authorizeUrl, fetchProfile, isOAuthProvider, type OAuthProfile, type OAuthProvider } from "../oauth";
 import {
   SESSION_MAX_AGE,
   attachLinkCode,
@@ -31,6 +31,8 @@ interface StateBlob {
   nonce: string;
   provider: OAuthProvider;
   next: string;
+  /** PKCE secret, sent when the code is exchanged. */
+  verifier?: string;
   /** When set, attach this provider identity to the existing user (no new user row). */
   linkUserId?: string;
 }
@@ -54,6 +56,7 @@ export async function startOAuth(req: Request, env: Env, provider: string): Prom
     nonce: mintToken(16),
     provider,
     next: safeNext(url.searchParams.get("next")),
+    verifier: mintToken(32),
   };
 
   // Link a second provider to the signed-in account (leaderboard GitHub requirement).
@@ -64,7 +67,7 @@ export async function startOAuth(req: Request, env: Env, provider: string): Prom
     blob.next = safeNext(url.searchParams.get("next") || "/#/teams");
   }
 
-  return redirect(authorizeUrl(env, provider, blob.nonce), { "set-cookie": stateCookie(blob) });
+  return redirect(await authorizeUrl(env, provider, blob.nonce, blob.verifier!), { "set-cookie": stateCookie(blob) });
 }
 
 export async function oauthCallback(req: Request, env: Env, provider: string): Promise<Response> {
@@ -86,7 +89,7 @@ export async function oauthCallback(req: Request, env: Env, provider: string): P
     throw badRequest("Sign-in state didn't match — please try again.");
   }
 
-  const profile = await fetchProfile(env, provider, code);
+  const profile = await fetchProfile(env, provider, code, blob.verifier ?? "");
 
   if (blob.linkUserId) {
     try {
@@ -145,6 +148,7 @@ async function linkIdentity(
 
   if (existing) {
     if (existing.user_id === userId) {
+      if (provider === "xanom") return;
       await env.DB.prepare(
         "UPDATE users SET display_name = COALESCE(?, display_name), email = COALESCE(?, email), handle = COALESCE(?, handle), avatar_url = COALESCE(?, avatar_url) WHERE id = ?",
       )
@@ -152,7 +156,7 @@ async function linkIdentity(
         .run();
       return;
     }
-    throw conflict("This GitHub account is already linked to another Teams user.");
+    throw conflict(`This ${PROVIDER_NAMES[provider]} account is already linked to another agterm account.`);
   }
 
   // Same provider already on this user under a different id? Replace not supported — error.
@@ -162,18 +166,41 @@ async function linkIdentity(
     .bind(provider, userId)
     .first<{ provider_user_id: string }>();
   if (sameProvider && sameProvider.provider_user_id !== profile.providerUserId) {
-    throw conflict(`This account already has a different ${provider} identity linked.`);
+    throw conflict(`This account already has a different ${PROVIDER_NAMES[provider]} account linked.`);
   }
 
-  const now = nowIso();
+  const addIdentity = env.DB.prepare(
+    "INSERT INTO identities (provider, provider_user_id, user_id, created_at) VALUES (?, ?, ?, ?)",
+  ).bind(provider, profile.providerUserId, userId, nowIso());
+  // The name and email teammates already see stay as they are.
+  if (provider === "xanom") {
+    await addIdentity.run();
+    return;
+  }
   await env.DB.batch([
-    env.DB.prepare(
-      "INSERT INTO identities (provider, provider_user_id, user_id, created_at) VALUES (?, ?, ?, ?)",
-    ).bind(provider, profile.providerUserId, userId, now),
+    addIdentity,
     env.DB.prepare(
       "UPDATE users SET display_name = COALESCE(?, display_name), email = COALESCE(?, email), handle = COALESCE(?, handle), avatar_url = COALESCE(?, avatar_url) WHERE id = ?",
     ).bind(profile.displayName, profile.email, profile.handle, avatarUrl, userId),
   ]);
+}
+
+/**
+ * The account a first sign-in belongs to by its verified email: Xanom joins an existing GitHub or
+ * Google account, and GitHub or Google joins one that began with Xanom. GitHub and Google are never
+ * matched to each other. Someone with several accounts gets the one in a team, then the oldest.
+ */
+async function userWithEmail(env: Env, provider: OAuthProvider, email: string | null): Promise<string | null> {
+  if (!email) return null;
+  const row = await env.DB.prepare(
+    `SELECT u.id FROM users u
+     WHERE u.email = ? COLLATE NOCASE
+       AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.user_id = u.id AND i.provider = ?)
+       AND EXISTS (SELECT 1 FROM identities i WHERE i.user_id = u.id AND (? = 'xanom' OR i.provider = 'xanom'))
+     ORDER BY EXISTS (SELECT 1 FROM team_members m WHERE m.user_id = u.id AND m.left_at IS NULL) DESC, u.created_at
+     LIMIT 1`,
+  ).bind(email, provider, provider).first<{ id: string }>();
+  return row?.id ?? null;
 }
 
 async function upsertUser(env: Env, provider: OAuthProvider, profile: OAuthProfile): Promise<string> {
@@ -185,12 +212,19 @@ async function upsertUser(env: Env, provider: OAuthProvider, profile: OAuthProfi
     .first<{ user_id: string }>();
 
   if (existing) {
+    if (provider === "xanom") return existing.user_id;
     await env.DB.prepare(
       "UPDATE users SET display_name = ?, email = COALESCE(?, email), handle = COALESCE(?, handle), avatar_url = COALESCE(?, avatar_url) WHERE id = ?",
     )
       .bind(profile.displayName, profile.email, profile.handle, avatarUrl, existing.user_id)
       .run();
     return existing.user_id;
+  }
+
+  const same = await userWithEmail(env, provider, profile.email);
+  if (same) {
+    await linkIdentity(env, same, provider, profile);
+    return same;
   }
 
   const userId = newId("usr");
@@ -260,7 +294,7 @@ export async function deviceStart(req: Request, env: Env): Promise<Response> {
   if (label) qs.set("label", label);
   return json({
     code,
-    // The app opens this; the user picks GitHub or Google on the web page.
+    // The app opens this; the user picks Xanom, GitHub or Google on the web page.
     // `label` is shown on the confirm step before attach (not auto-linked).
     url: `${env.APP_ORIGIN}/link?${qs.toString()}`,
     expiresInSeconds: 1800,
