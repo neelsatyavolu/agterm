@@ -239,6 +239,11 @@ impl App {
                     }
                     None => Err("That tab just closed.".into()),
                 },
+                UiRequest::New { like, profile, command } => self.open_for_mac(like.as_deref(), profile.as_deref(), command),
+                UiRequest::Seen { tab_id } => {
+                    self.tabs.iter_mut().filter(|t| t.id == tab_id).for_each(|t| t.set_unread(false));
+                    Ok(tab_id)
+                }
                 UiRequest::Notify { tab_id, title, message } => {
                     self.services.notifier.show(&title, &message, &tab_id, self.settings.notify_sound).map(|()| tab_id)
                 }

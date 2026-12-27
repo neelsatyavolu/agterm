@@ -38,6 +38,8 @@ pub enum Message {
     Attach(String),
     /// The tab being shown: `{id, pid, cwd, startedAt, attached}`.
     Attached(Value),
+    /// (Sent only) the attached tab's shell ended on its own.
+    Ended(String),
     /// End the attached tab's shell.
     Kill,
     /// The size of the client's view, or (to the client) the size another window gave the tab.
@@ -84,6 +86,7 @@ pub fn encode(message: &Message) -> Vec<u8> {
         Message::Hello(v) => (HELLO, v.to_string().into_bytes()),
         Message::Attach(id) => (ATTACH, json!({ "id": id }).to_string().into_bytes()),
         Message::Attached(v) => (ATTACHED, v.to_string().into_bytes()),
+        Message::Ended(id) => (EXITED, serde_json::to_vec(&Exited { id: id.clone(), status: 0 }).expect("exit as JSON")),
         Message::Kill => (KILL, json!({"id": "", "signal": 1}).to_string().into_bytes()),
         Message::Resize(v) => (RESIZE, v.to_string().into_bytes()),
         Message::Call(v) => (CALL, v.to_string().into_bytes()),

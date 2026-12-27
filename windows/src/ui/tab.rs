@@ -250,6 +250,9 @@ impl Tab {
             pids: self.pids.clone(),
             agent_pids: self.agent_pids.clone(),
             usage: self.facts.usage.clone(),
+            need: self.need.clone(),
+            unread: self.unread,
+            lines: self.agent.is_some().then_some((self.facts.added as u64, self.facts.removed as u64)),
             last_output: self.term.last_output.map(|t| crate::iso::now() - t.elapsed().as_secs() as i64),
         }
     }

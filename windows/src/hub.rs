@@ -38,6 +38,10 @@ pub enum UiRequest {
     Open { like: String, cwd: String, command: Option<String>, title: Option<String>, focus: bool },
     Close { tab_id: String },
     Notify { tab_id: String, title: String, message: String },
+    /// A new tab for a paired Mac: `profile` by name, else like tab `like`, else your usual one.
+    New { like: Option<String>, profile: Option<String>, command: Option<String> },
+    /// You looked at the tab from a paired Mac.
+    Seen { tab_id: String },
 }
 pub type Reply = SyncSender<Result<String, String>>;
 
@@ -73,6 +77,11 @@ pub struct TabInfo {
     pub agent_pids: Vec<u32>,
     pub last_output: Option<i64>,
     pub usage: Option<crate::usage::Usage>,
+    /// What its agent is asking you.
+    pub need: Option<String>,
+    pub unread: bool,
+    /// Lines its agent added and removed.
+    pub lines: Option<(u64, u64)>,
 }
 
 #[derive(Default)]

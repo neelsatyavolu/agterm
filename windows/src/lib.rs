@@ -30,6 +30,7 @@ pub mod profiles;
 pub mod program;
 pub mod prompt;
 pub mod remote;
+pub mod mac_view;
 pub mod rpc;
 pub mod status;
 pub mod term;
