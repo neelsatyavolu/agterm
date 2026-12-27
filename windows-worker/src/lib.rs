@@ -11,6 +11,7 @@ pub mod files;
 pub mod patient;
 pub mod server;
 pub mod shell;
+pub mod tabs;
 pub mod wire;
 
 #[cfg(windows)]
