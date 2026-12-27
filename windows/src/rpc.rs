@@ -3,12 +3,15 @@
 //! newline; the server answers `{id, result}` or `{id, error: {message}}` and a newline, then
 //! closes. A named pipe on Windows, a Unix socket elsewhere.
 
-use interprocess::local_socket::{prelude::*, GenericFilePath};
+use interprocess::local_socket::{prelude::*, GenericFilePath, Stream};
 use serde_json::{json, Map, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::Arc;
 
 pub const MAX_REQUEST_BYTES: u64 = 256 * 1024;
+
+/// Calls that act for you at another computer (`mac_view.rs`).
+const WORKER_ONLY: &str = "window.";
 
 /// Answers one call; may block (machine.ask waits for another machine's answer).
 pub type Handler = Arc<dyn Fn(&str, &Map<String, Value>) -> Result<Value, String> + Send + Sync>;
@@ -38,8 +41,26 @@ pub fn encode(id: &Value, result: &Result<Value, String>) -> Vec<u8> {
     data
 }
 
+/// The process at the other end, as the system knows it.
+fn peer(stream: &Stream) -> Option<u32> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::{AsFd, AsRawFd};
+        let Stream::UdSocket(socket) = stream;
+        let (mut pid, mut size) = (0i32, std::mem::size_of::<i32>() as libc::socklen_t);
+        let fd = socket.as_fd().as_raw_fd();
+        let failed = unsafe { libc::getsockopt(fd, libc::SOL_LOCAL, libc::LOCAL_PEERPID, (&raw mut pid).cast(), &mut size) };
+        (failed == 0 && pid > 0).then_some(pid as u32)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        stream.peer_creds().ok()?.pid().and_then(|pid| u32::try_from(pid).ok())
+    }
+}
+
 /// Reads one request line and answers it.
-pub fn answer<S: Read + Write>(stream: S, handler: &Handler) {
+pub fn answer(stream: Stream, handler: &Handler) {
+    let caller = peer(&stream);
     let mut reader = BufReader::new(stream);
     let mut line = Vec::new();
     if reader.by_ref().take(MAX_REQUEST_BYTES).read_until(b'\n', &mut line).is_err() || !line.ends_with(b"\n") {
@@ -47,6 +68,10 @@ pub fn answer<S: Read + Write>(stream: S, handler: &Handler) {
     }
     let request = parse(&line);
     let result = match &request.method {
+        // Agents use this socket too, and have open_tab and close_tab, which only touch their own tabs.
+        Some(method) if method.starts_with(WORKER_ONLY) && !caller.is_some_and(|pid| crate::procs::is_ours(pid, crate::worker::FLAG)) => {
+            Err(format!("Only agterm's worker can use {method}."))
+        }
         Some(method) => handler(method, &request.params),
         None => Err("Expected {id, method, params}.".into()),
     };
@@ -115,12 +140,13 @@ mod tests {
         #[cfg(windows)]
         let name = format!(r"\\.\pipe\agterm-test-{}", uuid::Uuid::new_v4());
         let handler: Handler = Arc::new(|method, params| match method {
-            "echo" => Ok(Value::Object(params.clone())),
+            "echo" | "window.close" => Ok(Value::Object(params.clone())),
             _ => Err(format!("agterm doesn't know {method}.")),
         });
         serve(&name, handler).unwrap();
         assert_eq!(call(&name, "echo", json!({"x": 1})).unwrap(), json!({"x": 1}));
         assert_eq!(call(&name, "nope", json!({})).unwrap_err(), "agterm doesn't know nope.");
+        assert_eq!(call(&name, "window.close", json!({})).unwrap_err(), "Only agterm's worker can use window.close.");
         drop(dir);
     }
 }

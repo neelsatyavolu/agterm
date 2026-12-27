@@ -167,7 +167,11 @@ impl View {
         std::thread::spawn(move || {
             let mut output = output;
             loop {
-                let message = match read_frame(&mut output) {
+                let frame = read_frame(&mut output);
+                if gone.load(Ordering::SeqCst) {
+                    return;
+                }
+                let message = match frame {
                     Ok((OUTPUT, bytes)) => Message::Output(bytes),
                     Ok((SIZE, size)) => {
                         let Ok(size) = serde_json::from_slice::<Size>(&size) else { continue };
@@ -181,14 +185,13 @@ impl View {
                     Ok((EXITED, _)) => break,
                     Ok(_) => continue,
                     // Too far behind: the helper let go, and a new look starts from a fresh screen.
-                    Err(_) if !gone.load(Ordering::SeqCst) => match connect(&socket, &again) {
+                    Err(_) => match connect(&socket, &again) {
                         Ok((stream, _)) => {
                             output = stream;
                             continue;
                         }
                         Err(_) => break,
                     },
-                    Err(_) => return,
                 };
                 if events.send(Event::Message(message)).is_err() {
                     return;
@@ -213,9 +216,9 @@ impl View {
         Ok((info, View { helper, id: id.into(), viewer, to_tab, sizes, left }))
     }
 
-    fn ask(&self, op: &str) {
+    fn ask(&self, op: &str) -> bool {
         let request = Request { op: op.into(), id: self.id.clone(), viewer: self.viewer.clone(), ..Request::default() };
-        let _ = sessions::connect(&self.helper, &request);
+        sessions::connect(&self.helper, &request).is_ok()
     }
 }
 
@@ -250,8 +253,15 @@ impl Drop for View {
                 let _ = self.to_tab.send(ToTab::Resize(sizes.before.clone()));
             }
         }
+        let before = sizes.before.clone();
         drop(sizes);
-        self.ask("leave");
+        // Helpers before 1.7 don't know `leave`, and only drop a connection when the tab next prints
+        // something: a size that changes and changes back makes it.
+        if !self.ask("leave") && before.lines > 2 {
+            for lines in [before.lines - 1, before.lines] {
+                let _ = self.to_tab.send(ToTab::Resize(Size { lines, ..before.clone() }));
+            }
+        }
     }
 }
 

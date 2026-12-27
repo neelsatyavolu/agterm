@@ -98,6 +98,18 @@ pub fn has_argument(pid: u32, argument: &str) -> bool {
     system.process(Pid::from_u32(pid)).is_some_and(|p| p.cmd().iter().any(|a| a == argument))
 }
 
+/// Whether `pid` is a program from this one's own folder, started with `argument`.
+pub fn is_ours(pid: u32, argument: &str) -> bool {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let mut system = System::new();
+    let kind = ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always).with_exe(UpdateKind::Always);
+    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), true, kind);
+    let folder = |exe: &std::path::Path| exe.parent().and_then(|dir| dir.canonicalize().ok());
+    let Some(process) = system.process(Pid::from_u32(pid)) else { return false };
+    let mine = std::env::current_exe().ok().and_then(|exe| folder(&exe));
+    mine.is_some() && process.exe().and_then(folder) == mine && process.cmd().iter().skip(1).any(|a| a == argument)
+}
+
 pub fn has_children(pid: u32) -> bool {
     Snapshot::new().refresh().iter().any(|p| p.parent == Some(pid))
 }
