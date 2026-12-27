@@ -34,6 +34,8 @@ pub struct Tab {
     pub term: Terminal,
     pub signals: Signals,
     pub status: Status,
+    /// Marked unread, to come back to; cleared when you next go to the tab.
+    pub unread: bool,
     pub agent: Option<&'static str>,
     pub conversation: Option<String>,
     pub cwd: Option<String>,
@@ -103,6 +105,7 @@ impl Tab {
             term,
             signals: Signals::default(),
             status: Status::Idle,
+            unread: saved.is_some_and(|s| s.unread),
             agent: None,
             conversation: None,
             cwd,
@@ -136,6 +139,21 @@ impl Tab {
         let set = self.term.title.as_deref().map(clean_title).filter(|t| !t.is_empty());
         let set = if self.agent.is_some() { set.map(|t| agent_title(&t, self.folder().as_deref())) } else { set };
         set.or_else(|| self.restored_title.clone()).unwrap_or_else(|| self.profile.name.clone())
+    }
+
+    /// Marked, or finished while you were in another tab.
+    pub fn is_unread(&self) -> bool {
+        self.unread || self.status == Status::Done
+    }
+
+    pub fn set_unread(&mut self, on: bool) {
+        self.unread = on;
+        if !on {
+            self.signals.last_seen = Some(Instant::now());
+            if self.status == Status::Done {
+                self.status = Status::Idle;
+            }
+        }
     }
 
     /// The folder's last component, for the second line.
@@ -246,6 +264,7 @@ impl Tab {
             agent: self.agent.map(String::from),
             conversation: self.conversation.clone(),
             chat: self.chat.is_some(),
+            unread: self.unread,
         }
     }
 
@@ -363,7 +382,7 @@ mod tests {
     fn resumes_a_conversation() {
         let saved = |agent: &str, id: &str| SavedTab {
             id: "t".into(), profile: "cmd".into(), name: None, title: None, cwd: None,
-            agent: Some(agent.into()), conversation: Some(id.into()), chat: false,
+            agent: Some(agent.into()), conversation: Some(id.into()), chat: false, unread: false,
         };
         assert_eq!(resume_line(&saved("codex", "0198-ab")).as_deref(), Some("codex resume 0198-ab"));
         assert_eq!(resume_line(&saved("claude", "x; rm -rf /")), None, "the id is typed into a shell");

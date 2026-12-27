@@ -26,6 +26,7 @@ pub enum Action {
     Select(usize),
     Close(usize),
     StartRename(usize),
+    ToggleUnread(usize),
     Move(usize, usize),
     /// A new tab with the same profile and folder.
     OpenHere(usize),
@@ -64,6 +65,14 @@ pub fn status_color(p: &Palette, status: Status) -> Option<Color32> {
         Status::Done => Some(p.ok.color()),
         Status::Idle => None,
     }
+}
+
+/// The label and color a tab shows: its status, or UNREAD when it's idle and you marked it.
+pub(super) fn mark(p: &Palette, tab: &Tab) -> (String, Option<Color32>) {
+    if tab.unread && tab.status == Status::Idle {
+        return ("UNREAD".into(), Some(p.ok.color()));
+    }
+    (tab.status.label().to_uppercase(), status_color(p, tab.status))
 }
 
 pub(super) fn label_font() -> FontId {
@@ -156,7 +165,7 @@ pub(super) fn draw_tab(ui: &mut Ui, shown: &Shown, i: usize, tab: &Tab, rect: Re
     }
     let left = rect.left() + 14.0;
     let dot = Pos2::new(left + 4.0, rect.top() + 17.5);
-    match status_color(p, tab.status).filter(|_| tab.agent.is_some() || tab.status != Status::Idle) {
+    match mark(p, tab).1 {
         Some(c) => painter.circle_filled(dot, 4.0, c),
         None => painter.circle_stroke(dot, 3.5, Stroke::new(1.2, p.fg3())),
     };
@@ -210,9 +219,9 @@ pub(super) fn draw_tab(ui: &mut Ui, shown: &Shown, i: usize, tab: &Tab, rect: Re
 /// Status, agent, lines it changed, folder, branch and cost.
 fn second_line(ui: &Ui, painter: &egui::Painter, tab: &Tab, at: Pos2, right: f32, p: &Palette) {
     let mut x = at.x;
-    if tab.agent.is_some() || tab.status != Status::Idle {
-        let label = tab.status.label().to_uppercase();
-        let color = status_color(p, tab.status).unwrap_or_else(|| p.fg3());
+    let (label, color) = mark(p, tab);
+    if tab.agent.is_some() || color.is_some() {
+        let color = color.unwrap_or_else(|| p.fg3());
         x = painter.text(Pos2::new(x, at.y), Align2::LEFT_TOP, label, label_font(), color).right() + 7.0;
         if let Some(agent) = tab.agent {
             x = painter.text(Pos2::new(x, at.y), Align2::LEFT_TOP, agent, meta_font(), p.fg2()).right() + 7.0;
@@ -255,6 +264,7 @@ fn tab_menu(ui: &mut Ui, shown: &Shown, i: usize, tab: &Tab, actions: &mut Vec<A
         }
     };
     item(ui, "Rename…", Action::StartRename(i));
+    item(ui, if tab.is_unread() { "Mark as read" } else { "Mark as unread" }, Action::ToggleUnread(i));
     item(ui, "New tab in this folder", Action::OpenHere(i));
     ui.separator();
     if i == shown.selected {

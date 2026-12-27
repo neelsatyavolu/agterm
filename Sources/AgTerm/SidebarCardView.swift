@@ -130,7 +130,7 @@ final class SidebarCardView: NSView {
         browserRect = nil
         guard let model else { return }
         drawBackground(model)
-        TabCardDrawing.dot(model.status, center: NSPoint(x: Self.padX + 4, y: Self.topY + 9), blinkOn: blinkOn)
+        TabCardDrawing.dot(model.status, unread: model.unread, center: NSPoint(x: Self.padX + 4, y: Self.topY + 9), blinkOn: blinkOn)
         var topicRight = rightEdge
         if hovering {
             TabCardDrawing.close(in: closeRect)
@@ -176,12 +176,12 @@ final class SidebarCardView: NSView {
 
     /// Status, then the agent and its model, or the program running in a plain shell.
     private static func detailLine(_ model: TabModel) -> Bool {
-        model.moving != nil || TabCardDrawing.statusLabel(model.status) != nil || model.agent != nil || model.program != nil
+        model.moving != nil || TabCardDrawing.statusLabel(model.status, unread: model.unread) != nil || model.agent != nil || model.program != nil
     }
 
     private func drawDetail(_ model: TabModel, y: CGFloat) {
         var x = Self.textX
-        if let label = TabCardDrawing.statusLabel(model.status) {
+        if let label = TabCardDrawing.statusLabel(model.status, unread: model.unread) {
             label.draw(at: NSPoint(x: x, y: y + 2))
             x += ceil(label.size().width) + 8
         }

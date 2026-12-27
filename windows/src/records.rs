@@ -444,7 +444,7 @@ mod tests {
         let mut meter = crate::usage::Meter::default();
         assert_eq!(meter.stored("agy", &path, "c1").unwrap().lines, Some((7, 2)));
         db.execute("UPDATE steps SET status = 3 WHERE idx = 3", []).unwrap();
-        std::fs::File::open(&path).unwrap().set_modified(UNIX_EPOCH).unwrap();
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(UNIX_EPOCH).unwrap();
         assert_eq!(meter.stored("agy", &path, "c1").unwrap().lines, Some((9, 3)), "the step that was still running");
     }
 

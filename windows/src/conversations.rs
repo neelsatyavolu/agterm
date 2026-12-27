@@ -275,7 +275,7 @@ mod tests {
         assert_eq!(find("pi", "/r", start + 60, "--continue").as_deref(), Some("p"));
         // One it was told to go on with, though a newer one changed and this one hasn't yet.
         write(".pi/agent/sessions/--r--/y_old-one.jsonl", r#"{"type":"session","id":"old-one","timestamp":"2026-12-22T09:00:10Z","cwd":"/r"}"#);
-        std::fs::File::open(home.path().join(".pi/agent/sessions/--r--/y_old-one.jsonl")).unwrap().set_modified(UNIX_EPOCH).unwrap();
+        std::fs::File::options().write(true).open(home.path().join(".pi/agent/sessions/--r--/y_old-one.jsonl")).unwrap().set_modified(UNIX_EPOCH).unwrap();
         let running = Running { argv: ["pi", "--session", "old-one"].map(String::from).into(), cwd: "/r".into(), start: start + 60, ..Running::default() };
         assert_eq!(Finder::default().find("pi", home.path(), &running, &HashSet::new()).unwrap().id, "old-one");
     }

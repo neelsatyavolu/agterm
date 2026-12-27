@@ -27,6 +27,7 @@ No administrator rights are needed. Settings and tabs are kept in `%APPDATA%\agt
   Ctrl+Shift+Tab switch, Ctrl+1…8 pick a tab and Ctrl+9 the last one. Double-click a tab to rename
   it (Enter keeps, Esc cancels, an empty name goes back to the title). Each tab shows its title,
   then the agent's status (WORKING, NEEDS YOU, DONE, IDLE), the agent, the folder and the git branch.
+  Ctrl+Shift+U (or right-click) marks a tab UNREAD to come back to; going to it takes the mark off.
 - **Terminal.** alacritty's terminal emulator with 10,000 lines of scrollback. Select with the mouse
   (double-click a word, triple-click a line); Ctrl+C copies when there is a selection and
   interrupts otherwise, Ctrl+Shift+C always copies, Ctrl+V and Ctrl+Shift+V paste, right-click copies

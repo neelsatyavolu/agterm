@@ -105,7 +105,7 @@ final class TabCardView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let model else { return }
         drawBackground(model)
-        TabCardDrawing.dot(model.status, center: NSPoint(x: Self.padX + 4, y: Self.line1Y + 8), blinkOn: blinkOn)
+        TabCardDrawing.dot(model.status, unread: model.unread, center: NSPoint(x: Self.padX + 4, y: Self.line1Y + 8), blinkOn: blinkOn)
 
         // Line 1: the topic gets the full width; the close button appears on hover.
         let topicRight = hovering ? closeRect.minX - Self.gap : rightEdge
@@ -116,7 +116,7 @@ final class TabCardView: NSView {
         // Line 2: status, folder, the diff right after the folder, then the branch if it fits.
         // The diff never truncates; the folder gives way first.
         var x = Self.textX
-        if let label = TabCardDrawing.statusLabel(model.status) {
+        if let label = TabCardDrawing.statusLabel(model.status, unread: model.unread) {
             label.draw(at: NSPoint(x: x, y: Self.line2Y + 1.5))
             x += ceil(label.size().width) + 8
         }

@@ -35,6 +35,7 @@ impl App {
             Command::CloseTab => self.ask_close(self.selected),
             Command::ReopenTab => self.reopen_tab(),
             Command::RenameTab => self.renaming = self.tabs.get(self.selected).map(|t| (self.selected, t.title())),
+            Command::ToggleUnread => self.toggle_unread(self.selected),
             Command::NextTab if n > 0 => self.selected = (self.selected + 1) % n,
             Command::PrevTab if n > 0 => self.selected = (self.selected + n - 1) % n,
             Command::SelectTab(i) => self.selected = if i == 8 { n.saturating_sub(1) } else { i.min(n.saturating_sub(1)) },
@@ -337,10 +338,27 @@ impl App {
         let Some(saved) = self.closed.pop() else { return };
         let Some(profile) = self.profiles.iter().find(|p| p.id == saved.profile).cloned() else { return };
         // A new id: the closed tab's shell and messages were the old one's.
-        let again = SavedTab { id: uuid::Uuid::new_v4().to_string(), ..saved };
+        let again = SavedTab { id: uuid::Uuid::new_v4().to_string(), unread: false, ..saved };
         if self.open_tab(profile, Some(&again)) {
             self.selected = self.tabs.len() - 1;
             self.tabs[self.selected].pending_command = resume_line(&again);
+        }
+    }
+
+    pub(crate) fn toggle_unread(&mut self, i: usize) {
+        if let Some(tab) = self.tabs.get_mut(i) {
+            tab.set_unread(!tab.is_unread());
+        }
+    }
+
+    /// Going to a tab reads it; the one agterm opens on keeps its mark.
+    pub(crate) fn note_visit(&mut self) {
+        let Some(tab) = self.tabs.get_mut(self.selected) else { return };
+        if self.visited.as_deref() == Some(&tab.id) {
+            return;
+        }
+        if self.visited.replace(tab.id.clone()).is_some() && tab.unread {
+            tab.set_unread(false);
         }
     }
 
@@ -458,6 +476,7 @@ impl App {
             item("New tab", "Ctrl+T", Command::NewTab),
             item("Close tab", "Ctrl+W", Command::CloseTab),
             item("Rename tab", "double-click", Command::RenameTab),
+            item(if self.tabs.get(self.selected).is_some_and(Tab::is_unread) { "Mark tab as read" } else { "Mark tab as unread" }, "Ctrl+Shift+U", Command::ToggleUnread),
             item("Split right", "Alt+Shift+=", Command::Split(Axis::Columns)),
             item("Split down", "Alt+Shift+-", Command::Split(Axis::Rows)),
             item("Find in this tab", "Ctrl+Shift+F", Command::Find),
@@ -502,5 +521,5 @@ impl App {
 }
 
 fn fresh(profile: &Profile, cwd: Option<String>) -> SavedTab {
-    SavedTab { id: uuid::Uuid::new_v4().to_string(), profile: profile.id.clone(), name: None, title: None, cwd, agent: None, conversation: None, chat: false }
+    SavedTab { id: uuid::Uuid::new_v4().to_string(), profile: profile.id.clone(), name: None, title: None, cwd, agent: None, conversation: None, chat: false, unread: false }
 }

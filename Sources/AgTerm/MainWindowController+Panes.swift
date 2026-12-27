@@ -162,6 +162,9 @@ extension MainWindowController {
             return focusedSession != nil
         case #selector(reopenClosedTab):
             return !closedTabs.isEmpty
+        case #selector(toggleUnread as () -> Void):
+            item.title = focusedSession?.isUnread == true ? "Mark Tab as Read" : "Mark Tab as Unread"
+            return focusedSession != nil
         case #selector(toggleChat):
             let chat = focusedSession.map { chats[$0.tabID] != nil } ?? false
             item.state = chat ? .on : .off
@@ -194,6 +197,7 @@ extension MainWindowController {
         model.program = s.agentName == nil && s.foregroundName != s.shellName ? s.foregroundName : nil
         model.logo = s.agentName.flatMap(AgentLogo.image(for:))
         model.pinned = s.pinned
+        model.unread = s.markedUnread
         model.browserTabs = PerchLink.shared.tabs[s.tabID] ?? 0
         return model
     }

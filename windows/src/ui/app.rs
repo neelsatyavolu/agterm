@@ -29,6 +29,8 @@ pub struct App {
     pub(crate) settings: Settings,
     pub(crate) services: Services,
     pub(crate) renaming: Option<(usize, String)>,
+    /// The tab you last went to (`note_visit`).
+    pub(crate) visited: Option<String>,
     pub(crate) settings_open: bool,
     pub(crate) settings_page: settings::Page,
     pub(crate) computers: std::cell::RefCell<super::computers::Computers>,
@@ -95,6 +97,7 @@ impl App {
             settings: state.settings.clone(),
             services,
             renaming: None,
+            visited: None,
             settings_open: false,
             command_bar: None,
             commit: None,
@@ -248,7 +251,7 @@ impl App {
     /// A tab like the agent's own, at the end of the strip; you stay where you are unless it asked for focus.
     fn open_for_agent(&mut self, like: &str, cwd: String, command: Option<String>, title: Option<String>, focus: bool) -> Result<String, String> {
         let profile = self.tabs.iter().find(|t| t.id == like).map(|t| t.profile.clone()).ok_or("Your tab just closed.")?;
-        let saved = persist::SavedTab { id: uuid::Uuid::new_v4().to_string(), profile: profile.id.clone(), name: title, title: None, cwd: Some(cwd), agent: None, conversation: None, chat: false };
+        let saved = persist::SavedTab { id: uuid::Uuid::new_v4().to_string(), profile: profile.id.clone(), name: title, title: None, cwd: Some(cwd), agent: None, conversation: None, chat: false, unread: false };
         if !self.open_tab(profile, Some(&saved)) {
             return Err(self.services.problems.last().cloned().unwrap_or_default());
         }
@@ -462,7 +465,14 @@ impl App {
 
     fn strip_action(&mut self, ctx: &egui::Context, action: tabbar::Action) {
         match action {
-            tabbar::Action::Select(i) => self.selected = i,
+            tabbar::Action::Select(i) => {
+                self.selected = i;
+                // Also when you're already in it: a click on a tab you just marked takes the mark off.
+                if let Some(tab) = self.tabs.get_mut(i).filter(|t| t.unread) {
+                    tab.set_unread(false);
+                }
+            }
+            tabbar::Action::ToggleUnread(i) => self.toggle_unread(i),
             tabbar::Action::Close(i) => self.ask_close(i),
             tabbar::Action::StartRename(i) => self.renaming = self.tabs.get(i).map(|t| (i, t.title())),
             tabbar::Action::Move(from, to) => self.move_tab(from, to),
@@ -572,6 +582,7 @@ impl eframe::App for App {
             self.refresh();
         }
         self.serve_requests();
+        self.note_visit();
         let mut actions = Vec::new();
         let update = self.services.updater.state();
         {

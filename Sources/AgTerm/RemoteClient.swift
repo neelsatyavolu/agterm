@@ -354,7 +354,7 @@ final class RemoteClient: ObservableObject {
         let prompt = s.status == .waiting ? PermissionPrompt.read(s.screenText().components(separatedBy: "\n")) : nil
         let row = RemoteTabRow(
             id: s.tabID, title: s.topic, provider: Self.provider(s.agentName), projectName: s.folder,
-            processing: s.status == .working, unread: s.status == .done, needsApproval: s.status == .waiting,
+            processing: s.status == .working, unread: s.isUnread, needsApproval: s.status == .waiting,
             lastActive: Self.iso.string(from: s.signals.lastOutput ?? Date()),
             status: s.status == .working ? "Running" : (s.status == .done ? "Done" : "Idle"),
             // The raw model id, as agmux sends it; the phone shortens it ("Opus 5.5").

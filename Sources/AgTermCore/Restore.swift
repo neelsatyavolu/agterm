@@ -60,9 +60,11 @@ public struct SavedTab: Codable, Equatable, Sendable {
     public var inCloud: Bool?
     /// Pinned to the top of the tab list.
     public var pinned: Bool?
+    /// Marked unread, to come back to.
+    public var unread: Bool?
 
     public init(cwd: String, scrollback: String, resume: String?, sessionID: String? = nil, tabID: String? = nil, name: String? = nil,
-                inCloud: Bool? = nil, pinned: Bool? = nil) {
+                inCloud: Bool? = nil, pinned: Bool? = nil, unread: Bool? = nil) {
         self.cwd = cwd
         self.scrollback = scrollback
         self.resume = resume
@@ -71,6 +73,7 @@ public struct SavedTab: Codable, Equatable, Sendable {
         self.name = name
         self.inCloud = inCloud
         self.pinned = pinned
+        self.unread = unread
     }
 }
 

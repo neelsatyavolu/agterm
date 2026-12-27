@@ -3,6 +3,8 @@
 ## 1.6.0 — 2026-12-23
 - Changed: Agents in agterm tabs get one MCP server, `agterm`, in place of `consult` and `agmux-memory`. It has a name of its own, so it no longer clashes with a consult or memory server you set up. Saved memory stays where it is. The tool names changed, so agents ask again for permissions you had saved for the old ones.
 - Added: Agents can open a tab with a shell, a dev server or another agent, read any tab's output, and wait for another agent to finish. They can only type into and close tabs they opened. They can also send you a notification, check usage, and run commands on your paired computers as a tool.
+- Added: Mark a tab unread to come back to it later: right-click it, or press ⌥⌘U (Ctrl+Shift+U on Windows). It shows UNREAD until you next go to it, and keeps the mark after agterm restarts.
+- Fixed: Pinned tabs stay pinned when agterm restarts.
 - Added: agterm for Windows updates itself. It checks once a day and installs when you click. 1.5.1 can't do this, so download agterm-windows.zip one more time.
 - Added: On Windows, tabs keep running when agterm quits or updates, and the next launch reconnects to them.
 - Added: On Windows, a Chat view (Ctrl+`) for Claude Code, Codex and Grok tabs, with steps, diffs, permission prompts and a message box that lists commands after `/` and files after `@`. It takes dropped files and pasted images, shows the context used and your plan's limits, and has a menu to switch model or effort.

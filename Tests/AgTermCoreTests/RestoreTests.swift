@@ -94,12 +94,14 @@ final class TabOrderTests: XCTestCase {
         XCTAssertEqual(TabOrder.pinnedFirst(["a", "b"]) { _ in false }, ["a", "b"])
     }
 
-    func testPinnedSurvivesSaveAndOldSavesAreUnpinned() throws {
-        let tab = SavedTab(cwd: "/tmp", scrollback: "", resume: nil, pinned: true)
+    func testPinnedAndUnreadSurviveSaveAndOldSavesHaveNeither() throws {
+        let tab = SavedTab(cwd: "/tmp", scrollback: "", resume: nil, pinned: true, unread: true)
         let back = try JSONDecoder().decode(SavedTab.self, from: JSONEncoder().encode(tab))
         XCTAssertEqual(back.pinned, true)
+        XCTAssertEqual(back.unread, true)
         let old = try JSONDecoder().decode(SavedTab.self, from: Data(#"{"cwd":"/tmp","scrollback":""}"#.utf8))
         XCTAssertNil(old.pinned)
+        XCTAssertNil(old.unread)
     }
 }
 

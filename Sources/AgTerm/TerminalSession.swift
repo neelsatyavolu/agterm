@@ -48,6 +48,19 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
     var pinned = false {
         didSet { if pinned != oldValue { onChange?() } }
     }
+    /// Marked unread, to come back to; cleared when you next go to the tab.
+    private(set) var markedUnread = false {
+        didSet { if markedUnread != oldValue { onChange?() } }
+    }
+    /// Marked, or finished while you were in another tab.
+    var isUnread: Bool { markedUnread || status == .done }
+
+    func setUnread(_ on: Bool) {
+        markedUnread = on
+        guard !on else { return }
+        signals.lastSeen = Date()
+        tick(now: Date())
+    }
     private(set) var signals = StatusSignals()
     /// The message being typed for you or another agent, and any waiting behind it (`AgentDelivery`).
     var delivery: Task<AgentDelivery.Outcome, Never>?
@@ -97,6 +110,8 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
     init(attaching info: SessionInfo, saved: SavedTab?) {
         tabID = saved?.tabID ?? UUID().uuidString
         name = saved?.name
+        pinned = saved?.pinned == true
+        markedUnread = saved?.unread == true
         // The shell's folder now; the helper's is where it started.
         cwd = ProcInfo.cwd(pid: info.pid) ?? info.cwd
         FolderIndex.shared.visit(cwd)
@@ -136,6 +151,8 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         self.view = view
         isCloud = true
         name = saved?.name
+        pinned = saved?.pinned == true
+        markedUnread = saved?.unread == true
         super.init()
         setUpView()
         pendingCommand = command
@@ -167,6 +184,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
             pendingCommand = saved.resume
             name = saved.name
             pinned = saved.pinned == true
+            markedUnread = saved.unread == true
         }
         if let command { pendingCommand = command }
     }
@@ -220,7 +238,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         pollProcess()
         return SavedTab(cwd: cwd, scrollback: Scrollback.capture(view.getTerminal()), resume: resumeCommand() ?? pendingCommand,
                         sessionID: signals.exited ? nil : view.link.sessionID, tabID: tabID, name: name,
-                        inCloud: isCloud ? true : nil, pinned: pinned ? true : nil)
+                        inCloud: isCloud ? true : nil, pinned: pinned ? true : nil, unread: markedUnread ? true : nil)
     }
 
     /// The command that brings back the agent in the foreground, with `prompt` as its first

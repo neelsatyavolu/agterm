@@ -2,7 +2,7 @@
 //! third for an agent's folder and what it did, and a bar over the terminal with its title and the buttons.
 
 use super::tab::Tab;
-use super::tabbar::{self, draw_tab, fit, label_font, meta_font, status_color, title_font, Action, Shown, Strip, HEIGHT};
+use super::tabbar::{self, draw_tab, fit, label_font, meta_font, title_font, Action, Shown, Strip, HEIGHT};
 use crate::model_name;
 use crate::wire::Status;
 use crate::theme::Palette;
@@ -72,8 +72,8 @@ fn title_bar(ui: &mut Ui, shown: &Shown, p: &Palette, actions: &mut Vec<Action>)
 /// An agent's two lines under its title: its status and model (or its question while it waits for
 /// an answer), then the folder and branch, with the lines it changed and its cost on the right.
 pub(super) fn agent_lines(ui: &Ui, painter: &egui::Painter, tab: &Tab, at: Pos2, right: f32, p: &Palette) {
-    let color = status_color(p, tab.status).unwrap_or_else(|| p.fg3());
-    let status = painter.text(at, Align2::LEFT_TOP, tab.status.label().to_uppercase(), label_font(), color);
+    let (label, color) = tabbar::mark(p, tab);
+    let status = painter.text(at, Align2::LEFT_TOP, label, label_font(), color.unwrap_or_else(|| p.fg3()));
     let x = status.right() + 7.0;
     let usage = tab.facts.usage.as_ref();
     let model = usage.and_then(|u| model_name::short(u.model.as_deref()?));

@@ -18,6 +18,8 @@ pub enum Command {
     /// Another agent, by id, carries on this tab's conversation in a new tab.
     HandOff(&'static str),
     RenameTab,
+    /// Marks this tab to come back to, or takes the mark off.
+    ToggleUnread,
     MoveTab(isize),
     Split(Axis),
     Unsplit,
@@ -102,6 +104,7 @@ pub fn shortcut(key: Key, m: Modifiers) -> Option<Command> {
         Key::Backtick => Some(Command::Chat),
         Key::E if m.shift => Some(Command::Changes),
         Key::F if m.shift => Some(Command::Find),
+        Key::U if m.shift => Some(Command::ToggleUnread),
         // Not Ctrl+K, which deletes to the end of the line in bash and zsh.
         Key::N if m.shift => Some(Command::NewWorktree),
         Key::K if m.shift => Some(Command::WriteCommand),

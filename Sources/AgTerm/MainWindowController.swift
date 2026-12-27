@@ -13,6 +13,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     let container = PaneHostView()
     /// Panes showing Chat instead of their terminal, by tab ID (MainWindowController+Chat).
     var chats: [String: ChatPaneView] = [:]
+    /// The tab you last went to, and whether tabs are still coming back at launch (`noteVisit`).
+    private var visitedTab: String?
+    private var restoringTabs = false
     /// What a new, empty pane shows until you choose a tab for it (Split Right / Split Down).
     let panePicker = PanePickerView()
     /// Paints the margins around the terminal; the terminal paints its own area, so a
@@ -61,7 +64,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         configure(window)
         observeFocus()
         applyAppearance()
+        restoringTabs = true
         restoreTabs()
+        restoringTabs = false
         startTimers()
         startCloudReturn()
         configureCommandBar()
@@ -694,6 +699,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         let entries: [(String, Selector)?] = [
             ("Rename Tab…", #selector(renameTabFromMenu(_:))),
             session.pinned ? ("Unpin Tab", #selector(togglePinFromMenu(_:))) : ("Pin Tab", #selector(togglePinFromMenu(_:))),
+            (session.isUnread ? "Mark as Read" : "Mark as Unread", #selector(toggleUnreadFromMenu(_:))),
             nil,
             ("New Tab in This Folder", #selector(newTabInFolderFromMenu(_:))),
         ] + split + [
@@ -752,6 +758,26 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     @objc private func togglePinFromMenu(_ sender: NSMenuItem) {
         guard let session = sender.representedObject as? TerminalSession else { return }
         setPinned(session, !session.pinned)
+    }
+
+    /// ⌥⌘U: the tab you're in stays marked until you leave it and come back.
+    @objc func toggleUnread() { focusedSession.map(toggleUnread) }
+
+    @objc private func toggleUnreadFromMenu(_ sender: NSMenuItem) {
+        (sender.representedObject as? TerminalSession).map(toggleUnread)
+    }
+
+    private func toggleUnread(_ session: TerminalSession) {
+        session.setUnread(!session.isUnread)
+        saveWorkspace()
+    }
+
+    /// Going to a tab reads it. Bringing the tabs back at launch selects each in turn, which doesn't count.
+    private func noteVisit() {
+        let session = focusedSession
+        guard session?.tabID != visitedTab else { return }
+        visitedTab = session?.tabID
+        if !restoringTabs, let session, session.markedUnread { session.setUnread(false) }
     }
 
     /// Pins `session`'s tab to the top of the list, or puts it back below the pinned ones.
@@ -820,7 +846,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         guard !savedForQuit else { return }
         let tabs = sessions.map { session in
             let tab = session.snapshot()
-            return endingSessions ? SavedTab(cwd: tab.cwd, scrollback: tab.scrollback, resume: tab.resume, tabID: tab.tabID, name: tab.name, pinned: tab.pinned) : tab
+            return endingSessions ? SavedTab(cwd: tab.cwd, scrollback: tab.scrollback, resume: tab.resume, tabID: tab.tabID, name: tab.name,
+                                              pinned: tab.pinned, unread: tab.unread) : tab
         }
         let focused = focusedSession.flatMap { sessions.firstIndex(of: $0) } ?? 0
         WorkspaceStore.save(SavedWorkspace(selected: focused, tabs: tabs, savedAt: Date(),
@@ -925,6 +952,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         }
         container.show(group.layout, views: views, focused: group.focused)
         container.layoutSubtreeIfNeeded()
+        noteVisit()
     }
 
     /// Closes `panes` (one tab's), asking first about any still running a program.
@@ -1127,7 +1155,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
 
     // MARK: TabBarDelegate
 
-    func tabBar(_ bar: NSView, didSelect index: Int) { selectCard(index) }
+    func tabBar(_ bar: NSView, didSelect index: Int) {
+        // Also when you're already in it: a click on a tab you just marked takes the mark off.
+        if sessions.indices.contains(index), sessions[index].markedUnread { sessions[index].setUnread(false) }
+        selectCard(index)
+    }
     func tabBar(_ bar: NSView, didClose index: Int) {
         if sessions.indices.contains(index) { confirmClose([sessions[index]]) }
     }

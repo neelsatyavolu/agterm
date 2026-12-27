@@ -33,6 +33,9 @@ extension SelfTest {
             let keptID = kept.view.link.sessionID, keptPid = kept.view.link.shellPid, keptTab = kept.tabID
             let killedID = killed.view.link.sessionID, killedPid = killed.view.link.shellPid
 
+            // One in the background, one you're in.
+            [kept, killed].forEach { $0.setUnread(true) }
+            controller.setPinned(controller.sessions[0], true)
             // ⌘Q, minus the process exit.
             controller.quit(endingSessions: false)
             controller.window?.delegate = nil
@@ -52,6 +55,10 @@ extension SelfTest {
                     let reattached = next.sessions.first { $0.view.link.sessionID == keptID }
                     let samePid = reattached.map { $0.view.link.shellPid == keptPid && $0.tabID == keptTab } ?? false
                     report("same shell after reattach", samePid && reattached.map { screenLine($0, containing: "PERSIST-\(keptPid)") != nil } == true)
+
+                    report("unread marks come back", reattached?.markedUnread == true && next.sessions.filter(\.markedUnread).count == 2)
+
+                    report("pin comes back", next.sessions.first?.pinned == true && next.sessions.filter(\.pinned).count == 1)
 
                     // Saved tabs in their order, the dead one replaced, the stray one last, selection kept.
                     let ordered = ids.count == before.count + 1 && Array(ids.prefix(before.count - 1)) == Array(before.prefix(before.count - 1))

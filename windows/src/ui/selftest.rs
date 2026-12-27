@@ -169,7 +169,13 @@ fn scenes() -> VecDeque<Scene> {
             app.run(ctx, Command::CloseTab);
             for _ in 0..7 { app.run(ctx, Command::NewTab); }
         }),
+        ("unread-top-paper", |app, _| { let n = app.tabs.len(); app.toggle_unread(n - 2); app.toggle_unread(n - 1); }),
+        ("unread-left-ink", |app, _| { app.settings.theme = ThemeId::Ink; app.settings.tabs_on_left = true; }),
+        // Left and come back to: read. The one never gone to keeps its mark.
+        ("unread-away-ink", |app, _| app.selected -= 2),
+        ("unread-back-ink", |app, _| app.selected += 2),
         ("reopened-ink", |app, ctx| {
+            app.settings.tabs_on_left = false;
             app.settings.theme = ThemeId::Ink;
             app.run(ctx, Command::ReopenTab);
             app.services.problems.push("This is how a problem shows: couldn't start Ubuntu: the distro is being updated".into());
