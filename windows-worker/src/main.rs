@@ -27,7 +27,7 @@ fn main() {
     let dir = config::dir();
     let result = match args.first().map(String::as_str) {
         None | Some("setup") => setup(),
-        Some("serve") => server::run(),
+        Some("serve") => server::run(None),
         Some("pair") => config::load_or_create(&dir).map(|c| println!("{}", config::code(&config::pairing(&c)))).map_err(|e| e.to_string()),
         Some("new-code") => config::new_code(&dir).map(|c| println!("{}", config::code(&config::pairing(&c)))).map_err(|e| e.to_string()),
         Some("uninstall") => uninstall(),

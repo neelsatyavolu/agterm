@@ -3,16 +3,24 @@
 //! as the Mac's own decoder does for tags from newer versions.
 
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 
+const HELLO: u8 = 1;
+const ATTACH: u8 = 5;
+const ATTACHED: u8 = 6;
 const OUTPUT: u8 = 8;
 const EXITED: u8 = 9;
+const KILL: u8 = 10;
 const ERROR: u8 = 12;
 const INPUT: u8 = 13;
+const RESIZE: u8 = 14;
 const AUTH: u8 = 15;
 const EXEC: u8 = 18;
 const STDERR: u8 = 19;
+const CALL: u8 = 21;
+const REPLY: u8 = 22;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Message {
@@ -24,6 +32,21 @@ pub enum Message {
     Stderr(Vec<u8>),
     Exited(i32),
     Error(String),
+    /// A client that wants this computer's tabs, and the answer: `{version, build}`.
+    Hello(Value),
+    /// Show the tab with this id on this connection.
+    Attach(String),
+    /// The tab being shown: `{id, pid, cwd, startedAt, attached}`.
+    Attached(Value),
+    /// (Sent only) the attached tab's shell ended on its own.
+    Ended(String),
+    /// End the attached tab's shell.
+    Kill,
+    /// The size of the client's view, or (to the client) the size another window gave the tab.
+    Resize(Value),
+    /// A question about the tabs, `{id, method, params}`, and its answer, `{id, result}` or `{id, error}`.
+    Call(Value),
+    Reply(Value),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -60,6 +83,14 @@ pub fn encode(message: &Message) -> Vec<u8> {
             (EXITED, serde_json::to_vec(&Exited { id: String::new(), status: *status }).expect("exit as JSON"))
         }
         Message::Error(text) => (ERROR, text.as_bytes().to_vec()),
+        Message::Hello(v) => (HELLO, v.to_string().into_bytes()),
+        Message::Attach(id) => (ATTACH, json!({ "id": id }).to_string().into_bytes()),
+        Message::Attached(v) => (ATTACHED, v.to_string().into_bytes()),
+        Message::Ended(id) => (EXITED, serde_json::to_vec(&Exited { id: id.clone(), status: 0 }).expect("exit as JSON")),
+        Message::Kill => (KILL, json!({"id": "", "signal": 1}).to_string().into_bytes()),
+        Message::Resize(v) => (RESIZE, v.to_string().into_bytes()),
+        Message::Call(v) => (CALL, v.to_string().into_bytes()),
+        Message::Reply(v) => (REPLY, v.to_string().into_bytes()),
     };
     let mut frame = Vec::with_capacity(5 + payload.len());
     frame.extend_from_slice(&((payload.len() + 1) as u32).to_be_bytes());
@@ -108,6 +139,7 @@ impl Decoder {
 
 fn message(tag: u8, payload: Vec<u8>) -> Result<Option<Message>, FrameError> {
     let text = |p: Vec<u8>| String::from_utf8_lossy(&p).into_owned();
+    let object = |p: Vec<u8>| serde_json::from_slice::<Value>(&p).map_err(|_| FrameError::BadPayload);
     Ok(Some(match tag {
         INPUT => Message::Input(payload),
         AUTH => Message::Auth(text(payload)),
@@ -119,6 +151,13 @@ fn message(tag: u8, payload: Vec<u8>) -> Result<Option<Message>, FrameError> {
             Message::Exited(exited.status)
         }
         ERROR => Message::Error(text(payload)),
+        HELLO => Message::Hello(object(payload)?),
+        ATTACH => Message::Attach(object(payload)?["id"].as_str().ok_or(FrameError::BadPayload)?.into()),
+        ATTACHED => Message::Attached(object(payload)?),
+        KILL => Message::Kill,
+        RESIZE => Message::Resize(object(payload)?),
+        CALL => Message::Call(object(payload)?),
+        REPLY => Message::Reply(object(payload)?),
         _ => return Ok(None),
     }))
 }
@@ -138,6 +177,13 @@ mod tests {
             Message::Stderr(b"err".to_vec()),
             Message::Exited(-3),
             Message::Error("unauthorized".into()),
+            Message::Hello(json!({"version": 1, "build": "x"})),
+            Message::Attach("a-b".into()),
+            Message::Attached(json!({"id": "a-b", "pid": 3})),
+            Message::Kill,
+            Message::Resize(json!({"cols": 80, "rows": 24})),
+            Message::Call(json!({"id": 1, "method": "tabs.list"})),
+            Message::Reply(json!({"id": 1, "result": []})),
         ];
         let mut decoder = Decoder::default();
         for m in &all {

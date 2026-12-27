@@ -26,7 +26,7 @@ fn start_worker() -> Worker {
     let config = config::load_or_create(dir.path()).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let server = Arc::new(Server { dir: dir.path().to_path_buf(), exe: PathBuf::from(env!("CARGO_BIN_EXE_agterm-worker")) });
+    let server = Arc::new(Server { dir: dir.path().to_path_buf(), exe: PathBuf::from(env!("CARGO_BIN_EXE_agterm-worker")), tabs: None });
     thread::spawn(move || server::serve(listener, server));
     Worker { port, secret: config.secret, _dir: dir }
 }

@@ -47,6 +47,8 @@ final class HelperLink: PtyLink {
     private var writer: PtyWriter?
     /// Main queue: ended, detached, or the exit was delivered.
     private var closed = false
+    /// Another window gave the tab its size; typing here takes it back.
+    private var sizeTaken = false
 
     // Shared with the read queue, under `lock`.
     private let lock = NSLock()
@@ -84,6 +86,7 @@ final class HelperLink: PtyLink {
     func write(_ bytes: ArraySlice<UInt8>) {
         guard !closed, !bytes.isEmpty else { return }
         if let writer { return writer.write(bytes) }
+        if sizeTaken { resendSize() }
         try? currentConnection.send(.input(Data(bytes)))
     }
 
@@ -100,6 +103,14 @@ final class HelperLink: PtyLink {
         }
         var size = size
         _ = PseudoTerminalHelpers.setWinSize(masterPtyDescriptor: ptyFd, windowSize: &size)
+    }
+
+    private func resendSize() {
+        sizeTaken = false
+        lock.lock()
+        let window = self.window
+        lock.unlock()
+        if let window { try? currentConnection.send(.resize(window)) }
     }
 
     /// Asks a cloud machine what the shell has in the foreground; the answer comes to
@@ -140,6 +151,8 @@ final class HelperLink: PtyLink {
             case .output(let bytes): self?.enqueue(bytes)
             case .replay(let bytes) where showReplay: self?.enqueue(bytes)
             case .exited(let id, let status) where id == self?.id: self?.finish(status)
+            case .resize:
+                DispatchQueue.main.async { [weak self] in self?.sizeTaken = true }
             case .foreground(let info):
                 DispatchQueue.main.async { [weak self] in
                     guard let self, !self.closed else { return }

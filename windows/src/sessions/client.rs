@@ -1,6 +1,6 @@
 //! The window's side: finds or starts the helper, and follows one tab's shell.
 
-use super::{connect, read_frame, server::Server, write_frame, Reply, Request, Shell, Size, EXITED, INPUT, OUTPUT, RESIZE};
+use super::{connect, read_frame, server::Server, write_frame, Reply, Request, Shell, Size, EXITED, SIZE, INPUT, OUTPUT, RESIZE};
 use crate::paths;
 use std::sync::mpsc::{channel, sync_channel, Receiver, RecvError, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -68,6 +68,8 @@ pub fn running() -> Vec<String> {
 /// What the terminal gets from its shell.
 pub enum FromShell {
     Output(Vec<u8>),
+    /// The size the shell has now.
+    Size(Size),
     Exited,
 }
 
@@ -152,6 +154,11 @@ fn follow(mut output: std::io::BufReader<interprocess::local_socket::Stream>, he
         match read_frame(&mut output) {
             Ok((OUTPUT, bytes)) => {
                 if to.send(FromShell::Output(bytes)).is_err() {
+                    return;
+                }
+            }
+            Ok((SIZE, size)) => {
+                if serde_json::from_slice(&size).is_ok_and(|size| to.send(FromShell::Size(size)).is_err()) {
                     return;
                 }
             }

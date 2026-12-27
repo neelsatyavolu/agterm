@@ -36,6 +36,10 @@ final class AgentTerminalView: TerminalView, TerminalViewDelegate {
         terminalDelegate = self
     }
 
+    /// The shell is on another computer (a PC's tab): that end answers what programs ask their
+    /// terminal, and they can't read this Mac's clipboard.
+    var isRemoteView = false
+
     /// Shows `link`'s shell. Call in the main-queue turn that made the link, before its output arrives.
     func attach(_ link: PtyLink) {
         self.link = link
@@ -104,6 +108,7 @@ final class AgentTerminalView: TerminalView, TerminalViewDelegate {
             heldInput?.append(contentsOf: data)
             return
         }
+        if isRemoteView, StatusRules.isReply(Array(data)) { return }
         onInput?(Array(data))
         noteReturn(data)
         link?.write(data)
@@ -139,7 +144,7 @@ final class AgentTerminalView: TerminalView, TerminalViewDelegate {
     }
 
     func clipboardRead(source: TerminalView) -> Data? {
-        NSPasteboard.general.string(forType: .string)?.data(using: .utf8)
+        isRemoteView ? nil : NSPasteboard.general.string(forType: .string)?.data(using: .utf8)
     }
 
     // MARK: Smooth wheel scrolling

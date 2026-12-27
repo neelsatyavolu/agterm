@@ -5,7 +5,7 @@ extension MainWindowController {
     /// focused tab; pick one to scroll to it. Pressing it again closes it.
     @objc func toggleSessionTimeline() {
         guard !sessionTimeline.isOpen else { return sessionTimeline.close() }
-        guard let session = focusedSession, let window else { return }
+        guard viewed == nil, let session = focusedSession, let window else { return }
         sessionTimeline.open(session, in: window)
     }
 

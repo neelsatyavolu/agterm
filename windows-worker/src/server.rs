@@ -6,16 +6,18 @@ use crate::{
     config, crypto,
     exec::{self, Event, Failure, Running},
     patient::Patient,
+    tabs::{self, Attached, Tabs},
     wire::{self, Decoder, Message},
 };
+use serde_json::{json, Value};
 use openssl::ssl::{Ssl, SslContext, SslMethod, SslStream, SslVerifyMode, SslVersion};
 use std::{
     error::Error,
     io::{self, Read, Write},
-    net::{TcpListener, TcpStream},
+    net::{Shutdown, TcpListener, TcpStream},
     path::PathBuf,
     sync::{
-        mpsc::{sync_channel, TryRecvError},
+        mpsc::{channel, sync_channel, RecvTimeoutError, Sender, SyncSender},
         Arc,
     },
     thread,
@@ -23,8 +25,6 @@ use std::{
 };
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long a read waits before the connection's thread sends what the command has written.
-const POLL: Duration = Duration::from_millis(10);
 pub const CIPHERS: &str = "PSK-AES128-GCM-SHA256:@SECLEVEL=0";
 
 pub struct Server {
@@ -32,18 +32,22 @@ pub struct Server {
     pub dir: PathBuf,
     /// This program, for built-ins.
     pub exe: PathBuf,
+    /// The tabs a Mac may show, if this program has any.
+    pub tabs: Option<Arc<dyn Tabs>>,
 }
 
 /// Listens on IPv6 and IPv4 at the configured port; runs until killed.
-pub fn run() -> Result<(), String> {
+pub fn run(tabs: Option<Arc<dyn Tabs>>) -> Result<(), String> {
     let dir = config::dir();
     let config = config::load_or_create(&dir).map_err(|e| e.to_string())?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let server = Arc::new(Server { dir, exe });
+    let server = Arc::new(Server { dir, exe, tabs });
     // On macOS and Linux `[::]` takes IPv4 too and the second bind fails, which is fine.
-    let listeners: Vec<TcpListener> = [format!("[::]:{}", config.port), format!("0.0.0.0:{}", config.port)]
+    // Tests listen on this computer only, so Windows doesn't ask about its firewall.
+    let hosts: &[&str] = if std::env::var_os("AGTERM_WORKER_LOOPBACK").is_some() { &["127.0.0.1"] } else { &["[::]", "0.0.0.0"] };
+    let listeners: Vec<TcpListener> = hosts
         .iter()
-        .filter_map(|addr| TcpListener::bind(addr).ok())
+        .filter_map(|host| TcpListener::bind(format!("{host}:{}", config.port)).ok())
         .collect();
     if listeners.is_empty() {
         return Err(format!("port {} is in use; is agterm-worker already running?", config.port));
@@ -105,14 +109,51 @@ fn handle(tcp: TcpStream, server: &Server) -> Result<(), Box<dyn Error>> {
     let context = context(&config.secret)?;
     let ssl = Ssl::new(&context)?;
     let stream = ssl.accept(Patient(tcp)).map_err(|e| format!("handshake failed (wrong pairing code?): {e}"))?;
-    stream.get_ref().0.set_read_timeout(Some(POLL))?;
-    Connection { stream, token: crypto::token(&config.secret), exe: server.exe.clone() }.run()
+    stream.get_ref().0.set_read_timeout(None)?;
+    Connection { stream, token: crypto::token(&config.secret), exe: server.exe.clone(), tabs: server.tabs.clone() }.run()
+}
+
+/// Says when the socket has something to read, without taking it, so an idle connection costs
+/// nothing. After each `Readable` it waits for `again`.
+struct Watch {
+    socket: TcpStream,
+    again: Sender<()>,
+}
+
+impl Watch {
+    fn start(socket: TcpStream, events: SyncSender<Event>) -> io::Result<Watch> {
+        let (again, told) = channel();
+        let watched = socket.try_clone()?;
+        thread::spawn(move || loop {
+            let more = match watched.peek(&mut [0]) {
+                Ok(n) => n > 0,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => false,
+            };
+            if events.send(Event::Readable).is_err() || !more || told.recv().is_err() {
+                return;
+            }
+        });
+        Ok(Watch { socket, again })
+    }
+
+    fn again(&self) {
+        let _ = self.again.send(());
+    }
+}
+
+impl Drop for Watch {
+    /// Ends its thread, which may be waiting on the socket.
+    fn drop(&mut self) {
+        let _ = self.socket.shutdown(Shutdown::Both);
+    }
 }
 
 struct Connection {
     stream: SslStream<Patient<TcpStream>>,
     token: String,
     exe: PathBuf,
+    tabs: Option<Arc<dyn Tabs>>,
 }
 
 impl Connection {
@@ -121,29 +162,33 @@ impl Connection {
         let mut decoder = Decoder::default();
         let mut authed = false;
         let (events_tx, events) = sync_channel::<Event>(16);
+        let watch = Watch::start(self.stream.get_ref().0.try_clone()?, events_tx.clone())?;
         let mut running: Option<Running> = None;
-        let mut buf = vec![0u8; 64 * 1024];
+        let mut shown: Option<Box<dyn Attached>> = None;
         loop {
-            loop {
-                match events.try_recv() {
-                    Ok(Event::Message(message)) => self.send(&message)?,
-                    Ok(Event::Exit(status)) => {
-                        self.send(&Message::Exited(status))?;
-                        let _ = self.stream.shutdown();
-                        return Ok(());
-                    }
-                    Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+            // Asleep until there is something to pass on, either way.
+            let event = if authed {
+                events.recv().map_err(|_| RecvTimeoutError::Disconnected)
+            } else {
+                events.recv_timeout(AUTH_TIMEOUT.saturating_sub(started.elapsed()))
+            };
+            match event {
+                Ok(Event::Message(message)) => {
+                    self.send(&message)?;
+                    continue;
                 }
-            }
-            if !authed && started.elapsed() > AUTH_TIMEOUT {
-                return self.refuse();
-            }
-            match self.stream.read(&mut buf) {
-                Ok(0) => return Ok(()), // the Mac hung up; dropping `running` stops the command
-                Ok(n) => decoder.push(&buf[..n]),
-                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(e.into()),
+                Ok(Event::Exit(status)) => {
+                    self.send(&Message::Exited(status))?;
+                    let _ = self.stream.shutdown();
+                    return Ok(());
+                }
+                Ok(Event::Readable) => {
+                    if !self.read_into(&mut decoder)? {
+                        return Ok(()); // the Mac hung up; dropping `running` stops the command
+                    }
+                    watch.again();
+                }
+                Err(_) => return self.refuse(),
             }
             while let Some(message) = decoder.next_message()? {
                 match message {
@@ -171,6 +216,35 @@ impl Connection {
                     Message::Input(bytes) => {
                         if let Some(running) = &running {
                             running.input(bytes);
+                        } else if let Some(shown) = &shown {
+                            shown.input(bytes);
+                        }
+                    }
+                    Message::Hello(_) => {
+                        if let Some(tabs) = &self.tabs {
+                            self.send(&Message::Hello(json!({"version": tabs::PROTOCOL, "build": tabs.build()})))?;
+                        }
+                    }
+                    Message::Call(call) => self.answer(call, events_tx.clone()),
+                    Message::Attach(id) if running.is_none() && shown.is_none() => {
+                        let Some(tabs) = self.tabs.clone() else { continue };
+                        // Its output waits in `events` until the details have gone out.
+                        match tabs.attach(&id, events_tx.clone()) {
+                            Ok((info, tab)) => {
+                                self.send(&Message::Attached(info))?;
+                                shown = Some(tab);
+                            }
+                            Err(why) => self.send(&Message::Error(why))?,
+                        }
+                    }
+                    Message::Resize(size) => {
+                        if let Some(shown) = &shown {
+                            shown.resize(&size);
+                        }
+                    }
+                    Message::Kill => {
+                        if let Some(shown) = &shown {
+                            shown.end();
                         }
                     }
                     _ => {}
@@ -179,9 +253,40 @@ impl Connection {
         }
     }
 
-    fn start(&self, argv: &[String], events: std::sync::mpsc::SyncSender<Event>) -> Result<Running, Failure> {
+    fn start(&self, argv: &[String], events: SyncSender<Event>) -> Result<Running, Failure> {
         let cmd = exec::command(argv, &self.exe)?;
         Running::start(cmd, events).map_err(|e| Failure::Refused(format!("exec failed: {e}")))
+    }
+
+    /// Everything that has arrived; false once the Mac has hung up. The socket doesn't block only
+    /// in here, while `Watch` is waiting to be told to look again.
+    fn read_into(&mut self, decoder: &mut Decoder) -> Result<bool, Box<dyn Error>> {
+        self.stream.get_ref().0.set_nonblocking(true)?;
+        let mut buf = [0u8; 16 * 1024];
+        let open = loop {
+            match self.stream.read(&mut buf) {
+                Ok(0) => break false,
+                Ok(n) => decoder.push(&buf[..n]),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break true,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e.into()),
+            }
+        };
+        self.stream.get_ref().0.set_nonblocking(false)?;
+        Ok(open)
+    }
+
+    /// On its own thread: opening a tab waits for agterm's window.
+    fn answer(&self, call: Value, events: SyncSender<Event>) {
+        let Some(tabs) = self.tabs.clone() else { return };
+        thread::spawn(move || {
+            let params = call["params"].as_object().cloned().unwrap_or_default();
+            let reply = match tabs.call(call["method"].as_str().unwrap_or(""), &params) {
+                Ok(result) => json!({"id": call["id"], "result": result}),
+                Err(error) => json!({"id": call["id"], "error": error}),
+            };
+            let _ = events.send(Event::Message(Message::Reply(reply)));
+        });
     }
 
     fn send(&mut self, message: &Message) -> io::Result<()> {

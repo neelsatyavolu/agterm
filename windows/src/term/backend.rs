@@ -69,7 +69,15 @@ pub enum Happening {
     Bell,
 }
 
+/// The size this window wants a tab to have, and the one another window (a paired Mac) gave it.
+#[derive(Default)]
+struct Fit {
+    own: Size,
+    taken: Option<Size>,
+}
+
 pub struct Terminal {
+    fit: Arc<Mutex<Fit>>,
     pub term: Arc<FairMutex<Term<Proxy>>>,
     link: Link,
     events: Receiver<Event>,
@@ -107,8 +115,10 @@ impl Terminal {
         let shown = term.clone();
         let program = Arc::new(Mutex::new(ProgramStatus::default()));
         let said = program.clone();
-        std::thread::spawn(move || show_output(&shown, &proxy, &from_shell, &said));
-        Ok(Terminal { term, pid: link.pid, resumed: link.existing, link, events: rx, title: None, program, exited: false, seen, last_output: None, last_input: Arc::default(), held: Arc::default(), last_resize: None, cols, lines, cell })
+        let fit = Arc::new(Mutex::new(Fit { own: link.size.clone(), taken: None }));
+        let fitted = fit.clone();
+        std::thread::spawn(move || show_output(&shown, &proxy, &from_shell, &said, &fitted));
+        Ok(Terminal { fit, term, pid: link.pid, resumed: link.existing, link, events: rx, title: None, program, exited: false, seen, last_output: None, last_input: Arc::default(), held: Arc::default(), last_resize: None, cols, lines, cell })
     }
 
     /// Writes bytes to the program, as if typed.
@@ -164,6 +174,7 @@ impl Terminal {
             term.selection = None;
         }
         *self.last_input.lock().unwrap() = Some(Instant::now());
+        self.take_back();
         let mut held = self.held.lock().unwrap();
         match held.as_mut() {
             Some(waiting) => waiting.extend(bytes),
@@ -193,6 +204,14 @@ impl Terminal {
         out
     }
 
+    /// You're typing here: the tab gets this window's size again.
+    fn take_back(&self) {
+        let fit = self.fit.lock().unwrap();
+        if fit.taken.is_some() {
+            self.link.resize(fit.own.clone());
+        }
+    }
+
     /// Fits the grid to `cols` × `lines` cells of `cell` pixels.
     pub fn resize(&mut self, cols: usize, lines: usize, cell: (u16, u16)) -> bool {
         let (cols, lines) = (cols.max(2), lines.max(1));
@@ -203,7 +222,13 @@ impl Terminal {
         self.lines = lines;
         self.cell = cell;
         self.last_resize = Some(Instant::now());
-        self.link.resize(Size { cols: cols as u16, lines: lines as u16, width: cell.0, height: cell.1 });
+        let mut fit = self.fit.lock().unwrap();
+        fit.own = Size { cols: cols as u16, lines: lines as u16, width: cell.0, height: cell.1 };
+        // Shown at another computer's size until you type here.
+        if fit.taken.is_some() {
+            return true;
+        }
+        self.link.resize(fit.own.clone());
         self.term.lock().resize(TermSize::new(cols, lines));
         true
     }
@@ -315,7 +340,7 @@ fn live_screen(term: &Term<Proxy>) -> crate::draft::Screen {
 }
 
 /// Draws the shell's output into the terminal until it ends.
-fn show_output(term: &FairMutex<Term<Proxy>>, proxy: &Proxy, from_shell: &Receiver<FromShell>, program: &Mutex<ProgramStatus>) {
+fn show_output(term: &FairMutex<Term<Proxy>>, proxy: &Proxy, from_shell: &Receiver<FromShell>, program: &Mutex<ProgramStatus>, fit: &Mutex<Fit>) {
     let mut reports = Scanner::default();
     let mut parser: Processor<StdSyncHandler> = Processor::new();
     loop {
@@ -330,6 +355,15 @@ fn show_output(term: &FairMutex<Term<Proxy>>, proxy: &Proxy, from_shell: &Receiv
                         program.lock().unwrap().apply(body, Instant::now());
                     }
                 });
+            }
+            Ok(Some(FromShell::Size(size))) => {
+                let mut fit = fit.lock().unwrap();
+                let mine = (size.cols, size.lines) == (fit.own.cols, fit.own.lines);
+                if mine && fit.taken.is_none() {
+                    continue;
+                }
+                term.lock().resize(TermSize::new(size.cols as usize, size.lines as usize));
+                fit.taken = (!mine).then_some(size);
             }
             Ok(None) => parser.stop_sync(&mut *term.lock()),
             Ok(Some(FromShell::Exited)) | Err(_) => return proxy.send_event(Event::Exit),

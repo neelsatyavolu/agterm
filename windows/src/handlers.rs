@@ -49,6 +49,9 @@ impl Handlers {
         if let Some(answer) = self.serve_tabs(method, p) {
             return answer;
         }
+        if let Some(answer) = crate::mac_view::serve(&self.hub, method, p) {
+            return answer;
+        }
         let s = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("");
         match method {
             "team.status" => Ok(json!({"teamSessions": self.team.as_ref().is_some_and(|t| t.live().is_some())})),

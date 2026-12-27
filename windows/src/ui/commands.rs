@@ -214,6 +214,14 @@ impl App {
         }
         self.worktree_sheet(ctx);
         self.closing_sheet(ctx);
+        if self.sign_in {
+            // The self-test shows it signed out, whatever this computer is.
+            let state = if self.selftest.is_some() { crate::teams::account::State::SignedOut } else { self.services.account.state() };
+            let error = self.services.account.last_error.lock().unwrap().clone();
+            let mut actions = Vec::new();
+            self.sign_in = super::signin_view::show(ctx, p, &state, error.as_deref(), &mut actions);
+            self.settings_actions(ctx, actions);
+        }
         if self.memory.as_mut().is_some_and(|view| !view.show(ctx, p)) {
             self.memory = None;
         }
@@ -239,6 +247,23 @@ impl App {
             return true;
         }
         false
+    }
+
+    /// A tab opened from a paired Mac, at the end of the strip, in the folder of the one it was
+    /// opened from; this window stays on the tab it's on.
+    pub(crate) fn open_for_mac(&mut self, like: Option<&str>, profile: Option<&str>, command: Option<String>) -> Result<String, String> {
+        let near = like.and_then(|id| self.tabs.iter().find(|t| t.id == id)).map(|t| (t.profile.clone(), t.cwd.clone()));
+        let profile = match profile {
+            Some(name) => self.profiles.iter().find(|p| p.name == name).cloned().ok_or(format!("There's no {name} on this PC."))?,
+            None => near.as_ref().map(|n| n.0.clone()).or_else(|| self.default_profile()).ok_or("No shell to start.")?,
+        };
+        let cwd = near.filter(|n| n.0.wsl_distro() == profile.wsl_distro()).and_then(|n| n.1);
+        if !self.open_tab(profile.clone(), Some(&fresh(&profile, cwd))) {
+            return Err(self.services.problems.last().cloned().unwrap_or_default());
+        }
+        let tab = self.tabs.last_mut().ok_or("That tab just closed.")?;
+        tab.pending_command = command;
+        Ok(tab.id.clone())
     }
 
     /// A tab in `folder` (`agterm <folder>`); nothing for an empty one.

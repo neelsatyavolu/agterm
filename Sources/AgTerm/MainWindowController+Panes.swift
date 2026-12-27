@@ -150,6 +150,7 @@ extension MainWindowController {
     }
 
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if viewed != nil, !worksOnComputer(item.action) { return false }
         if let answer = validateReviewItem(item) { return answer }
         switch item.action {
         case #selector(toggleTabsOnLeft):

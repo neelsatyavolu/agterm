@@ -21,6 +21,8 @@ pub enum Event {
     Message(Message),
     /// Its output has ended and it has exited, with this status.
     Exit(i32),
+    /// The Mac sent something, or hung up.
+    Readable,
 }
 
 /// The process for `argv`: `agterm-worker shell <cwd> <command>` runs a command line,

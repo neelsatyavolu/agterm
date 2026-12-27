@@ -25,6 +25,8 @@ pub const ARGUMENT: &str = "--sessions";
 /// Frames to the window: bytes for the terminal, and the shell's end.
 pub const OUTPUT: u8 = 1;
 pub const EXITED: u8 = 2;
+/// The tab's new size, as JSON: another window may have given it one.
+pub const SIZE: u8 = 3;
 /// Frames to the shell: typed bytes, and a new size.
 pub const INPUT: u8 = 1;
 pub const RESIZE: u8 = 2;
@@ -62,6 +64,9 @@ pub struct Request {
     pub shell: Option<Shell>,
     #[serde(default)]
     pub size: Size,
+    /// Names an `output` connection, so `leave` can end it while the shell is quiet.
+    #[serde(default)]
+    pub viewer: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

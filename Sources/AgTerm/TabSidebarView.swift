@@ -18,6 +18,7 @@ final class TabSidebarView: NSView {
     private let list = SidebarListView()
     private let plusButton = IconButton(.plus)
     private let cloudButton = IconButton(.cloud)
+    let computerButton = ComputerButton()
     private var selectedIndex: Int?
 
     var cloud: TabBarView.Cloud = .hidden {
@@ -61,6 +62,8 @@ final class TabSidebarView: NSView {
         }
         plusButton.toolTip = "New tab. Right-click to start an agent."
         addSubview(plusButton)
+        computerButton.menuToShow = { [weak self] in self.flatMap { $0.delegate?.tabBarComputerMenu($0) } }
+        addSubview(computerButton)
         cloudButton.onClick = { [weak self] in
             guard let self, self.cloud != .busy else { return }
             self.delegate?.tabBarDidRequestCloud(self)
@@ -232,6 +235,10 @@ final class TabSidebarView: NSView {
         let buttonY = lights.map { $0.midY - 18 } ?? 0
         plusButton.frame = NSRect(x: bounds.width - Self.plusWidth - 6, y: buttonY, width: Self.plusWidth, height: 36)
         cloudButton.frame = NSRect(x: plusButton.frame.minX - 34, y: buttonY, width: 36, height: 36)
+        // Between the traffic lights and the buttons.
+        let nameX = (window?.standardWindowButton(.zoomButton).flatMap { b in b.superview.map { convert(b.frame, from: $0).maxX } } ?? 72) + 10
+        let nameEnd = cloudButton.isHidden ? plusButton.frame.minX : cloudButton.frame.minX
+        computerButton.frame = NSRect(x: nameX, y: buttonY + 5, width: min(max(0, nameEnd - nameX), computerButton.fittingWidth), height: 26)
         scroll.frame = NSRect(x: 0, y: header, width: bounds.width - 1, height: max(0, bounds.height - header))
         if drag == nil { layoutCards(animated: false) }
     }

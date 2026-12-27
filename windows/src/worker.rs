@@ -26,7 +26,7 @@ pub fn run_if_asked(args: &[String]) -> Option<i32> {
         Some(FLAG) => {
             let me = Running { pid: std::process::id(), version: crate::VERSION.into() };
             let _ = std::fs::write(config::dir().join(RUNNING_FILE), serde_json::to_vec(&me).unwrap_or_default());
-            Some(server::run().map_or(1, |()| 0))
+            Some(server::run(Some(std::sync::Arc::new(crate::mac_view::PcTabs))).map_or(1, |()| 0))
         }
         _ => None,
     }

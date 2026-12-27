@@ -59,6 +59,9 @@ pub struct Settings {
     /// "Let my other computers run tasks on this PC" (worker.rs).
     #[serde(default)]
     pub run_tasks: bool,
+    /// The "Connect your computers" window was shown once.
+    #[serde(default)]
+    pub sign_in_shown: bool,
     #[serde(default)]
     pub teams_name: Option<String>,
     #[serde(default)]
@@ -83,6 +86,7 @@ impl Default for Settings {
             tabs_on_left: false,
             check_updates: true,
             run_tasks: false,
+            sign_in_shown: false,
             teams_name: None,
             teams_email: None,
         }

@@ -2,7 +2,7 @@
 //! connect at any time and see what was there. Its terminals also answer programs' questions
 //! (where's the cursor?), with or without a window.
 
-use super::{read_frame, read_line, snapshot, write_frame, write_line, Reply, Request, Shell, Size, EXITED, INPUT, OUTPUT, PROTOCOL, RESIZE};
+use super::{read_frame, read_line, snapshot, write_frame, write_line, Reply, Request, Shell, Size, EXITED, INPUT, OUTPUT, PROTOCOL, RESIZE, SIZE};
 use crate::program::{self, ProgramStatus, Scanner};
 use crate::term::backend::SCROLLBACK;
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
@@ -58,6 +58,7 @@ struct Window {
     behind: Arc<AtomicUsize>,
     /// How far behind it may fall: a long scrollback at the start doesn't count against it.
     most: usize,
+    viewer: String,
 }
 
 struct Screen {
@@ -151,7 +152,7 @@ impl Session {
     }
 
     /// A new window: what's on the screen now, then everything after it.
-    fn watch(&self) -> (Receiver<Frame>, Arc<AtomicUsize>, Size) {
+    fn watch(&self, viewer: String) -> (Receiver<Frame>, Arc<AtomicUsize>, Size) {
         let (frames, receiver) = channel();
         let behind = Arc::new(AtomicUsize::new(0));
         let mut screen = self.screen.lock().unwrap();
@@ -163,7 +164,7 @@ impl Session {
         first.extend(unfinished.iter());
         behind.fetch_add(first.len(), Ordering::Relaxed);
         first.chunks(SNAPSHOT_PIECE).for_each(|piece| drop(frames.send((OUTPUT, piece.to_vec()))));
-        windows.push(Window { frames, behind: behind.clone(), most: MAX_BEHIND + first.len() });
+        windows.push(Window { frames, behind: behind.clone(), most: MAX_BEHIND + first.len(), viewer });
         (receiver, behind, self.size.lock().unwrap().clone())
     }
 
@@ -175,7 +176,12 @@ impl Session {
             let _ = master.resize(pty_size(&size));
         }
         self.screen.lock().unwrap().term.resize(TermSize::new(size.cols as usize, size.lines as usize));
+        let told = serde_json::to_vec(&size).unwrap_or_default();
         *self.size.lock().unwrap() = size;
+        for window in &self.screen.lock().unwrap().windows {
+            window.behind.fetch_add(told.len(), Ordering::Relaxed);
+            let _ = window.frames.send((SIZE, told.clone()));
+        }
     }
 }
 
@@ -256,13 +262,18 @@ impl Server {
                 write_line(reader.get_mut(), &ok)
             }
             ("output", Some(session)) => {
-                let (frames, behind, size) = session.watch();
+                let (frames, behind, size) = session.watch(request.viewer);
                 write_line(reader.get_mut(), &Reply { size, pid: session.pid, ..ok })?;
                 while let Ok((tag, data)) = frames.recv() {
                     write_frame(reader.get_mut(), tag, &data)?;
                     behind.fetch_sub(data.len(), Ordering::Relaxed);
                 }
                 Ok(())
+            }
+            // Its connection ends once its frames have no sender.
+            ("leave", Some(session)) => {
+                session.screen.lock().unwrap().windows.retain(|w| w.viewer.is_empty() || w.viewer != request.viewer);
+                write_line(reader.get_mut(), &ok)
             }
             ("input", Some(session)) => {
                 write_line(reader.get_mut(), &ok)?;
@@ -274,7 +285,7 @@ impl Server {
                     }
                 }
             }
-            ("end" | "output" | "input", None) => write_line(reader.get_mut(), &failed("That tab isn't running.")),
+            ("end" | "output" | "input" | "leave", None) => write_line(reader.get_mut(), &failed("That tab isn't running.")),
             (op, _) => write_line(reader.get_mut(), &failed(&format!("This agterm helper doesn't know {op}."))),
         }
     }
