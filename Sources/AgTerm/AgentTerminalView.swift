@@ -143,13 +143,11 @@ final class AgentTerminalView: TerminalView, TerminalViewDelegate {
         }
         if isRemoteView {
             if StatusRules.isReply(Array(data)) { return }
-            // In the alternate screen SwiftTerm can translate a wheel event into arrow keys.
-            if !allowMouseReporting, NSApp.currentEvent?.type == .scrollWheel { return }
         }
         if fixedGrid != nil, !fromElsewhere, !StatusRules.isReply(Array(data)) { releaseGrid() }
         onInput?(Array(data))
         noteReturn(data)
-        link?.write(data)
+        if scrollsRemotely { (link as? HelperLink)?.write(data, takesSize: false) } else { link?.write(data) }
     }
 
     func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
@@ -205,9 +203,20 @@ final class AgentTerminalView: TerminalView, TerminalViewDelegate {
         _ = wheelMonitor
     }
 
+    /// The wheel is going to a program on a PC that this Mac only watches.
+    private var scrollsRemotely = false
+
     /// Returns false to let SwiftTerm handle the event as usual.
-    private func smoothScroll(_ event: NSEvent) -> Bool {
+    func smoothScroll(_ event: NSEvent) -> Bool {
         let terminal = getTerminal()
+        // A program that scrolls by itself, like Claude Code, needs the wheel even while the PC's
+        // window has the tab's size; clicks wait until you type here.
+        if isRemoteView, !allowMouseReporting, terminal.mouseMode != .off || terminal.isCurrentBufferAlternate {
+            (scrollsRemotely, allowMouseReporting) = (true, true)
+            scrollWheel(with: event)
+            (scrollsRemotely, allowMouseReporting) = (false, false)
+            return true
+        }
         let appTracksMouse = allowMouseReporting && terminal.mouseMode != .off && !event.modifierFlags.contains(.shift)
         // Trackpads already move line by line; apps that take the wheel keep SwiftTerm's handling.
         guard !event.hasPreciseScrollingDeltas, !appTracksMouse, !terminal.isCurrentBufferAlternate,

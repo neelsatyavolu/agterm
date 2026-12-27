@@ -90,6 +90,7 @@ extension MainWindowController {
         computer.stop()
         container.subviews.filter { $0 is PcTerminalPane }.forEach { $0.removeFromSuperview() }
         viewed = nil
+        container.isBlank = false
         computerNotice.removeFromSuperview()
         select(selected)
     }
@@ -123,6 +124,7 @@ extension MainWindowController {
     /// What the pane says when it has no tab to show.
     private func updateComputerNotice() {
         guard let viewed else { return }
+        container.isBlank = viewed.session == nil
         let text: String? = if let problem = viewed.problem { "\(viewed.name) can't show its tabs right now: \(problem)" }
             else if !viewed.connected { "Connecting to \(viewed.name)…" }
             else if viewed.rows.isEmpty { "No tabs are open on \(viewed.name). Press ⌘T to open one." }

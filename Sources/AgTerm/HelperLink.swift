@@ -93,9 +93,14 @@ final class HelperLink: PtyLink {
     }
 
     func write(_ bytes: ArraySlice<UInt8>) {
+        write(bytes, takesSize: true)
+    }
+
+    /// Typing gives the tab this window's size; scrolling (`takesSize` false) doesn't.
+    func write(_ bytes: ArraySlice<UInt8>, takesSize: Bool) {
         guard !closed, !bytes.isEmpty else { return }
         if let writer { return writer.write(bytes) }
-        if sizeTaken { resendSize() }
+        if sizeTaken, takesSize { resendSize() }
         try? currentConnection.send(.input(Data(bytes)))
     }
 

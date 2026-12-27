@@ -25,7 +25,7 @@ Methods (`windows/src/mac_view.rs`; the worker refuses any other): `window.tabs 
 
 ## Size
 The PC sends the grid size before the first screen and again after reconnecting. Watching, scrolling
-and resizing the Mac window leave the PC grid alone. Typing gives the tab the typing window’s size.
+and resizing the Mac window leave the PC grid alone; the wheel still reaches a program that scrolls by itself. Typing gives the tab the typing window’s size.
 The other window scales the display down if needed. When the Mac disconnects while it controls the
 size, the worker restores the most recent size it saw from the other window. A PC running 1.7.0
 doesn’t send an initial grid, so the Mac may wrap differently until it sees a resize.
@@ -51,7 +51,7 @@ allows one window per tab. So it hands the connection to the app's window over a
 `start: true` the worker opens agterm first.
 
 While the other Mac's typing sets a tab's size, `TerminalView.fixedGrid` draws that size scaled to fit here;
-typing here takes the size back. The list is only looked at while a Mac is watching. Macs before 1.9 answer
+typing here takes the size back. The list is only looked at while a Mac is watching. Macs before 1.8.1 answer
 tasks but not `hello`, so the other Mac says to update agterm there.
 
 `scripts/mac-tabs-check.sh <folder>` runs this check with two copies of the debug app.

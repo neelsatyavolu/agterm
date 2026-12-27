@@ -15,6 +15,8 @@ final class PaneHostView: NSView {
     /// A divider was dragged: the split at `path` should give its first side `ratio`.
     var onResize: ((_ path: [Int], _ ratio: Double) -> Void)?
     private var resizing: PaneNode.Divider?
+    /// No terminal is up, as while connecting to a PC, so nothing else paints this area.
+    var isBlank = false { didSet { if isBlank != oldValue { needsDisplay = true } } }
 
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
@@ -80,6 +82,10 @@ final class PaneHostView: NSView {
 
     /// The gaps share the window margins' color, with a hairline down the middle.
     override func draw(_ dirtyRect: NSRect) {
+        if isBlank {
+            Theme.bg.setFill()
+            return bounds.fill()
+        }
         for divider in dividers {
             let rect = NSRect(divider.rect)
             Theme.bg.setFill()

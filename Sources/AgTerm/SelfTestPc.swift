@@ -46,6 +46,7 @@ extension SelfTest {
 
         let mine = controller.sessions.map(\.tabID), here = controller.focusedSession?.tabID
         controller.view(pairing)
+        report("the pane is painted while it connects", controller.container.isBlank)
         await pause(0.05)
         snapshot(window, "\(outDir)/pc-connecting.png")
         guard await wait("the PC's tab shows", seconds: 40, until: { !screen().isEmpty }), let computer = controller.viewed else { return false }
@@ -100,6 +101,31 @@ extension SelfTest {
             report("resizing and focus reports leave the other window in charge", link.sizeTaken && !other.sizeTaken
                    && terminal.cols == 166 && terminal.rows == 53 && pane.bounds.contains(session.view.frame))
             snapshot(window, "\(outDir)/pc-monitor.png")
+            // The wheel reaches a program that scrolls by itself, and the other window keeps the size.
+            other.write(Array("cat -v\r".utf8)[...])
+            await pause(0.3)
+            session.view.feed(text: "\u{1b}[?1049h\u{1b}[?1000h\u{1b}[?1006h")
+            for precise in [false, true] {
+                let wheel = CGEvent(scrollWheelEvent2Source: nil, units: precise ? .pixel : .line, wheelCount: 1, wheel1: precise ? -60 : 3, wheel2: 0, wheel3: 0)
+                if let event = wheel.flatMap(NSEvent.init(cgEvent:)) { _ = session.view.smoothScroll(event) }
+            }
+            _ = await wait("scrolling reaches the program there", seconds: 3, until: { screen().contains("[<64;") && screen().contains("[<65;") })
+            report("and leaves the size alone", link.sizeTaken && !other.sizeTaken && terminal.cols == 166)
+            session.view.feed(text: "\u{1b}[?1006l\u{1b}[?1000l\u{1b}[?1049l")
+            other.write([3])
+            // A grid that is shorter than this window, in a see-through one.
+            let opacity = Preferences.shared.appearance.opacity
+            Preferences.shared.update { $0.opacity = 0.8 }
+            link.onPeerSize?(WindowSize(cols: 166, rows: 20))
+            await pause(0.3)
+            let painted = pane.bitmapImageRepForCachingDisplay(in: pane.bounds)
+            painted.map { pane.cacheDisplay(in: pane.bounds, to: $0) }
+            let below = painted.flatMap { $0.colorAt(x: $0.pixelsWide / 2, y: $0.pixelsHigh - 8)?.alphaComponent } ?? 0
+            report("the space below a shorter PC is painted", session.view.frame.minY > 20 && abs(below - 0.8) < 0.05, "\(session.view.frame) \(below)")
+            snapshot(window, "\(outDir)/pc-shorter.png")
+            link.onPeerSize?(WindowSize(cols: 166, rows: 53))
+            Preferences.shared.update { $0.opacity = opacity }
+            await pause(0.3)
             // A full-screen program doesn't redraw when only the Mac font changes.
             session.view.feed(text: "\u{1b}[?1049h\u{1b}[53;160Hcorner\u{1b}[6n")
             let fontSize = Preferences.shared.appearance.fontSize
@@ -181,7 +207,7 @@ extension SelfTest {
         computer.close(opened, force: true)
         guard await wait("closing it there", until: { computer.rows.count == before }) else { return false }
         controller.leaveComputer()
-        report("this Mac's tabs are as they were", controller.sessions.map(\.tabID) == mine + [agents!.tabID] && controller.focusedSession?.tabID == here)
+        report("this Mac's tabs are as they were", !controller.container.isBlank &&  controller.sessions.map(\.tabID) == mine + [agents!.tabID] && controller.focusedSession?.tabID == here)
         report("its terminal is back", controller.focusedSession.map { !$0.view.isHidden && window.firstResponder === $0.view } == true)
         await pause(0.5)
         snapshot(window, "\(outDir)/pc-back.png")

@@ -30,6 +30,16 @@ final class PcTerminalPane: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    /// The PC's grid can be narrower or shorter than this window. The window leaves this area to the
+    /// terminal, so a see-through one would show the desktop beside it.
+    override func draw(_ dirtyRect: NSRect) {
+        let around = NSBezierPath(rect: bounds)
+        around.appendRect(view.frame)
+        around.windingRule = .evenOdd
+        Theme.bg.setFill()
+        around.fill()
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         fit()
@@ -37,6 +47,7 @@ final class PcTerminalPane: NSView {
 
     func fit() {
         guard frame.width > 0, frame.height > 0 else { return }
+        needsDisplay = true
         guard let grid, grid.cols >= 2, grid.rows > 0, Int(grid.cols) * Int(grid.rows) <= 1_000_000 else {
             bounds.size = frame.size
             view.frame = bounds

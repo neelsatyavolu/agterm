@@ -9,7 +9,7 @@ final class PcLink: SessionEndpoint {
     private static let timeout: TimeInterval = 5
     /// The PC answers within 25 s even when nothing changed; past this it has gone.
     private static let silence: TimeInterval = 40
-    /// A Mac's worker from before 1.9 never answers about tabs; opening agterm there takes 15 s at most.
+    /// A Mac's worker from before 1.8.1 never answers about tabs; opening agterm there takes 15 s at most.
     private static let firstAnswer: TimeInterval = 20
     private static let retries: [TimeInterval] = [1, 2, 5, 10, 30]
 

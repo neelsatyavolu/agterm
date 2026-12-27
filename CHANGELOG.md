@@ -1,11 +1,13 @@
 # Changelog
 
-## 1.9.0 — 2026-12-27
+## 1.8.1 — 2026-12-27
 
 - Added: Sign in with your Xanom account. It works on Mac and Windows without a team. If its email matches your GitHub or Google sign-in, you keep the same account.
 - Added: Connect your computers without copying a code. Sign in on both, click the computer's name at the top left, choose the other one and click Allow on it. Both show the same short code so you can tell it's yours. Pairing codes still work without an account.
 - Added: Open another Mac's tabs in your window, as you can with a PC. Read, type, and open or close tabs there. Both Macs need this version.
 - Changed: "Let my other computers run tasks on this PC" is now "Let my other computers use this PC", because it also covers tabs. The Mac setting changed the same way.
+- Fixed: Scrolling works in a PC's tab as soon as you open it, including in Claude Code. Before, the wheel did nothing until you typed there.
+- Fixed: When a PC's tab is shorter or narrower than your Mac window, the space around it matches the window instead of showing your desktop through it.
 
 ## 1.8.0 — 2026-12-27
 
