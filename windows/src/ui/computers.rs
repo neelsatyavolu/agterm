@@ -41,6 +41,11 @@ impl Computers {
         self.apply(computers::add(&self.file, code));
     }
 
+    /// Whether a computer of that name is here with another code.
+    pub fn is_known_differently(&self, new: &Pairing) -> bool {
+        self.list.iter().any(|c| c.name.eq_ignore_ascii_case(&new.name) && c.secret != new.secret)
+    }
+
     pub fn names(&self) -> Vec<String> {
         self.list.iter().map(|c| c.name.clone()).collect()
     }

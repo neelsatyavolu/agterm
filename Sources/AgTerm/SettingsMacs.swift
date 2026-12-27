@@ -19,7 +19,11 @@ struct MacsPane: View {
         Form {
             Section {
                 Toggle("Let my other Macs use this Mac", isOn: $workerOn)
-                    .onChange(of: workerOn) { _, on in MacWorker.setEnabled(on) }
+                    .onChange(of: workerOn) { _, on in if on != MacWorker.isEnabled { MacWorker.setEnabled(on) } }
+                    // Allowing another computer turns it on too.
+                    .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: DispatchQueue.main)) { _ in
+                        workerOn = MacWorker.isEnabled
+                    }
                 if workerOn {
                     LabeledContent("Pairing code") {
                         HStack {

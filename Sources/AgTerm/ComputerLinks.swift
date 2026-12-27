@@ -36,12 +36,11 @@ final class ComputerLinks: ObservableObject {
 
     /// Those this Mac isn't paired with yet.
     var unpaired: [Computer] {
-        let names = MacPairings.names
-        let linked = UserDefaults.standard.dictionary(forKey: Self.namesKey) as? [String: String] ?? [:]
-        return all.filter { computer in
-            !names.contains { $0.caseInsensitiveCompare(computer.name) == .orderedSame || $0 == linked[computer.id] }
-        }
+        LinkedNames.unpaired(all.map { ($0.id, $0.name) }, paired: MacPairings.names, linked: linked).map { all[$0] }
     }
+
+    /// The paired name of each computer connected this way, by its id.
+    private var linked: [String: String] { UserDefaults.standard.dictionary(forKey: Self.namesKey) as? [String: String] ?? [:] }
 
     /// Looks again unless the list is newer than `age` seconds.
     func refresh(olderThan age: TimeInterval) {
@@ -107,11 +106,17 @@ final class ComputerLinks: ObservableObject {
     }
 
     private func paired(_ pairing: MacPairing, with computer: Computer) {
-        let isNew = MacPairings.find(pairing.name)?.name != pairing.name
+        let known = MacPairings.all.first { $0.name == pairing.name }
+        if let known, known.secret != pairing.secret, LinkedNames.isAnothers(pairing.name, id: computer.id, linked: linked) {
+            let alert = NSAlert()
+            alert.messageText = "Another computer is called \(pairing.name)"
+            alert.informativeText = "This Mac is already connected to it. Rename one of them, or remove it in Settings → Macs & PCs, then connect again."
+            if let window = controller?.window { alert.beginSheetModal(for: window) { _ in } }
+            return
+        }
+        let isNew = known == nil
         MacPairings.add(pairing)
-        var linked = UserDefaults.standard.dictionary(forKey: Self.namesKey) as? [String: String] ?? [:]
-        linked[computer.id] = pairing.name
-        UserDefaults.standard.set(linked, forKey: Self.namesKey)
+        UserDefaults.standard.set(linked.filter { $0.value != pairing.name }.merging([computer.id: pairing.name]) { $1 }, forKey: Self.namesKey)
         if isNew { TeamSessions.shared.announcePaired(pairing) }
         objectWillChange.send()
         controller?.view(pairing)

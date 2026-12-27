@@ -44,7 +44,7 @@ account can swap that pairing by asking:
 | `GET /api/me/computers` | | `{computers: [{id: "mm-…", name, system}]}`, the others active now |
 | `POST /api/me/computers/{id}/link` | `{key}` | `201 {id, expiresInSeconds}`; the other computer's inbox gets `kind: "link"` with `key` as its body |
 
-1. The asker makes a one-time P-256 key and shows a code derived from it (`LinkSeal.matchCode`).
+1. The asker makes a one-time X25519 key and shows a code derived from it (`LinkSeal.matchCode`).
 2. The other computer shows who asks and the same code, and waits for a click on Allow.
 3. It turns its worker on and answers with its pairing code sealed to that key (`LinkSeal`,
    `windows-worker/src/link_seal.rs`). The server carries the answer but can't read it. A server that swapped

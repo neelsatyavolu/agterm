@@ -5,13 +5,16 @@ CREATE TABLE identities_new (
     provider_user_id  TEXT NOT NULL,
     user_id           TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     created_at        TEXT NOT NULL,
+    -- Verified by the provider, as of the last sign-in with it.
+    email             TEXT,
     PRIMARY KEY (provider, provider_user_id)
 );
-INSERT INTO identities_new SELECT provider, provider_user_id, user_id, created_at FROM identities;
+INSERT INTO identities_new
+    SELECT i.provider, i.provider_user_id, i.user_id, i.created_at, u.email FROM identities i LEFT JOIN users u ON u.id = i.user_id;
 DROP TABLE identities;
 ALTER TABLE identities_new RENAME TO identities;
 CREATE INDEX IF NOT EXISTS idx_identities_user ON identities(user_id);
-CREATE INDEX IF NOT EXISTS idx_users_email ON users(email COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_identities_email ON identities(email COLLATE NOCASE);
 
 CREATE TABLE my_session_requests_new (
     id TEXT PRIMARY KEY,

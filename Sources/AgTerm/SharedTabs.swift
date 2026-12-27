@@ -191,6 +191,8 @@ private final class TabViewer {
         view.fixedGrid = (Int(size.cols), Int(size.rows))
         settingGrid = false
         ownsGrid = true
+        // The view says nothing when the size is the one it had, from another viewer.
+        for (id, other) in view.observers where id != ObjectIdentifier(self) { other.grid() }
     }
 
     /// Gives the tab back this window's size, if the other Mac's is the one it has.

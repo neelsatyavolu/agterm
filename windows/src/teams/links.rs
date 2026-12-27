@@ -168,11 +168,26 @@ impl Machines {
     }
 }
 
-/// Your computers that aren't paired yet. `linked` has the paired name of each one linked before,
-/// which can differ from the name it signed in with.
-pub fn unpaired(computers: &[Computer], paired: &[String], linked: &std::collections::BTreeMap<String, String>) -> Vec<Computer> {
-    let is_paired = |c: &Computer| paired.iter().any(|name| name.eq_ignore_ascii_case(&c.name) || linked.get(&c.id) == Some(name));
+type Linked = std::collections::BTreeMap<String, String>;
+
+/// Your computers that aren't paired yet. Pairings are kept by name, and two computers can have the
+/// same one: `linked` has the paired name of each computer connected through your account, by its
+/// id. Same rules as `LinkedNames.swift`.
+pub fn unpaired(computers: &[Computer], paired: &[String], linked: &Linked) -> Vec<Computer> {
+    let is_paired = |c: &Computer| {
+        if linked.get(&c.id).is_some_and(|name| paired.contains(name)) {
+            return true;
+        }
+        // Paired, unless that name belongs to another computer that is here too.
+        paired.iter().find(|name| name.eq_ignore_ascii_case(&c.name))
+            .is_some_and(|name| !computers.iter().any(|o| o.id != c.id && linked.get(&o.id) == Some(name)))
+    };
     computers.iter().filter(|c| !is_paired(c)).cloned().collect()
+}
+
+/// Whether `name` is the pairing of a computer other than `id`.
+pub fn is_anothers(name: &str, id: &str, linked: &Linked) -> bool {
+    linked.get(id).is_none_or(|n| n != name) && linked.values().any(|n| n == name)
 }
 
 /// What the other computers list this one as.
@@ -250,6 +265,15 @@ mod tests {
         };
         assert_eq!(agterm_worker::config::parse_code(&code).unwrap().name, "check-mac");
         println!("link: pc: the Mac's code arrived: ok");
+    }
+
+    #[test]
+    fn two_computers_with_one_name() {
+        let all = [computer("mm-1", "Mac"), computer("mm-2", "Mac")];
+        let linked = std::collections::BTreeMap::from([("mm-1".to_string(), "Mac".to_string())]);
+        assert_eq!(unpaired(&all, &["Mac".into()], &linked), [computer("mm-2", "Mac")]);
+        assert!(is_anothers("Mac", "mm-2", &linked) && !is_anothers("Mac", "mm-1", &linked));
+        assert!(unpaired(&[computer("mm-9", "Mac")], &["Mac".into()], &linked).is_empty(), "signed in again");
     }
 
     #[test]

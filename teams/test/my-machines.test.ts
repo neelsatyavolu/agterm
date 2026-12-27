@@ -37,16 +37,17 @@ describe("my machines", () => {
     const upgraded = new DatabaseSync(":memory:"), fresh = new DatabaseSync(":memory:");
     try {
       upgraded.exec(schema.slice(0, schema.indexOf("-- My machines:")));
+      upgraded.exec("DROP INDEX idx_identities_email; ALTER TABLE identities DROP COLUMN email");
       upgraded.exec(migration);
       fresh.exec(schema);
-      upgraded.exec("INSERT INTO users (id, display_name, avatar_color, created_at) VALUES ('u', 'U', '#fff', '2026')");
+      upgraded.exec("INSERT INTO users (id, display_name, email, avatar_color, created_at) VALUES ('u', 'U', 'u@example.test', '#fff', '2026')");
       upgraded.exec("INSERT INTO identities VALUES ('github', '1', 'u', '2026')");
       upgraded.exec(`INSERT INTO my_session_requests (id, user_id, from_device_id, from_machine, to_device_id, session_key, kind, body, status, created_at)
         VALUES ('r', 'u', 'a', 'A', 'b', 's', 'ask', 'hi', 'pending', 1)`);
       upgraded.exec(readFileSync(new URL("../migrations/021_xanom_and_my_computers.sql", import.meta.url), "utf8"));
-      expect(upgraded.prepare("SELECT provider, user_id FROM identities").all()).toHaveLength(1);
+      expect(upgraded.prepare("SELECT user_id, email FROM identities").all()).toEqual([{ user_id: "u", email: "u@example.test" }]);
       expect(upgraded.prepare("SELECT body FROM my_session_requests").get()).toMatchObject({ body: "hi" });
-      upgraded.exec("INSERT INTO identities VALUES ('xanom', 'xa_1', 'u', '2026')");
+      upgraded.exec("INSERT INTO identities VALUES ('xanom', 'xa_1', 'u', '2026', NULL)");
       const indexes = (db: DatabaseSync) => db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%' ORDER BY name").all();
       expect(indexes(upgraded)).toEqual(indexes(fresh));
       for (const table of ["my_live_sessions", "my_session_requests", "identities", "my_computers"]) {

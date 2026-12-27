@@ -39,7 +39,7 @@ const xanom = (email: string, extra = {}) => ({ sub: "xa_1", email, email_verifi
 const github = (email: string) => ({ id: 7, login: "octo", name: "Octo", email });
 
 async function identity(env: Env, user: string, name: string) {
-  await env.DB.prepare("INSERT INTO identities (provider, provider_user_id, user_id, created_at) VALUES (?, ?, ?, '2026')").bind(name, `${name}-${user}`, user).run();
+  await env.DB.prepare("INSERT INTO identities (provider, provider_user_id, user_id, created_at, email) SELECT ?, ?, id, '2026', email FROM users WHERE id = ?").bind(name, `${name}-${user}`, user).run();
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -72,7 +72,7 @@ describe("sign in with Xanom", () => {
       await seedUser(env, id);
       await identity(env, id, id === "a" ? "github" : "google");
     }
-    await env.DB.prepare("UPDATE users SET email = 'both@example.test'").run();
+    await env.DB.prepare("UPDATE identities SET email = 'both@example.test'").run();
     await seedTeam(env, "core", "b");
     expect((await signIn(env, "xanom", xanom("both@example.test"))).me.user.id).toBe("b");
   });
@@ -101,5 +101,26 @@ describe("sign in with Xanom", () => {
     const other = await signIn(env, "google", { sub: "g9", email: "x@example.test", email_verified: true });
     const refused = await signIn(env, "xanom", xanom("home@example.test"), other.cookie);
     expect(decodeURIComponent(refused.back.headers.get("location")!)).toContain("This Xanom account is already linked");
+  });
+
+  it("an address someone gave up at Xanom doesn't open their account to its next owner", async () => {
+    const env = makeEnv(keys);
+    const first = await signIn(env, "xanom", xanom("old@example.test"));
+    expect((await signIn(env, "xanom", xanom("new@example.test"))).me.user.id).toBe(first.me.user.id);
+    expect((await signIn(env, "github", github("old@example.test"))).me.user.id).not.toBe(first.me.user.id);
+  });
+
+  it("doesn't link once you've signed out", async () => {
+    const env = makeEnv(keys);
+    const { cookie, me } = await signIn(env, "github", github("gh@example.test"));
+    provider(xanom("xan@example.test"));
+    const start = await worker.fetch(new Request(`${ORIGIN}/api/auth/xanom/start?intent=link`, { headers: { cookie } }), env);
+    const state = new URL(start.headers.get("location")!).searchParams.get("state");
+    await worker.fetch(new Request(`${ORIGIN}/api/auth/logout`, { method: "POST", headers: { cookie, origin: ORIGIN } }), env);
+    const back = await worker.fetch(new Request(`${ORIGIN}/api/auth/xanom/callback?code=c&state=${state}`,
+      { headers: { cookie: `${cookieOf(start, "__Host-agmux_oauth")}; ${cookie}` } }), env);
+    expect(back.headers.get("location")).toContain("link_error=");
+    expect(cookieOf(back, "__Host-agmux_teams")).toBeUndefined();
+    expect((await signIn(env, "xanom", xanom("xan@example.test"))).me.user.id).not.toBe(me.user.id);
   });
 });

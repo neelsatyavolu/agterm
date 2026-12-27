@@ -28,10 +28,12 @@ CREATE TABLE IF NOT EXISTS identities (
     provider_user_id  TEXT NOT NULL,
     user_id           TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     created_at        TEXT NOT NULL,
+    -- Verified by the provider, as of the last sign-in with it.
+    email             TEXT,
     PRIMARY KEY (provider, provider_user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_identities_user ON identities(user_id);
-CREATE INDEX IF NOT EXISTS idx_users_email ON users(email COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_identities_email ON identities(email COLLATE NOCASE);
 
 -- Web session cookies. Only the SHA-256 of the token is stored.
 CREATE TABLE IF NOT EXISTS sessions (

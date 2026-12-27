@@ -90,9 +90,15 @@ export async function oauthCallback(req: Request, env: Env, provider: string): P
   }
 
   const profile = await fetchProfile(env, provider, code, blob.verifier ?? "");
+  // A changed address stops matching the old one's next owner (`userWithEmail`).
+  await env.DB.prepare("UPDATE identities SET email = ? WHERE provider = ? AND provider_user_id = ?")
+    .bind(profile.email, provider, profile.providerUserId)
+    .run();
 
   if (blob.linkUserId) {
     try {
+      // Signed out, or in as someone else, since the link began.
+      if ((await authenticate(req, env))?.userId !== blob.linkUserId) throw unauthorized("Sign in first, then link this account.");
       await linkIdentity(env, blob.linkUserId, provider, profile);
     } catch (err) {
       const msg =
@@ -104,11 +110,7 @@ export async function oauthCallback(req: Request, env: Env, provider: string): P
       headers.append("set-cookie", `${STATE_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);
       return new Response(null, { status: 302, headers });
     }
-    // Keep existing session if present; otherwise mint one for the linked user.
-    const existingSession = parseCookies(req.headers.get("cookie"))["__Host-agmux_teams"];
-    const token = existingSession || (await createSession(env, blob.linkUserId));
     const headers = new Headers({ location: blob.next.startsWith("http") ? blob.next : blob.next });
-    if (!existingSession) headers.append("set-cookie", sessionCookie(token, SESSION_MAX_AGE));
     headers.append("set-cookie", `${STATE_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);
     // Fix next: hash routes often stored as /#/… which is fine as relative location.
     headers.set("location", blob.next.startsWith("/") ? blob.next : `/${blob.next}`);
@@ -170,8 +172,8 @@ async function linkIdentity(
   }
 
   const addIdentity = env.DB.prepare(
-    "INSERT INTO identities (provider, provider_user_id, user_id, created_at) VALUES (?, ?, ?, ?)",
-  ).bind(provider, profile.providerUserId, userId, nowIso());
+    "INSERT INTO identities (provider, provider_user_id, user_id, created_at, email) VALUES (?, ?, ?, ?, ?)",
+  ).bind(provider, profile.providerUserId, userId, nowIso(), profile.email);
   // The name and email teammates already see stay as they are.
   if (provider === "xanom") {
     await addIdentity.run();
@@ -194,12 +196,11 @@ async function userWithEmail(env: Env, provider: OAuthProvider, email: string | 
   if (!email) return null;
   const row = await env.DB.prepare(
     `SELECT u.id FROM users u
-     WHERE u.email = ? COLLATE NOCASE
-       AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.user_id = u.id AND i.provider = ?)
-       AND EXISTS (SELECT 1 FROM identities i WHERE i.user_id = u.id AND (? = 'xanom' OR i.provider = 'xanom'))
+     WHERE NOT EXISTS (SELECT 1 FROM identities i WHERE i.user_id = u.id AND i.provider = ?)
+       AND u.id IN (SELECT i.user_id FROM identities i WHERE i.email = ? COLLATE NOCASE AND (? = 'xanom' OR i.provider = 'xanom'))
      ORDER BY EXISTS (SELECT 1 FROM team_members m WHERE m.user_id = u.id AND m.left_at IS NULL) DESC, u.created_at
      LIMIT 1`,
-  ).bind(email, provider, provider).first<{ id: string }>();
+  ).bind(provider, email, provider).first<{ id: string }>();
   return row?.id ?? null;
 }
 
@@ -234,8 +235,8 @@ async function upsertUser(env: Env, provider: OAuthProvider, profile: OAuthProfi
       "INSERT INTO users (id, display_name, email, handle, avatar_color, avatar_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
     ).bind(userId, profile.displayName, profile.email, profile.handle, avatarColor(userId), avatarUrl, now),
     env.DB.prepare(
-      "INSERT INTO identities (provider, provider_user_id, user_id, created_at) VALUES (?, ?, ?, ?)",
-    ).bind(provider, profile.providerUserId, userId, now),
+      "INSERT INTO identities (provider, provider_user_id, user_id, created_at, email) VALUES (?, ?, ?, ?, ?)",
+    ).bind(provider, profile.providerUserId, userId, now, profile.email),
   ]);
   return userId;
 }

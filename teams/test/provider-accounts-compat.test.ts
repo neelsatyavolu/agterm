@@ -105,9 +105,10 @@ describe("provider accounts backward compatibility", () => {
     for (const table of ["my_session_requests", "my_live_sessions"]) {
       await env.DB.prepare(`DROP TABLE ${table}`).run();
     }
-    // Xanom sign-in (migration 021) adds a table and an index, and lets `identities` name one more provider.
+    // Xanom sign-in (migration 021) adds a table, a column and an index, and lets `identities` name one more provider.
     await env.DB.prepare("DROP TABLE my_computers").run();
-    await env.DB.prepare("DROP INDEX idx_users_email").run();
+    await env.DB.prepare("DROP INDEX idx_identities_email").run();
+    await env.DB.prepare("ALTER TABLE identities DROP COLUMN email").run();
     // Compare against the actual pre-feature schema, not a slice of the new schema.
     const head = new DatabaseSync(":memory:");
     try {

@@ -1,6 +1,6 @@
 //! What shortcuts, menus and the command palette do: tabs, splits and the palette's list.
 
-use crate::teams::links::Asking;
+use crate::teams::links::{self, Asking};
 use super::app::App;
 use super::command_bar::{self, CommandBar};
 use super::commit_view::CommitView;
@@ -264,13 +264,21 @@ impl App {
             None => return,
             Some(Asking::Waiting { name, code, .. }) => super::link_view::waiting(ctx, p, &name, &code),
             Some(Asking::Failed { name, error }) => super::link_view::failed(ctx, p, &name, &error),
-            Some(Asking::Paired { computer, code }) => {
-                self.computers.borrow_mut().add(&code);
-                if let Some(pairing) = agterm_worker::config::parse_code(&code) {
-                    self.settings.linked.insert(computer.id, pairing.name);
+            Some(Asking::Paired { computer, code }) => match agterm_worker::config::parse_code(&code) {
+                Some(new) if self.computers.borrow().is_known_differently(&new) && links::is_anothers(&new.name, &computer.id, &self.settings.linked) => {
+                    let error = format!("Another computer called {} is already connected. Rename one of them, or remove it in Settings, Computers, then connect again.", new.name);
+                    *machines.links.asking.lock().unwrap() = Some(Asking::Failed { name: computer.name, error });
+                    return;
                 }
-                false
-            }
+                new => {
+                    self.computers.borrow_mut().add(&code);
+                    if let Some(new) = new {
+                        self.settings.linked.retain(|_, name| *name != new.name);
+                        self.settings.linked.insert(computer.id, new.name);
+                    }
+                    false
+                }
+            },
         };
         if !open {
             *machines.links.asking.lock().unwrap() = None;

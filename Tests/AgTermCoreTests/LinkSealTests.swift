@@ -1,3 +1,5 @@
+// Linux has no CryptoKit, and cloud machines aren't linked this way.
+#if canImport(CryptoKit)
 @testable import AgTermCore
 import XCTest
 
@@ -38,3 +40,4 @@ final class LinkSealTests: XCTestCase {
         }
     }
 }
+#endif
