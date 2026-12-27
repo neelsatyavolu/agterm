@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.9.0 — 2026-12-28
+## 1.9.0 — 2026-12-27
 
 - Added: Sign in with your Xanom account. It works on Mac and Windows without a team. If its email matches your GitHub or Google sign-in, you keep the same account.
 - Added: Connect your computers without copying a code. Sign in on both, click the computer's name at the top left, choose the other one and click Allow on it. Both show the same short code so you can tell it's yours. Pairing codes still work without an account.
