@@ -42,6 +42,12 @@ pub fn base64url(data: &[u8]) -> String {
     base64::encode_block(data).replace('+', "-").replace('/', "_").trim_end_matches('=').to_string()
 }
 
+/// Base64url, with or without padding.
+pub fn base64url_decode(text: &str) -> Option<Vec<u8>> {
+    let text = text.trim_end_matches('=').replace('-', "+").replace('_', "/");
+    base64::decode_block(&format!("{text}{}", "=".repeat((4 - text.len() % 4) % 4))).ok()
+}
+
 /// Whether `secret` looks like one this worker made.
 pub fn valid_secret(secret: &str) -> bool {
     secret.len() == SECRET_LENGTH && secret.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')

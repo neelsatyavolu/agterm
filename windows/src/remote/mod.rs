@@ -31,8 +31,8 @@ run    Copies this folder's git repo (or the folder) to the other computer, runs
        One word after -- is run as a command line; several are quoted as separate words.
 list   The computers paired in agterm Settings, and whether each answers.";
 
-const NOT_PAIRED: &str = "no computer is paired. On the other one, turn on \"Let my other computers run tasks on this PC\" (on a Mac, \
-\"Let my other Macs run tasks on this Mac\") in agterm Settings and copy its pairing code; then add it in Settings → Computers here.";
+const NOT_PAIRED: &str = "no computer is paired. On the other one, turn on \"Let my other computers use this PC\" (on a Mac, \
+\"Let my other Macs use this Mac\") in agterm Settings and copy its pairing code; then add it in Settings → Computers here.";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Task {

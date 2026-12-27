@@ -56,12 +56,15 @@ pub struct Settings {
     /// Look for updates once a day.
     #[serde(default = "yes")]
     pub check_updates: bool,
-    /// "Let my other computers run tasks on this PC" (worker.rs).
+    /// "Let my other computers use this PC" (worker.rs).
     #[serde(default)]
     pub run_tasks: bool,
     /// The "Connect your computers" window was shown once.
     #[serde(default)]
     pub sign_in_shown: bool,
+    /// Computers paired by clicking Allow: the server's id for each, and its paired name.
+    #[serde(default)]
+    pub linked: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     pub teams_name: Option<String>,
     #[serde(default)]
@@ -87,6 +90,7 @@ impl Default for Settings {
             check_updates: true,
             run_tasks: false,
             sign_in_shown: false,
+            linked: Default::default(),
             teams_name: None,
             teams_email: None,
         }

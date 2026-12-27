@@ -8,6 +8,7 @@ pub mod config;
 pub mod crypto;
 pub mod exec;
 pub mod files;
+pub mod link_seal;
 pub mod patient;
 pub mod server;
 pub mod shell;

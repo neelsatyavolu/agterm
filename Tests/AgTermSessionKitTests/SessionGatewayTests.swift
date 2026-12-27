@@ -79,6 +79,53 @@ final class SessionGatewayTests: XCTestCase {
         XCTAssertFalse(text.contains("/mac/bin"), text.debugDescription)
     }
 
+    /// On a Mac's worker, what shows tabs goes to the app's window; commands still run here.
+    func testTabsComeFromTheWindow() throws {
+        let queue = DispatchQueue(label: "window")
+        let sockets = dir + "/w"
+        gateway.window = WindowSocket(sockets + "/window.sock")
+        let call = WireMessage.call(Data(#"{"id":7,"method":"window.tabs","params":{}}"#.utf8))
+
+        let early = try connect()
+        try early.send(call)
+        guard case .reply(let refusal) = try early.receive(timeout: 5) else { return XCTFail("expected a reply") }
+        XCTAssertTrue(String(decoding: refusal, as: UTF8.self).contains("isn't open"))
+
+        var held: [WireConnection] = []
+        let listener = try WireListener(path: sockets + "/window.sock", queue: queue) { window in
+            held.append(window)
+            window.onMessage = { [unowned window] message in
+                switch message {
+                case .call: try? window.send(.reply(Data("tabs".utf8)))
+                case .attach(let id): try? window.send(.attached(SessionInfo(id: id, pid: 0, cwd: "/", startedAt: Date())))
+                case .input(let bytes): try? window.send(.output(bytes))
+                default: break
+                }
+            }
+            window.startReading(queue: queue)
+        }
+        defer { listener.stop() }
+        // The same connection, once agterm is open.
+        try early.send(call)
+        XCTAssertEqual(try early.receive(timeout: 5), .reply(Data("tabs".utf8)))
+        early.close()
+
+        let viewer = try connect()
+        defer { viewer.close() }
+        try viewer.send(.attach(id: "t"))
+        try viewer.send(.input(Data("typed at once".utf8)))
+        guard case .attached(let info) = try viewer.receive(timeout: 5) else { return XCTFail("expected attached") }
+        XCTAssertEqual(info.id, "t")
+        XCTAssertEqual(try viewer.receive(timeout: 5), .output(Data("typed at once".utf8)))
+        queue.sync { held.last?.close() }
+        XCTAssertThrowsError(try viewer.receive(timeout: 5), "closing agterm ends what it showed")
+
+        let command = try connect()
+        defer { command.close() }
+        try command.send(.exec(argv: ["/bin/echo", "still-runs"]))
+        XCTAssertTrue(try collect(command, until: "still-runs").contains("still-runs"))
+    }
+
     func testResizeReachesTheShell() throws {
         let client = try connect()
         defer { client.close() }

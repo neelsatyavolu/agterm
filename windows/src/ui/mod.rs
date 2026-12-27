@@ -20,6 +20,7 @@ pub mod usage_view;
 pub mod worktree_view;
 pub mod icons;
 pub mod keys;
+pub mod link_view;
 pub mod markdown;
 pub mod poller;
 pub mod search;

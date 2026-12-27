@@ -3,7 +3,7 @@ import AgTermSessionKit
 import Foundation
 import SystemConfiguration
 
-/// "Let my other Macs run tasks on this Mac" (Settings → Macs): a second sessions helper,
+/// "Let my other Macs use this Mac" (Settings → Macs & PCs): a second sessions helper,
 /// `agterm --sessions-helper --mac-listen`, run by launchd like the tabs' helper so it keeps
 /// going after agterm quits and through a Force Quit. It advertises itself with Bonjour and
 /// runs what paired Macs send as you, under ~/agterm-tasks. Starting and stopping happen in
@@ -46,6 +46,7 @@ enum MacWorker {
     /// job whose settings are unchanged keeps running (and its tasks with it); otherwise it
     /// starts again with the new ones.
     static func update(then done: @escaping () -> Void = {}) {
+        DispatchQueue.main.async { SharedTabs.shared.update() }
         queue.async {
             isEnabled ? start() : stop()
             done()
@@ -55,7 +56,7 @@ enum MacWorker {
     private static func start() {
         guard let binary = Bundle.main.executableURL?.path else { return }
         let arguments = [binary, SessionHelperMain.flag, "--socket", socketPath, "--build", SessionHelper.buildID,
-                         "--mac-listen", String(port), "--mac-name", computerName]
+                         "--mac-listen", String(port), "--mac-name", computerName, "--window", SharedTabs.socketPath]
         let job: [String: Any] = [
             "Label": label,
             "ProgramArguments": arguments,

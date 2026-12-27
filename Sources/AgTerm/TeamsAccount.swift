@@ -60,6 +60,10 @@ final class TeamsAccount: ObservableObject {
     }
 
     private func readToken() -> String? {
+        #if DEBUG
+        // scripts/link-check.sh signs in to a local server this way.
+        if let token = ProcessInfo.processInfo.environment["AGTERM_TEAMS_TOKEN"] { return token }
+        #endif
         // Self-tests don't use your sign-in, and a rebuilt app would stop at a keychain prompt.
         guard ProcessInfo.processInfo.environment["AGTERM_SELFTEST"] == nil else { return nil }
         var query = keychainQuery()

@@ -1,5 +1,6 @@
 //! What shortcuts, menus and the command palette do: tabs, splits and the palette's list.
 
+use crate::teams::links::Asking;
 use super::app::App;
 use super::command_bar::{self, CommandBar};
 use super::commit_view::CommitView;
@@ -214,6 +215,7 @@ impl App {
         }
         self.worktree_sheet(ctx);
         self.closing_sheet(ctx);
+        self.link_sheets(ctx);
         if self.sign_in {
             // The self-test shows it signed out, whatever this computer is.
             let state = if self.selftest.is_some() { crate::teams::account::State::SignedOut } else { self.services.account.state() };
@@ -229,6 +231,50 @@ impl App {
             Some(Outcome::Closed) => self.usage = None,
             Some(Outcome::ReadAgain) => self.read_usage(),
             Some(Outcome::Open) | None => {}
+        }
+    }
+
+    /// Pairing by clicking Allow: another computer's question first, then the one asked from here.
+    fn link_sheets(&mut self, ctx: &egui::Context) {
+        let p = palette(self.settings.theme);
+        let machines = self.services.machines.clone();
+        let mut requests = machines.links.requests.lock().unwrap();
+        requests.retain(|r| r.until > std::time::Instant::now());
+        if let Some(request) = requests.first() {
+            self.linking = true;
+            if !std::mem::replace(&mut self.link_told, true) && self.selftest.is_none() {
+                let _ = self.services.notifier.show(&format!("{} wants to connect", request.name), "Open agterm to allow it or not.", "", self.settings.notify_sound);
+            }
+            ctx.request_repaint_after(std::time::Duration::from_secs(5));
+            let Some(allowed) = super::link_view::allow(ctx, p, &request.name, &request.code) else { return };
+            request.answer(allowed);
+            requests.remove(0);
+            self.link_told = false;
+            if allowed && !self.settings.run_tasks {
+                self.settings.run_tasks = true;
+                self.services.tasks.turn(true);
+            }
+            return;
+        }
+        drop(requests);
+        self.link_told = false;
+        let asking = machines.links.asking.lock().unwrap().clone();
+        self.linking = asking.is_some();
+        let open = match asking {
+            None => return,
+            Some(Asking::Waiting { name, code, .. }) => super::link_view::waiting(ctx, p, &name, &code),
+            Some(Asking::Failed { name, error }) => super::link_view::failed(ctx, p, &name, &error),
+            Some(Asking::Paired { computer, code }) => {
+                self.computers.borrow_mut().add(&code);
+                if let Some(pairing) = agterm_worker::config::parse_code(&code) {
+                    self.settings.linked.insert(computer.id, pairing.name);
+                }
+                false
+            }
+        };
+        if !open {
+            *machines.links.asking.lock().unwrap() = None;
+            self.linking = false;
         }
     }
 

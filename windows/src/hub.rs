@@ -121,13 +121,18 @@ impl Hub {
         *self.waker.lock().unwrap() = Some(wake);
     }
 
+    /// Has the window look at what's waiting for it.
+    pub fn wake(&self) {
+        if let Some(wake) = self.waker.lock().unwrap().clone() {
+            wake();
+        }
+    }
+
     /// Hands `request` to the window and waits for its answer (a new tab's id). Not for the UI thread.
     pub fn ask_ui(&self, request: UiRequest) -> Result<String, String> {
         let (tx, rx) = sync_channel(1);
         self.requests.lock().unwrap().push_back((request, tx));
-        if let Some(wake) = self.waker.lock().unwrap().clone() {
-            wake();
-        }
+        self.wake();
         rx.recv_timeout(UI_TIMEOUT).map_err(|_| "agterm's window isn't answering.".to_string())?
     }
 

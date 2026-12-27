@@ -75,7 +75,7 @@ No administrator rights are needed. Settings and tabs are kept in `%APPDATA%\agt
 - **Tasks on other computers.** Paste a Mac's or PC's pairing code in Settings → Computers, and agents get
   `list_computers` and `run_on_computer`; in a shell it's `agterm-remote run -- "<command>"` (`src/remote/`). It
   sends only what differs, without git-ignored files, so a repo needs Git for Windows here, or git in its distro.
-- **Tasks from other computers.** Settings → "Let my other computers run tasks on this PC" does what the separate
+- **Tasks from other computers.** Settings → "Let my other computers use this PC" does what the separate
   `agterm-worker.exe` did (`windows-worker/README.md`), as `agterm.exe --worker`, started when you sign in. It
   keeps the old program's pairing code and removes that program.
 - **`agterm <folder>`** opens a tab there. There is one window per user; a second launch goes to it.

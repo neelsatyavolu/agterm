@@ -303,8 +303,13 @@ extension TerminalView {
             // into account, matching processSizeChange(). Computing columns from
             // the raw frame width here would over-count by the scroller width,
             // so zooming the font in and back out would drift the column count.
-            let newCols = Int(getEffectiveWidth(size: frame.size) / cellDimension.width)
-            let newRows = Int(frame.height / cellDimension.height)
+            var newCols = Int(getEffectiveWidth(size: frame.size) / cellDimension.width)
+            var newRows = Int(frame.height / cellDimension.height)
+            #if os(macOS)
+            // agterm: another computer set the grid (`fixedGrid`).
+            fitFixedGrid()
+            if let fixedGrid { (newCols, newRows) = fixedGrid }
+            #endif
             resize(cols: newCols, rows: newRows)
         }
         updateCaretView()
@@ -387,8 +392,12 @@ extension TerminalView {
         if newSize.width == 0 && newSize.height == 0 {
             return false
         }
-        let newRows = Int (newSize.height / cellDimension.height)
-        let newCols = Int (getEffectiveWidth (size: newSize) / cellDimension.width)
+        var newRows = Int (newSize.height / cellDimension.height)
+        var newCols = Int (getEffectiveWidth (size: newSize) / cellDimension.width)
+        #if os(macOS)
+        // agterm: another computer set the grid (`fixedGrid`).
+        if let fixedGrid { (newCols, newRows) = fixedGrid }
+        #endif
         
         if newCols != terminal.cols || newRows != terminal.rows {
             selection.active = false
@@ -1823,7 +1832,7 @@ extension TerminalView {
             }
             let renderMode = displayBuffer.lines [row].renderMode
             let lineOffset = calcLineOffset(forRow: row)
-            let lineOrigin = CGPoint(x: 0, y: frame.height - lineOffset)
+            let lineOrigin = CGPoint(x: 0, y: bounds.height - lineOffset)
 
             switch renderMode {
             case .single:
@@ -2358,7 +2367,7 @@ extension TerminalView {
             redrawEnd = min(terminal.rows - 1,
                             dependencies.upperBound - displayBuffer.yDisp)
         }
-        let baseLine = frame.height
+        let baseLine = bounds.height
         var region: CGRect
         // `rowStart`/`rowEnd` come from the terminal's update range, which is recorded
         // in `buffer.y` space (relative to `yBase`, the live screen). The rect below
@@ -2372,11 +2381,11 @@ extension TerminalView {
         // draw still only repaints rows intersecting the dirty rect and reads each
         // from its correct `yDisp`-relative buffer line.
         if displayBuffer.yDisp != displayBuffer.yBase {
-            region = CGRect (x: 0, y: 0, width: frame.width, height: frame.height)
+            region = CGRect (x: 0, y: 0, width: bounds.width, height: bounds.height)
         } else {
             region = CGRect (x: 0,
                              y: baseLine - (cellDimension.height + CGFloat(redrawEnd) * cellDimension.height),
-                             width: frame.width,
+                             width: bounds.width,
                              height: CGFloat(redrawEnd-redrawStart + 1) * cellDimension.height)
 
             // If we are the last line, we should also queue a refresh for the "remaining" bits at the
@@ -2384,7 +2393,7 @@ extension TerminalView {
             if redrawEnd == terminal.rows - 1 {
                 let oh = region.height
                 let oy = region.origin.y
-                region = CGRect (x: 0, y: 0, width: frame.width, height: oh + oy)
+                region = CGRect (x: 0, y: 0, width: bounds.width, height: oh + oy)
             } else {
                 // Region ends mid-screen (a restricted DECSTBM region): extend the
                 // invalidation down by one cell so the sub-cell remainder just below the
@@ -2392,7 +2401,7 @@ extension TerminalView {
                 // only rowEnd == rows-1 got this, leaving a one-row ghost below the region.
                 let extra = cellDimension.height
                 let newY = max (0, region.origin.y - extra)
-                region = CGRect (x: 0, y: newY, width: frame.width, height: region.maxY - newY)
+                region = CGRect (x: 0, y: newY, width: bounds.width, height: region.maxY - newY)
             }
         }
 #if canImport(MetalKit)
@@ -2485,7 +2494,7 @@ extension TerminalView {
         let lineOrigin = CGPoint(x: 0, y: offset)
         #else
         let offset = (cellDimension.height * (CGFloat(buffer.y-(buffer.yDisp-buffer.yBase)+1)))
-        let lineOrigin = CGPoint(x: 0, y: frame.height - offset)
+        let lineOrigin = CGPoint(x: 0, y: bounds.height - offset)
         #endif
         let charUnderCursor = buffer.lines [vy][buffer.x]
         // Span the caret across the full character so a block cursor covers a

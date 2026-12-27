@@ -7,7 +7,8 @@ import Foundation
 /// longer stops when idle; `--idle-stop <seconds>` then exits once `SessionServer.quietFor` passes
 /// that, which stops a Fly machine (its proxy starts it again for the next connection).
 /// On a Mac that lets paired Macs run tasks (Settings → Macs), `--mac-listen <port>` with
-/// `--mac-name <name>` serves them instead, over `MacLink`, with the secret in `AGTERM_MAC_SECRET`.
+/// `--mac-name <name>` serves them instead, over `MacLink`, with the secret in `AGTERM_MAC_SECRET`;
+/// `--window <path>` is the app's socket for showing its tabs on them.
 /// The helper owns every tab's shell so it survives the app quitting (see SessionServer). It is
 /// the app's own executable, so macOS privacy checks for its shells (Full Disk Access and the
 /// like) see agterm's code identity even after the app quits.
@@ -71,6 +72,7 @@ public enum SessionHelperMain {
             server.idleExitAfter = nil
             try server.start()
             let gateway = SessionGateway(socketPath: socketPath, host: "127.0.0.1", port: 0, token: MacLink.token(secret: secret))
+            gateway.window = value(of: "--window", in: arguments).map(WindowSocket.init)
             let listener = try MacListener(port: port, secret: secret, serviceName: value(of: "--mac-name", in: arguments)) { gateway.serve($0) }
             try listener.start()
             stopOnSignals(server) {

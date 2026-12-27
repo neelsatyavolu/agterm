@@ -1,6 +1,6 @@
 import AgTermCore
 import AgTermSessionKit
-import Foundation
+import AppKit
 
 /// My machines: this Mac's agent tabs and those on the user's other computers (Macs and Windows
 /// PCs signed in to the same agterm Teams account) reach each other through consult's own
@@ -33,7 +33,7 @@ final class MyMachines: ObservableObject {
         cachedRows = []
         // Turned off: an empty report takes this Mac's tabs off the list at once.
         if let signedIn = TeamsAccount.shared.token { put([], token: signedIn) }
-        if on { report() }
+        if on { report() } else { ComputerLinks.shared.refresh(olderThan: 0) }
     }
 
     private func repeatEvery(_ seconds: TimeInterval, _ work: @escaping @MainActor () -> Void) -> Timer {
@@ -45,6 +45,7 @@ final class MyMachines: ObservableObject {
     // MARK: This Mac's tabs, for the other machines
 
     private func report() {
+        if NSApp.isActive || !ComputerLinks.shared.hasLooked { ComputerLinks.shared.refresh(olderThan: 110) }
         guard let token else { return }
         // Cloud tabs stay out, as for team sessions: agterm can't promise a message lands in the agent.
         let rows = sessions.tabs().filter { !$0.isCloud }.compactMap { tab -> TeamSessionsWire.Session? in
@@ -58,7 +59,9 @@ final class MyMachines: ObservableObject {
     private func put(_ rows: [TeamSessionsWire.Session], token: String) {
         Task {
             do {
-                let body = ["sessions": try rows.map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) }]
+                var body: [String: Any] = ["sessions": try rows.map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) }]
+                // What the other computers list this one as; not when it was just turned off.
+                if enabled { body["computer"] = ["system": "mac"] }
                 let _: Ignored = try await TeamsAccount.send("PUT", "/api/me/live-sessions", body: body, token: token)
             } catch {
                 handle(error)
@@ -92,6 +95,7 @@ final class MyMachines: ObservableObject {
                 let _: Ignored? = try? await TeamsAccount.send("POST", "/api/me/session-requests/\(request.id)/answer", body: body, token: token)
             }
         }
+        if request.kind == "link" { return ComputerLinks.shared.asked(by: request.from, key: request.body, finish: finish) }
         guard let tab = sessions.tabs().first(where: { $0.tabID == request.sessionKey && !$0.isCloud }) else {
             return finish(.failure(Self.failure("That tab was closed.")))
         }
@@ -159,7 +163,7 @@ final class MyMachines: ObservableObject {
         throw Self.failure("No answer came back in time.")
     }
 
-    private static let offMessage = "Sign in to agterm Teams and turn on Connect my other machines in agterm Settings → Teams & Phone."
+    private static let offMessage = "Sign in to agterm and turn on Connect my other machines in agterm Settings → Teams & Phone."
 
     private func handle(_ error: Error) {
         if case TeamsAccount.TeamsError.unauthorized = error { return TeamsAccount.shared.tokenRejected() }

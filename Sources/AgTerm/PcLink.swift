@@ -2,13 +2,15 @@ import AgTermCore
 import AgTermSessionKit
 import Foundation
 
-/// A paired PC's live tabs, over the same link as its tasks (`MacHost`) and straight to it, with no
+/// A paired PC's or Mac's live tabs, over the same link as its tasks (`MacHost`) and straight to it, with no
 /// server between. One connection asks for the tab list and is answered when it changes; the tab on
 /// screen has one of its own (`HelperLink`). Nothing runs once `stop` is called.
 final class PcLink: SessionEndpoint {
     private static let timeout: TimeInterval = 5
     /// The PC answers within 25 s even when nothing changed; past this it has gone.
     private static let silence: TimeInterval = 40
+    /// A Mac's worker from before 1.9 never answers about tabs; opening agterm there takes 15 s at most.
+    private static let firstAnswer: TimeInterval = 20
     private static let retries: [TimeInterval] = [1, 2, 5, 10, 30]
 
     let host: MacHost
@@ -60,14 +62,15 @@ final class PcLink: SessionEndpoint {
     }
 
     private func ask(_ connection: WireConnection, _ params: [String: Any]) {
+        let first = params["after"] == nil
         try? connection.send(.call(ComputerTabs.call(id: 0, "window.tabs", params)))
         deadline?.cancel()
         let item = DispatchWorkItem { [weak self, weak connection] in
             guard let self, let connection else { return }
-            self.lost(connection, WireError.timedOut)
+            self.lost(connection, first && !self.host.pairing.isWindows ? self.tooOld : WireError.timedOut)
         }
         deadline = item
-        queue.asyncAfter(deadline: .now() + Self.silence, execute: item)
+        queue.asyncAfter(deadline: .now() + (first ? Self.firstAnswer : Self.silence), execute: item)
     }
 
     private func received(_ data: Data, on connection: WireConnection) {
@@ -152,6 +155,12 @@ final class PcLink: SessionEndpoint {
         }
     }
 
+    private var tooOld: ComputerTabs.Failure {
+        let name = host.pairing.name
+        guard host.pairing.isWindows else { return ComputerTabs.Failure("Update agterm on \(name) and open it once.") }
+        return ComputerTabs.Failure("Update agterm on \(name), then turn on \u{201C}Let my other computers use this PC\u{201D} in its Settings → Computers.")
+    }
+
     /// Connected, and sure the PC's agterm can show its tabs: agterm-worker.exe and agterm before
     /// 1.7 run tasks but never answer `hello`.
     private func greeted() throws -> WireConnection {
@@ -161,7 +170,7 @@ final class PcLink: SessionEndpoint {
             return connection
         } catch WireError.timedOut {
             connection.close()
-            throw ComputerTabs.Failure("Update agterm on \(host.pairing.name), then turn on \u{201C}Let my other computers run tasks on this PC\u{201D} in its Settings → Computers.")
+            throw tooOld
         } catch {
             connection.close()
             throw error

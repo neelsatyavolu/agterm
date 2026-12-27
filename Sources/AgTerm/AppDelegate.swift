@@ -37,9 +37,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Analytics.start()
         KeepAwake.shared.start()
         PerchLink.shared.start()
+        SharedTabs.shared.controller = controller
+        ComputerLinks.shared.controller = controller
         MacWorker.update()
         // Read transcripts in the background once launch has settled, so Window → Usage opens ready.
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { UsageScanner.shared.scan { _ in } }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        MainActor.assumeIsolated { ComputerLinks.shared.refresh(olderThan: 60) }
     }
 
     /// Every other installed agent, listed when the menu opens (the PATH is found after launch).

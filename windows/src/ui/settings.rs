@@ -58,6 +58,8 @@ pub struct Facts<'a> {
     pub update: UpdateState,
     pub tasks: &'a Tasks,
     pub computers: &'a std::cell::RefCell<Computers>,
+    /// Your computers signed in to the same account.
+    pub signed_in: Vec<crate::teams::links::Computer>,
 }
 
 pub enum Action {
@@ -70,6 +72,7 @@ pub enum Action {
     InstallUpdate(Release),
     RunTasks(bool),
     NewPairingCode,
+    Connect(crate::teams::links::Computer),
     Copy(String),
 }
 
@@ -330,13 +333,13 @@ fn teams_page(ui: &mut Ui, settings: &mut Settings, p: &Palette, facts: &Facts, 
 }
 
 fn computers(ui: &mut Ui, settings: &mut Settings, p: &Palette, facts: &Facts, actions: &mut Vec<Action>) {
-    heading(ui, "Tasks from other computers");
+    heading(ui, "Use this PC from other computers");
     let tasks = facts.tasks.state();
     let mut on = settings.run_tasks;
-    if ui.add_enabled(!tasks.busy, egui::Checkbox::new(&mut on, "Let my other computers run tasks on this PC")).changed() {
+    if ui.add_enabled(!tasks.busy, egui::Checkbox::new(&mut on, "Let my other computers use this PC")).changed() {
         actions.push(Action::RunTasks(on));
     }
-    note(ui, p, "Agents on your Macs and other PCs can send builds and tests here. It starts when you sign in and keeps running with agterm closed. Anyone with the pairing code can run commands as you.");
+    note(ui, p, "Your Macs can open this PC's tabs, and agents on your Macs and other PCs can send builds and tests here. It starts when you sign in and keeps running with agterm closed. Anyone with the pairing code can run commands as you.");
     if tasks.separate && !settings.run_tasks {
         note(ui, p, "agterm-worker is doing this now. Turning this on takes over from it and removes it; your computers stay paired.");
     }
@@ -358,8 +361,11 @@ fn computers(ui: &mut Ui, settings: &mut Settings, p: &Palette, facts: &Facts, a
     }
     ui.add_space(6.0);
     heading(ui, "Send tasks to other computers");
-    let error = facts.computers.borrow_mut().show(ui, p);
-    note(ui, p, "Agents here can run builds and tests on these with agterm-remote, in a copy of the project. The code is in the other computer's agterm Settings, where it lets others run tasks on it. New tabs' agents are told about it.");
+    let mut connect = None;
+    let others = crate::teams::links::unpaired(&facts.signed_in, &facts.computers.borrow().names(), &settings.linked);
+    let error = facts.computers.borrow_mut().show(ui, p, &others, &mut connect);
+    actions.extend(connect.map(Action::Connect));
+    note(ui, p, "Agents here can run builds and tests on these with agterm-remote, in a copy of the project. Computers signed in to your account appear by themselves: click Connect, then Allow on the other one. Or paste the code from its agterm Settings. New tabs' agents are told about it.");
     if let Some(error) = error {
         problem(ui, p, &error);
     }

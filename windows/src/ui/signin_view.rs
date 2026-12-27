@@ -1,4 +1,4 @@
-//! "Connect your computers": shown once to someone who isn't signed in to agterm Teams, with what
+//! "Connect your computers": shown once to someone who isn't signed in, with what
 //! signing in adds and what it shares.
 
 use super::settings::Action;
@@ -15,14 +15,14 @@ pub fn show(ctx: &egui::Context, p: &Palette, state: &State, error: Option<&str>
     let title = if matches!(state, State::SignedIn { .. }) { "You're signed in" } else { "Connect your computers" };
     let open = sheet::show_titled(ctx, p, "sign-in", title, WIDTH, |_| {}, |ui| {
         let lead = match state {
-            State::SignedOut => "Sign in with your agterm Teams account here and on each of your other computers.".to_string(),
+            State::SignedOut => "Sign in with Xanom, GitHub or Google here and on each of your other computers.".to_string(),
             State::Linking { code, .. } => format!("Finish signing in in your browser. Code: {code}"),
-            State::SignedIn { name, .. } => format!("This PC is linked to {}. Sign in on your other computers too, and their agents show up here.", if name == "Signed in" { "your account" } else { name }),
+            State::SignedIn { name, .. } => format!("This PC is linked to {}. Sign in on your other computers too, and they show up in Settings, Computers.", if name == "Signed in" { "your account" } else { name }),
         };
         ui.add(egui::Label::new(RichText::new(lead).color(p.fg2())).wrap());
         row(ui, p, "Your agents work across computers", "An agent here can see, ask and message the agents on your other PCs and Macs.");
         row(ui, p, "Work with a team", "Let your agents coordinate with teammates' agents. You can sign in without a team.");
-        row(ui, p, "Use this PC's tabs from your Mac", "Turn on \u{201c}Let my other computers run tasks on this PC\u{201d} in Settings, Computers. This one doesn't need an account.");
+        row(ui, p, "Use this PC's tabs from your Mac", "Pick this PC in agterm's menu on the Mac, then click Allow here. Without an account, pair with a code from Settings, Computers.");
         if !matches!(state, State::SignedIn { .. }) {
             ui.add_space(12.0);
             ui.separator();

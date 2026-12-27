@@ -9,6 +9,7 @@ use super::keys::Command;
 use super::settings::Page;
 use crate::panes::Axis;
 use crate::rpc;
+use crate::teams::links::{Asking, Computer};
 use crate::theme::ThemeId;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -119,8 +120,31 @@ fn scenes() -> VecDeque<Scene> {
             app.sign_in = true;
         }),
         ("sign-in-paper", |app, _| app.settings.theme = ThemeId::Paper),
-        ("memory-ink", |app, _| {
+        ("link-allow-ink", |app, _| {
             app.sign_in = false;
+            app.settings.theme = ThemeId::Ink;
+            drop(app.services.machines.links.add_request("Neel's MacBook Pro", "self-test"));
+        }),
+        ("link-allow-paper", |app, _| app.settings.theme = ThemeId::Paper),
+        ("link-waiting-ink", |app, _| {
+            app.settings.theme = ThemeId::Ink;
+            let links = &app.services.machines.links;
+            links.requests.lock().unwrap().clear();
+            *links.asking.lock().unwrap() = Some(Asking::Waiting { id: 0, name: "Neel's MacBook Pro".into(), code: "K7QF-2MXA".into() });
+        }),
+        ("link-failed-paper", |app, _| {
+            app.settings.theme = ThemeId::Paper;
+            *app.services.machines.links.asking.lock().unwrap() = Some(Asking::Failed { name: "Neel's MacBook Pro".into(), error: "It wasn't allowed on Neel's MacBook Pro.".into() });
+        }),
+        ("link-computers-ink", |app, _| {
+            app.settings.theme = ThemeId::Ink;
+            let links = &app.services.machines.links;
+            *links.asking.lock().unwrap() = None;
+            links.set_computers(vec![Computer { id: "mm-1".into(), name: "Neel's MacBook Pro".into(), system: "mac".into() }]);
+            settings_page(app, Page::Computers);
+        }),
+        ("memory-ink", |app, _| {
+            app.settings_open = false;
             app.settings.theme = ThemeId::Ink;
             app.memory = Some(super::selftest_sheets::memory());
         }),

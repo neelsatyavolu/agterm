@@ -1,7 +1,7 @@
 import AgTermCore
 import AppKit
 
-/// The PC whose tabs the window is showing: its list, the tab you're in and that tab's terminal.
+/// The PC or Mac whose tabs the window is showing: its list, the tab you're in and that tab's terminal.
 /// Only the tab on screen is streamed. Main queue.
 final class ViewedComputer {
     let name: String

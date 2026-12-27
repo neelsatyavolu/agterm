@@ -2,9 +2,10 @@ import AgTermCore
 import AppKit
 import SwiftUI
 
-/// Settings → Macs & PCs: let your other Macs run tasks on this one, and pick the Macs and
+/// Settings → Macs & PCs: let your other Macs use this one, and pick the Macs and
 /// Windows PCs this one's agents can send tasks to with `agterm-remote`.
 struct MacsPane: View {
+    @ObservedObject private var links = ComputerLinks.shared
     @State private var workerOn = MacWorker.isEnabled
     @State private var paired = MacPairings.all
     @State private var code = ""
@@ -17,7 +18,7 @@ struct MacsPane: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Let my other Macs run tasks on this Mac", isOn: $workerOn)
+                Toggle("Let my other Macs use this Mac", isOn: $workerOn)
                     .onChange(of: workerOn) { _, on in MacWorker.setEnabled(on) }
                 if workerOn {
                     LabeledContent("Pairing code") {
@@ -31,7 +32,7 @@ struct MacsPane: View {
             } header: {
                 Text("This Mac")
             } footer: {
-                Footnote("Paired Macs can run commands here as you, in a copy of their project under ~/\(MacTask.tasksFolder), even while agterm is closed. Treat the pairing code like a password. A new code unpairs every Mac that has the old one.")
+                Footnote("Paired Macs can show this Mac's tabs and type in them, and run commands here as you, in a copy of their project under ~/\(MacTask.tasksFolder), even while agterm is closed. Treat the pairing code like a password. A new code unpairs every Mac that has the old one.")
             }
             .confirmationDialog("Make a new pairing code?", isPresented: $confirmingNewCode) {
                 Button("New Code", role: .destructive) {
@@ -49,11 +50,21 @@ struct MacsPane: View {
             } header: {
                 Text("Windows PCs")
             } footer: {
-                Footnote("On the PC, unzip and open agterm (Windows may warn that it's from an unknown publisher: More info → Run anyway). In its Settings, turn on \"Let my other computers run tasks on this PC\", copy the pairing code and paste it below. It keeps working with agterm closed. A PC that already runs agterm-worker stays paired. If Windows Firewall asks, allow it on private networks. Commands sent to a PC run in PowerShell.")
+                Footnote("On the PC, unzip and open agterm (Windows may warn that it's from an unknown publisher: More info → Run anyway). In its Settings, turn on \"Let my other computers use this PC\", copy the pairing code and paste it below. It keeps working with agterm closed. A PC that already runs agterm-worker stays paired. If Windows Firewall asks, allow it on private networks. Commands sent to a PC run in PowerShell.")
             }
 
             Section {
                 ForEach(paired, id: \.name) { mac in row(mac) }
+                ForEach(links.unpaired) { computer in
+                    LabeledContent {
+                        Button("Connect…") { links.connect(to: computer) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(computer.name)
+                            Text((computer.system == "windows" ? "Windows PC" : "Mac") + " · signed in to your account").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
                 LabeledContent {
                     Button("Add") { add() }.disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 } label: {
@@ -65,10 +76,14 @@ struct MacsPane: View {
             } header: {
                 Text("Computers this Mac can use")
             } footer: {
-                Footnote("Agents in agterm tabs are told about these computers, including agents already running when you add one, and run heavy commands there with agterm-remote run -- <command>, which copies the repo over (git-ignored files stay here), runs the command there and shows its output in the tab. You can use it too. The first one is the default. Get a code from the other Mac's Settings → Macs & PCs, or from agterm's Settings on a PC.")
+                Footnote("Computers signed in to your account appear here by themselves: click Connect, then Allow on the other one. Without an account, paste a code from the other Mac's Settings → Macs & PCs, or from agterm's Settings on a PC. Switch to a computer's tabs with the menu at the top left. Agents in agterm tabs are told about these computers, including agents already running when you add one, and run heavy commands there with agterm-remote run -- <command>, which copies the repo over (git-ignored files stay here), runs the command there and shows its output in the tab. You can use it too. The first one is the default.")
             }
         }
-        .onAppear { paired = MacPairings.all }
+        .onAppear {
+            paired = MacPairings.all
+            links.refresh(olderThan: 10)
+        }
+        .onReceive(links.objectWillChange) { _ in DispatchQueue.main.async { paired = MacPairings.all } }
     }
 
     private func row(_ mac: MacPairing) -> some View {
