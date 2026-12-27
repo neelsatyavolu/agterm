@@ -10,6 +10,8 @@ import { isoPlusDays, nowIso } from "./db";
 import { parseCookies, unauthorized } from "./http";
 
 const SESSION_DAYS = 30;
+/** A device's last_seen_at is written at most this often; desktops call several times a minute. */
+const LAST_SEEN_EVERY_MS = 60_000;
 export const SESSION_MAX_AGE = SESSION_DAYS * 86_400;
 
 export interface Principal {
@@ -55,15 +57,17 @@ export async function authenticate(req: Request, env: Env): Promise<Principal | 
   if (auth?.startsWith("Bearer ")) {
     const hash = await sha256(auth.slice(7).trim());
     const row = await env.DB.prepare(
-      "SELECT device_id, user_id FROM device_tokens WHERE token_hash = ? AND revoked_at IS NULL",
+      "SELECT device_id, user_id, last_seen_at FROM device_tokens WHERE token_hash = ? AND revoked_at IS NULL",
     )
       .bind(hash)
-      .first<{ device_id: string; user_id: string }>();
+      .first<{ device_id: string; user_id: string; last_seen_at: string | null }>();
     if (!row) return null;
     // Sync freshness is what dashboards show as "last seen".
-    await env.DB.prepare("UPDATE device_tokens SET last_seen_at = ? WHERE token_hash = ?")
-      .bind(nowIso(), hash)
-      .run();
+    if (!row.last_seen_at || Date.now() - Date.parse(row.last_seen_at) >= LAST_SEEN_EVERY_MS) {
+      await env.DB.prepare("UPDATE device_tokens SET last_seen_at = ? WHERE token_hash = ?")
+        .bind(nowIso(), hash)
+        .run();
+    }
     return { userId: row.user_id, deviceId: row.device_id, via: "device" };
   }
 

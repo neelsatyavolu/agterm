@@ -202,6 +202,31 @@ describe("upload idempotency", () => {
     expect(r!.n).toBe(2);
   });
 
+  it("puts every counter in its own column", async () => {
+    const env = await fixture();
+    const counters = {
+      tokensIn: 1, tokensOut: 2, tokensCacheRead: 3, tokensCacheWrite: 4, tokensReasoning: 5, costUsd: 6.123456789,
+      activeMs: 7, afterHoursMs: 8, weekendMs: 9, sessions: 10, sessionsStarted: 11, turns: 12, toolCalls: 13,
+      peakConcurrent: 14, toolBash: 15, toolEdit: 16, toolRead: 17, toolSearch: 18, toolWeb: 19, toolAgent: 20,
+      toolMcp: 21, toolOther: 22, toolErrors: 23, toolsMeasured: 24, filesChanged: 25, linesAdded: 26,
+      linesRemoved: 27, approvalRequests: 28, approvalWaitMs: 29, localHour: 22, localDow: 6,
+    };
+    await applyUpload(env, "emp1", "dev1", payload("columns", [bucket({ model: "123", ...counters })]));
+    const row = await env.DB.prepare("SELECT * FROM metric_hourly").first<Record<string, unknown>>();
+    const snake = (k: string) => k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+    expect(row).toMatchObject({
+      team_id: "tm1", user_id: "emp1", device_id: "dev1", hour_utc: "2026-07-29T14", provider: "ClaudeCode",
+      model: "123", project_key: "helios-api", cost_incomplete: 1,
+      ...Object.fromEntries(Object.entries(counters).map(([k, v]) => [snake(k), v])),
+    });
+  });
+
+  it("keeps the last of two buckets with the same key in one batch", async () => {
+    const env = await fixture();
+    await applyUpload(env, "emp1", "dev1", payload("twice", [bucket({ tokensIn: 1 }), bucket({ tokensIn: 2 })]));
+    expect((await rows(env)).map((r) => r.tokens_in)).toEqual([2]);
+  });
+
   it("fans out to every active membership", async () => {
     const env = await fixture();
     await seedUser(env, "owner2");

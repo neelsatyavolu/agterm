@@ -157,6 +157,10 @@ const ACCOUNT_METRIC_COLS = [
   "cost_incomplete", "active_ms", "turns",
 ] as const;
 
+/** The first `count` entries of each row in the bound JSON array of rows, as a SELECT list. */
+const jsonFields = (count: number): string =>
+  Array.from({ length: count }, (_, i) => `b.value ->> ${i}`).join(", ");
+
 const int = (v: unknown): number => {
   const n = Math.trunc(Number(v ?? 0));
   return Number.isFinite(n) && n >= 0 ? n : 0;
@@ -363,8 +367,10 @@ export async function applyUpload(
        files_changed, lines_added, lines_removed,
        approval_requests, approval_wait_ms,
        local_hour, local_dow, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-               ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     )
+     SELECT t.value, ?, ?, ${jsonFields(36)}, ?
+       FROM json_each(?) AS t, json_each(?) AS b
+      WHERE true
      ON CONFLICT (team_id, user_id, device_id, hour_utc, provider, model, project_key)
      DO UPDATE SET
        tokens_in = excluded.tokens_in,
@@ -403,65 +409,66 @@ export async function applyUpload(
      ${changedOrDue("metric_hourly", METRIC_COLS)}`,
   );
 
+  // Each batch is one statement with its rows as JSON: a desktop re-sends thousands of buckets every
+  // two minutes, and binding 40 values for each of them was most of this Worker's CPU time.
   let latestHour = "";
-  for (const teamId of teams) {
-    for (const b of payload.buckets) {
+  const teamsJson = JSON.stringify(teams);
+  if (teams.length && payload.buckets.length) {
+    const rows = payload.buckets.map((b) => {
       if (b.hourUtc > latestHour) latestHour = b.hourUtc;
-      statements.push(
-        upsert.bind(
-          teamId,
-          userId,
-          deviceId,
-          b.hourUtc,
-          label(b.provider, 40) || "unknown",
-          label(b.model, 60),
-          label(b.projectKey, 64),
-          int(b.tokensIn),
-          int(b.tokensOut),
-          int(b.tokensCacheRead),
-          int(b.tokensCacheWrite),
-          int(b.tokensReasoning),
-          num(b.costUsd),
-          b.costIncomplete === false ? 0 : 1,
-          int(b.activeMs),
-          int(b.afterHoursMs),
-          int(b.weekendMs),
-          int(b.sessions),
-          optionalInt(b.sessionsStarted),
-          int(b.turns),
-          int(b.toolCalls),
-          int(b.peakConcurrent),
-          int(b.toolBash),
-          int(b.toolEdit),
-          int(b.toolRead),
-          int(b.toolSearch),
-          int(b.toolWeb),
-          int(b.toolAgent),
-          int(b.toolMcp),
-          int(b.toolOther),
-          int(b.toolErrors),
-          int(b.toolsMeasured),
-          int(b.filesChanged),
-          int(b.linesAdded),
-          int(b.linesRemoved),
-          int(b.approvalRequests),
-          int(b.approvalWaitMs),
-          clamp(b.localHour, 0, 23),
-          clamp(b.localDow, 0, 6),
-          now,
-        ),
-      );
-    }
+      return [
+        b.hourUtc,
+        label(b.provider, 40) || "unknown",
+        label(b.model, 60),
+        label(b.projectKey, 64),
+        int(b.tokensIn),
+        int(b.tokensOut),
+        int(b.tokensCacheRead),
+        int(b.tokensCacheWrite),
+        int(b.tokensReasoning),
+        num(b.costUsd),
+        b.costIncomplete === false ? 0 : 1,
+        int(b.activeMs),
+        int(b.afterHoursMs),
+        int(b.weekendMs),
+        int(b.sessions),
+        optionalInt(b.sessionsStarted),
+        int(b.turns),
+        int(b.toolCalls),
+        int(b.peakConcurrent),
+        int(b.toolBash),
+        int(b.toolEdit),
+        int(b.toolRead),
+        int(b.toolSearch),
+        int(b.toolWeb),
+        int(b.toolAgent),
+        int(b.toolMcp),
+        int(b.toolOther),
+        int(b.toolErrors),
+        int(b.toolsMeasured),
+        int(b.filesChanged),
+        int(b.linesAdded),
+        int(b.linesRemoved),
+        int(b.approvalRequests),
+        int(b.approvalWaitMs),
+        clamp(b.localHour, 0, 23),
+        clamp(b.localDow, 0, 6),
+      ];
+    });
+    statements.push(upsert.bind(userId, deviceId, now, teamsJson, JSON.stringify(rows)));
   }
 
   const accountBuckets = payload.accountBuckets ?? [];
-  if (accountBuckets.length) {
+  if (teams.length && accountBuckets.length) {
     const accountUpsert = env.DB.prepare(
       `INSERT INTO metric_account_hourly (
          team_id, user_id, device_id, hour_utc, provider, identity_hash,
          tokens_in, tokens_out, tokens_cache_read, tokens_cache_write, tokens_reasoning,
          cost_usd, cost_incomplete, active_ms, turns, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       )
+       SELECT t.value, ?, ?, ${jsonFields(12)}, ?
+         FROM json_each(?) AS t, json_each(?) AS b
+        WHERE true
        ON CONFLICT (team_id, user_id, device_id, hour_utc, provider, identity_hash)
        DO UPDATE SET
          tokens_in = excluded.tokens_in,
@@ -476,19 +483,16 @@ export async function applyUpload(
          updated_at = excluded.updated_at
        ${changedOrDue("metric_account_hourly", ACCOUNT_METRIC_COLS)}`,
     );
-    for (const teamId of teams) {
-      for (const b of accountBuckets) {
-        if (b.hourUtc > latestHour) latestHour = b.hourUtc;
-        statements.push(
-          accountUpsert.bind(
-            teamId, userId, deviceId, b.hourUtc, b.provider, b.identityHash,
-            int(b.tokensIn), int(b.tokensOut), int(b.tokensCacheRead), int(b.tokensCacheWrite),
-            int(b.tokensReasoning), num(b.costUsd), b.costIncomplete === false ? 0 : 1,
-            int(b.activeMs), int(b.turns), now,
-          ),
-        );
-      }
-    }
+    const rows = accountBuckets.map((b) => {
+      if (b.hourUtc > latestHour) latestHour = b.hourUtc;
+      return [
+        b.hourUtc, b.provider, b.identityHash,
+        int(b.tokensIn), int(b.tokensOut), int(b.tokensCacheRead), int(b.tokensCacheWrite),
+        int(b.tokensReasoning), num(b.costUsd), b.costIncomplete === false ? 0 : 1,
+        int(b.activeMs), int(b.turns),
+      ];
+    });
+    statements.push(accountUpsert.bind(userId, deviceId, now, teamsJson, JSON.stringify(rows)));
   }
 
   const labels = payload.accountLabels ?? [];
