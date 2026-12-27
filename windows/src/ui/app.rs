@@ -45,6 +45,8 @@ pub struct App {
     pub(crate) closing: Option<String>,
     /// Whether agterm is keeping the PC awake now.
     awake: bool,
+    /// The "Connect your computers" window is open.
+    pub(crate) sign_in: bool,
     pub(crate) memory: Option<super::memory_view::MemoryView>,
     pub(crate) usage: Option<super::usage_view::UsageView>,
     pub(crate) scanner: Arc<super::usage_view::Scanner>,
@@ -108,6 +110,7 @@ impl App {
             worktree: None,
             closing: None,
             awake: false,
+            sign_in: false,
             memory: None,
             usage: None,
             scanner: Default::default(),
@@ -163,6 +166,10 @@ impl App {
         }
         if app.tabs.is_empty() && app.selftest.is_none() {
             app.new_tab(None);
+        }
+        if app.selftest.is_none() && app.persist_check.is_none() && !app.settings.sign_in_shown {
+            app.settings.sign_in_shown = true;
+            app.sign_in = !app.services.account.signed_in();
         }
         app
     }
@@ -315,6 +322,10 @@ impl App {
         if self.computers.borrow_mut().take_changed() && self.profiles.iter().any(|p| p.wsl_distro().is_some()) {
             self.services.problems.extend(super::services::write_wsl(&self.services.setup, &self.settings.skip_permissions).err());
         }
+        self.settings_actions(ctx, actions);
+    }
+
+    pub(crate) fn settings_actions(&mut self, ctx: &egui::Context, actions: Vec<settings::Action>) {
         for action in actions {
             self.settings_action(ctx, action);
         }
@@ -662,7 +673,7 @@ impl App {
     }
 
     fn typing_in_terminal(&self) -> bool {
-        self.renaming.is_none() && self.finder.is_none() && self.command_bar.is_none() && self.commit.is_none() && self.worktree.is_none() && self.closing.is_none() && !self.settings_open && self.memory.is_none() && self.usage.is_none() && !self.search.as_ref().is_some_and(|s| s.focused)
+        self.renaming.is_none() && self.finder.is_none() && self.command_bar.is_none() && self.commit.is_none() && self.worktree.is_none() && self.closing.is_none() && !self.settings_open && self.memory.is_none() && !self.sign_in && self.usage.is_none() && !self.search.as_ref().is_some_and(|s| s.focused)
     }
 
     /// Enter keeps the new name (empty clears it), Escape cancels.

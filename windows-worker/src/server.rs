@@ -43,9 +43,11 @@ pub fn run(tabs: Option<Arc<dyn Tabs>>) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let server = Arc::new(Server { dir, exe, tabs });
     // On macOS and Linux `[::]` takes IPv4 too and the second bind fails, which is fine.
-    let listeners: Vec<TcpListener> = [format!("[::]:{}", config.port), format!("0.0.0.0:{}", config.port)]
+    // Tests listen on this computer only, so Windows doesn't ask about its firewall.
+    let hosts: &[&str] = if std::env::var_os("AGTERM_WORKER_LOOPBACK").is_some() { &["127.0.0.1"] } else { &["[::]", "0.0.0.0"] };
+    let listeners: Vec<TcpListener> = hosts
         .iter()
-        .filter_map(|addr| TcpListener::bind(addr).ok())
+        .filter_map(|host| TcpListener::bind(format!("{host}:{}", config.port)).ok())
         .collect();
     if listeners.is_empty() {
         return Err(format!("port {} is in use; is agterm-worker already running?", config.port));

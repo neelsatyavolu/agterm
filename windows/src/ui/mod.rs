@@ -31,6 +31,7 @@ pub mod selftest_script;
 pub mod selftest_teams;
 mod drops;
 pub mod services;
+mod signin_view;
 pub mod settings;
 pub mod style;
 pub mod tab;

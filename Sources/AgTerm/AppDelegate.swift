@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         TeamsSync.shared.start()
         TeamSessions.shared.start()
         TeamAccounts.shared.start()
+        SignInPrompt.showOnce(over: controller.window)
         UsageMonitor.shared.start()
         RemoteClient.shared.startIfEnabled()
         Analytics.start()
@@ -85,6 +86,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func showWelcome() {
         WelcomeWindowController.shared.show(over: controller)
     }
+
+    @objc func showSignIn() { MainActor.assumeIsolated { SignInPrompt.shared.show(over: controller?.window) } }
 
     @objc func showWhatsNew() {
         guard let controller else { return }
@@ -208,6 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("About agterm", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
             item("What's New…", #selector(AppDelegate.showWhatsNew)),
             item("Welcome to agterm 1.2…", #selector(AppDelegate.showWelcome)),
+            item("Connect Your Computers…", #selector(AppDelegate.showSignIn)),
             .separator(),
             item("Settings…", #selector(AppDelegate.showSettings), ","),
             updatesItem(),

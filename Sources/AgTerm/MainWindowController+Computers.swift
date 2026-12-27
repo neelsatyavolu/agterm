@@ -11,7 +11,7 @@ extension MainWindowController {
 
     func updateComputerButton() {
         for button in [sidebar.computerButton, tabBar.computerButton] {
-            button.name = viewed.map { $0.reconnecting ? "\($0.name): reconnecting" : $0.name } ?? "This Mac"
+            button.name = viewed.map { $0.reconnecting ? "Reconnecting…" : $0.name } ?? "This Mac"
             button.isHidden = viewed == nil && pairedPCs.isEmpty
         }
     }

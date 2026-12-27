@@ -113,8 +113,14 @@ fn scenes() -> VecDeque<Scene> {
                 version: "9.9.9".into(), url: String::new(), size: 1, sha256: String::new(), notes: notes.into(),
             }));
         }),
-        ("memory-ink", |app, _| {
+        ("sign-in-ink", |app, _| {
             app.settings_open = false;
+            app.settings.theme = ThemeId::Ink;
+            app.sign_in = true;
+        }),
+        ("sign-in-paper", |app, _| app.settings.theme = ThemeId::Paper),
+        ("memory-ink", |app, _| {
+            app.sign_in = false;
             app.settings.theme = ThemeId::Ink;
             app.memory = Some(super::selftest_sheets::memory());
         }),

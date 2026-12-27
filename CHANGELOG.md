@@ -3,6 +3,7 @@
 ## 1.7.0 — 2026-12-27
 
 - Added: See and use a paired PC's tabs from your Mac. Click "This Mac" beside the window buttons (or press ⌃⌘M) and pick the PC: the sidebar lists its tabs, and the one you open is live, so you can type in it, open new ones with + and close them. Everything keeps running on the PC when you switch back or lose the connection. The Mac talks straight to the PC, and nothing is sent while you're on This Mac. The PC needs agterm 1.7 with "Let my other computers run tasks on this PC" turned on in Settings → Computers.
+- Added: If you aren't signed in to agterm Teams, agterm asks once, on Mac and Windows, and shows what signing in adds and what it shares. On Mac it's also under agterm → Connect Your Computers.
 
 ## 1.6.1 — 2026-12-26
 
