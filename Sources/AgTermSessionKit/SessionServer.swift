@@ -27,7 +27,7 @@ public final class SessionServer {
     private let build: String
     private let queue = DispatchQueue(label: "agterm.sessions")
     private let finished = DispatchSemaphore(value: 0)
-    private var listener: DispatchSourceRead?
+    private var listener: FDSource.Source?
     private var clients: [ObjectIdentifier: WireConnection] = [:]
     /// Clients that have sent a matching `hello`.
     private var greeted: Set<ObjectIdentifier> = []
@@ -88,7 +88,7 @@ public final class SessionServer {
             unlink(socketPath)
             fd = try UnixSocket.listen(path: socketPath)
         }
-        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        let source = FDSource.read(fd, queue: queue)
         source.setEventHandler { [weak self] in self?.acceptAll(fd) }
         source.setCancelHandler { close(fd) }
         listener = source

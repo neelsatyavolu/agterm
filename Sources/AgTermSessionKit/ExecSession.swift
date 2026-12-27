@@ -9,6 +9,8 @@ final class ExecSession {
     private static let readSize = 64 * 1024
     private static let pauseAbove = 4 * 1024 * 1024
     private static let resumeAt = 1 * 1024 * 1024
+    /// Reads from one output before the queue's other work gets a turn.
+    private static let readsPerTurn = 16
     private static let inputPauseAbove = 1024 * 1024
     private static let inputResumeAt = 64 * 1024
 
@@ -16,7 +18,9 @@ final class ExecSession {
     private let client: WireConnection
     private let queue: DispatchQueue
     private var stdin: PtyWriter?
-    private var readers: [DispatchSourceRead] = []
+    private var readers: [FDSource.Source] = []
+    /// Read what each output has, by its place in `readers`.
+    private var drains: [() -> Void] = []
     private var suspended = false
     private var openOutputs = 2
     private var status: Int32?
@@ -97,22 +101,31 @@ final class ExecSession {
     // MARK: Private
 
     /// `index` is the reader's place in `readers`.
-    private func read(_ fd: Int32, index: Int, as wrap: @escaping (Data) -> WireMessage) -> DispatchSourceRead {
+    private func read(_ fd: Int32, index: Int, as wrap: @escaping (Data) -> WireMessage) -> FDSource.Source {
         UnixSocket.setNonBlocking(fd)
-        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        let source = FDSource.read(fd, queue: queue)
         let buffer = UnsafeMutableRawPointer.allocate(byteCount: Self.readSize, alignment: 8)
-        source.setEventHandler { [weak self] in
-            guard let self else { return }
-            let count = Foundation.read(fd, buffer, Self.readSize)
-            if count > 0 {
-                self.send(wrap(Data(bytes: buffer, count: count)))
-            } else if count == 0 || (errno != EAGAIN && errno != EINTR) {
-                guard !self.readers[index].isCancelled else { return }
-                self.readers[index].cancel()
-                self.openOutputs -= 1
-                self.finishIfDone()
+        // Everything there is, to the end: Linux reports a closed pipe only once, so stopping
+        // after one read would leave the rest of the output and its end unseen.
+        let drain = { [weak self] in
+            var reads = 0
+            while let self, !self.suspended, !self.readers[index].isCancelled {
+                guard reads < Self.readsPerTurn else { return self.queue.async(execute: self.drains[index]) }
+                reads += 1
+                let count = Foundation.read(fd, buffer, Self.readSize)
+                if count > 0 {
+                    self.send(wrap(Data(bytes: buffer, count: count)))
+                } else if count == 0 || (errno != EAGAIN && errno != EINTR) {
+                    self.readers[index].cancel()
+                    self.openOutputs -= 1
+                    self.finishIfDone()
+                } else if errno == EAGAIN {
+                    return
+                }
             }
         }
+        drains.append(drain)
+        source.setEventHandler(handler: drain)
         source.setCancelHandler {
             buffer.deallocate()
             Foundation.close(fd)
@@ -130,6 +143,7 @@ final class ExecSession {
             guard let self, self.suspended else { return }
             self.suspended = false
             self.readers.forEach { $0.resume() }
+            self.drains.forEach { $0() }
         }
     }
 

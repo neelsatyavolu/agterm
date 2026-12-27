@@ -38,6 +38,10 @@ final class TitleParserTests: XCTestCase {
 
     func testGrokActionRequiredNeedsYou() {
         // Grok 1.0.73's title.items default puts "⚠ Action Required" first when it waits for an answer.
+        for mark in ["[ ! ]", "[ . ]"] {
+            XCTAssertEqual(TitleParser.parse(mark + " Action Required | Fix login bug | shop"),
+                           ParsedTitle(topic: "Fix login bug | shop", activity: .waiting))
+        }
         XCTAssertEqual(TitleParser.parse("⚠ Action Required - Fix login bug - grok"),
                        ParsedTitle(topic: "Fix login bug", activity: .waiting))
         XCTAssertEqual(TitleParser.parse("⚠ Action Required - ⠋ - Waiting - Fix login bug - grok"),

@@ -3,10 +3,11 @@ import AppKit
 
 /// Drawing shared by the tab bar's cards and the sidebar's.
 enum TabCardDrawing {
-    static func dot(_ status: TabStatus, center: NSPoint, blinkOn: Bool) {
+    static func dot(_ status: TabStatus, unread: Bool, center: NSPoint, blinkOn: Bool) {
         let radius: CGFloat = 3.5
         let rect = NSRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
         switch status {
+        case .idle where unread: Theme.ok.setFill()
         case .idle:
             Theme.fg4.setStroke()
             let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
@@ -33,17 +34,18 @@ enum TabCardDrawing {
         path.stroke()
     }
 
-    /// Only states worth reading get a label; idle stays quiet.
-    static func statusLabel(_ status: TabStatus) -> NSAttributedString? {
+    /// Only states worth reading get a label; idle stays quiet unless you marked the tab unread.
+    static func statusLabel(_ status: TabStatus, unread: Bool) -> NSAttributedString? {
         let color: NSColor
         switch status {
+        case .idle where unread: color = Theme.ok
         case .idle: return nil
         case .working: color = Theme.accent
         case .done: color = Theme.ok
         case .waiting: color = Theme.fg
         case .exited: color = Theme.fg3
         }
-        return NSAttributedString(string: status.label.uppercased(), attributes: [
+        return NSAttributedString(string: (status == .idle ? "unread" : status.label).uppercased(), attributes: [
             .font: Theme.labelFont, .foregroundColor: color, .kern: 0.8,
         ])
     }

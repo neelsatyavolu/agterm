@@ -33,6 +33,9 @@ fn keyring_entry() -> Option<keyring::Entry> {
 }
 
 pub fn token() -> Option<String> {
+    if crate::ui::selftest_teams::STAND_IN.get().is_some() {
+        return Some("selftest".into());
+    }
     keyring_entry()?.get_password().ok().filter(|t| !t.is_empty())
 }
 
@@ -60,8 +63,12 @@ pub fn device_id() -> String {
 }
 
 /// The machine's name as other machines see it.
+pub fn computer_name() -> String {
+    std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "PC".into())
+}
+
 pub fn device_label() -> String {
-    let host = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "PC".into());
+    let host = computer_name();
     format!("agterm on {host}")
 }
 

@@ -38,7 +38,7 @@ enum MacRemote {
 
     private static let notPaired = """
         no Mac or PC is paired. On the other Mac, turn on agterm Settings → Macs & PCs → "Let my other Macs run tasks \
-        on this Mac" and copy its pairing code (on a Windows PC, run agterm-worker.exe); then add it in Settings → \
+        on this Mac" and copy its pairing code (on a Windows PC, agterm Settings → "Let my other computers run tasks on this PC"); then add it in Settings → \
         Macs & PCs on this one.
         """
 

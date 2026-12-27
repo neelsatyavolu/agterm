@@ -32,10 +32,14 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
     private var loginRecorded: String?
     private var codexRolloutCheckedAt: Date?
     /// The rollout Codex had open at that last look, and what its end said at the size it had then.
-    private var codexRolloutPath: String?
+    private(set) var codexRolloutPath: String?
     private var codexTurn: (path: String, size: UInt64, busy: Bool?)?
     /// Claude's session name from its transcript, shown when its terminal title is generic.
     private var transcriptTitle: String?
+    /// The conversation's name as its agent reports it (Antigravity, which sets no terminal title).
+    private var reportedTitle: String?
+    /// The screen changed since it was last read for a permission prompt.
+    private var screenChanged = true
     /// The name given with Rename Tab…; when set it replaces the automatic title.
     var name: String? {
         didSet { if name != oldValue { onChange?() } }
@@ -44,7 +48,25 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
     var pinned = false {
         didSet { if pinned != oldValue { onChange?() } }
     }
+    /// Marked unread, to come back to; cleared when you next go to the tab.
+    private(set) var markedUnread = false {
+        didSet { if markedUnread != oldValue { onChange?() } }
+    }
+    /// Marked, or finished while you were in another tab.
+    var isUnread: Bool { markedUnread || status == .done }
+
+    func setUnread(_ on: Bool) {
+        markedUnread = on
+        guard !on else { return }
+        signals.lastSeen = Date()
+        tick(now: Date())
+    }
     private(set) var signals = StatusSignals()
+    /// The message being typed for you or another agent, and any waiting behind it (`AgentDelivery`).
+    var delivery: Task<AgentDelivery.Outcome, Never>?
+
+    /// A message from your phone counts as you typing here.
+    func typedFromPhone() { signals.lastInput = Date() }
     /// When each recent stretch of typing in this tab stopped (the newest 64): a Grok
     /// conversation made just after one is this tab's `/new`, not one started elsewhere.
     private(set) var typingStops: [Date] = []
@@ -88,6 +110,8 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
     init(attaching info: SessionInfo, saved: SavedTab?) {
         tabID = saved?.tabID ?? UUID().uuidString
         name = saved?.name
+        pinned = saved?.pinned == true
+        markedUnread = saved?.unread == true
         // The shell's folder now; the helper's is where it started.
         cwd = ProcInfo.cwd(pid: info.pid) ?? info.cwd
         FolderIndex.shared.visit(cwd)
@@ -127,6 +151,8 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         self.view = view
         isCloud = true
         name = saved?.name
+        pinned = saved?.pinned == true
+        markedUnread = saved?.unread == true
         super.init()
         setUpView()
         pendingCommand = command
@@ -158,6 +184,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
             pendingCommand = saved.resume
             name = saved.name
             pinned = saved.pinned == true
+            markedUnread = saved.unread == true
         }
         if let command { pendingCommand = command }
     }
@@ -184,10 +211,11 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         return formatter.string(from: Date())
     }
 
-    /// The visible screen as plain text, trailing blank rows dropped (for the phone remote).
+    /// The live screen as plain text, wherever you've scrolled to, trailing blank rows dropped.
     func screenText() -> String {
         let terminal = view.getTerminal()
-        var rows = (0..<terminal.rows).compactMap { terminal.getLine(row: $0)?.plainText() }
+        let top = terminal.buffer.screenTop
+        var rows = (top..<top + terminal.rows).compactMap { terminal.getScrollInvariantLine(row: $0)?.plainText() }
         while rows.last?.isEmpty == true { rows.removeLast() }
         return rows.joined(separator: "\n")
     }
@@ -210,18 +238,28 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         pollProcess()
         return SavedTab(cwd: cwd, scrollback: Scrollback.capture(view.getTerminal()), resume: resumeCommand() ?? pendingCommand,
                         sessionID: signals.exited ? nil : view.link.sessionID, tabID: tabID, name: name,
-                        inCloud: isCloud ? true : nil, pinned: pinned ? true : nil)
+                        inCloud: isCloud ? true : nil, pinned: pinned ? true : nil, unread: markedUnread ? true : nil)
     }
 
     /// The command that brings back the agent in the foreground, with `prompt` as its first
     /// message where the agent takes one; nil if nothing resumable runs. Call `pollProcess` first.
     func resumeCommand(prompt: String? = nil) -> String? {
         guard let info = foreground, !info.isShell, !signals.exited else { return nil }
-        let codexID = isCloud ? info.codexSessionID : codexRollout.flatMap(Self.firstLine).flatMap(AgentResume.codexSessionID)
+        let codexID = isCloud ? info.codexSessionID : codexRollout.flatMap(ProcInfo.firstLine).flatMap(AgentResume.codexSessionID)
         return AgentResume.commandLine(argv: info.argv, claudeSessionID: info.claudeSessionID, prompt: prompt)
             ?? codexResume(argv: info.argv, sessionID: codexID, prompt: prompt)
             ?? aglResume(argv: info.argv)
-            ?? agentName.flatMap { AgentResume.continueCommandLine(agent: $0, argv: info.argv) }
+            ?? agentName.flatMap { AgentResume.continueCommandLine(agent: $0, argv: info.argv, conversation: resumableConversation) }
+    }
+
+    /// The conversation another agent (not Claude, Codex or agl) is in, when agterm knows.
+    private var resumableConversation: String? {
+        guard !isCloud else { return nil }
+        switch agentName {
+        case "agy": return foregroundGroup.flatMap(AgyConversations.open)?.deletingPathExtension().lastPathComponent
+        case "grok": return agentConversationID
+        default: return agentRecordID
+        }
     }
 
     /// `agl --resume <id>` for the session this tab's agl is writing (named in `~/.agl/run/<pid>.json`).
@@ -245,14 +283,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
     /// The rollout file this tab's Codex holds open (a local tab only).
     var codexRollout: String? {
         guard !isCloud, agentName == "codex", let group = foregroundGroup else { return nil }
-        return ProcInfo.openFiles(group: group, matching: { $0.contains("/sessions/") && $0.hasSuffix(".jsonl") && $0.contains("rollout-") }).first
-    }
-
-    private static func firstLine(_ path: String) -> String? {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
-        defer { try? handle.close() }
-        let data = (try? handle.read(upToCount: 256 * 1024)) ?? Data()
-        return String(decoding: data, as: UTF8.self).split(separator: "\n", maxSplits: 1).first.map(String.init)
+        return ProcInfo.codexRollout(group: group)
     }
 
     /// Re-reads font and colors from `Theme`; called when Settings change.
@@ -277,11 +308,12 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         view.onOutput = { [weak self] in
             guard let self else { return }
             self.signals.lastOutput = Date()
+            self.screenChanged = true
             self.runPendingCommand()
             if let input = self.signals.lastInput, Date().timeIntervalSince(input) < 1 { self.onTyped?() }
         }
         view.onInput = { [weak self] bytes in
-            guard let self else { return }
+            guard let self, !StatusRules.isReply(bytes) else { return }
             let now = Date()
             let sameStretch = self.typingStops.last.map { now.timeIntervalSince($0) < 2 } ?? false
             self.typingStops = Array(((sameStretch ? self.typingStops.dropLast() : self.typingStops[...]) + [now]).suffix(64))
@@ -292,6 +324,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
                 self.tick(now: now)
             }
         }
+        view.getTerminal().registerOscHandler(code: ProgramStatus.osc) { [weak self] in self?.reported($0) }
         view.onBell = { [weak self] in
             self?.signals.lastBell = Date()
             self?.tick(now: Date())
@@ -325,8 +358,13 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
 
     var topic: String {
         if let name { return name }
+        if let reportedTitle { return reportedTitle }
         if needsTranscriptTitle, let transcriptTitle { return transcriptTitle }
-        if !parsedTitle.topic.isEmpty { return parsedTitle.topic }
+        if !parsedTitle.topic.isEmpty {
+            return agentName == "codex" ? CodexSessionTitle.withoutFolder(parsedTitle.topic, cwd: cwd) : parsedTitle.topic
+        }
+        // Not its program's name, which can be "grok-1.0.120-macos-aarch64" or "node".
+        if let agentName { return agentName }
         if let name = foregroundName, name != shellName { return name }
         return shellName
     }
@@ -339,7 +377,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         guard !isCloud, !signals.exited else { return nil }
         switch agentName {
         case "claude": return claudeSessionID.flatMap { claudeTranscriptExists($0) ? $0 : nil }
-        case "codex": return codexRollout.flatMap(Self.firstLine).flatMap(AgentResume.codexSessionID)
+        case "codex": return codexRollout.flatMap(ProcInfo.firstLine).flatMap(AgentResume.codexSessionID)
         case "grok":
             // Grok doesn't say which conversation it's in; agterm gave it one when it started.
             return launchRecord(.grok)?.sessionID
@@ -416,6 +454,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
                                   cwd: ProcInfo.cwd(pid: fg) ?? ProcInfo.cwd(pid: shellPid),
                                   claudeSessionID: claude?.id, claudeBusy: claude?.busy)
         foreground = info
+        if isShell { programEnded() }
         apply(info)
     }
 
@@ -423,6 +462,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
     private func received(_ info: ForegroundInfo) {
         guard isCloud else { return }
         foreground = info
+        if info.isShell { programEnded() }
         apply(info)
     }
 
@@ -431,18 +471,19 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         let fg = info.isShell ? shellPid : info.pid
         foregroundPid = fg
         let name = info.name.isEmpty ? nil : info.name
-        updateAgent(info.isShell ? nil : AgentCatalog.agent(argv: info.argv))
+        updateAgent(info.isShell ? nil : AgentCatalog.agent(argv: info.argv), pid: fg)
         updateCommandRunning(!info.isShell && agentName == nil)
         updatePrompt()
         let claudeID = agentName == "claude" ? info.claudeSessionID : nil
         if let claudeID {
             claudeSessionID = claudeID
-            TeamsClaims.shared.recordClaude(claudeID)
+            TeamsClaims.shared.record(.claude, claudeID)
             recordLogin(.claude, pid: fg, sessionID: claudeID)
         } else if agentName == "codex", !isCloud {
             recordCodexLogin(pid: fg)
         }
-        updateBusy(claudeID != nil ? info.claudeBusy : agentName == "codex" ? codexBusy() : nil)
+        claudeBusy = claudeID != nil ? info.claudeBusy : nil
+        updateBusy()
         let dir = info.cwd ?? cwd
         guard name != foregroundName || dir != cwd else { return }
         // Back at the prompt: forget the agent's title so a stale spinner or topic doesn't stick.
@@ -468,16 +509,30 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
     }
 
     /// Codex names its conversation only through the rollout file it holds open; look every 5 s
-    /// until it has one, then every 30 s (it may start a new one with /new).
+    /// until it has one, then every 10 s (it may start a new one with /new).
     private func recordCodexLogin(pid: pid_t) {
         let now = Date()
-        let interval: TimeInterval = loginRecorded?.hasPrefix("\(pid)|") == true ? 30 : 5
+        let interval: TimeInterval = loginRecorded?.hasPrefix("\(pid)|") == true ? 10 : 5
         if let last = codexRolloutCheckedAt, now.timeIntervalSince(last) < interval { return }
         codexRolloutCheckedAt = now
-        guard let rollout = codexRollout else { return }
+        let rollout = codexRollout
+        // Twice in a row, so one look that fails doesn't blank the tab: /new has let go of the old
+        // conversation, and the next has no file until its first message.
+        codexRolloutMisses = rollout == nil ? codexRolloutMisses + 1 : 0
+        if let old = codexRolloutPath, rollout.map({ $0 != old }) ?? (codexRolloutMisses > 1) {
+            codexRolloutPath = nil
+            codexTurn = nil
+            transcriptTitle = nil
+            agentUsage = nil
+            agentDiff = nil
+            onChange?()
+        }
+        guard let rollout else { return }
         codexRolloutPath = rollout
         recordLogin(.codex, pid: pid, sessionID: ((rollout as NSString).lastPathComponent as NSString).deletingPathExtension)
     }
+
+    private var codexRolloutMisses = 0
 
     private func updateCommandRunning(_ running: Bool) {
         guard running != signals.commandRunning else { return }
@@ -491,39 +546,101 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         guard let path = codexRolloutPath,
               let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? UInt64 else { return nil }
         if let turn = codexTurn, turn.path == path, turn.size == size { return turn.busy }
-        let busy = CodexTurn.busy(rolloutAt: path)
+        // A long turn's start can be further back than the part read: it's as it was.
+        let busy = CodexTurn.busy(rolloutAt: path) ?? (codexTurn?.path == path ? codexTurn?.busy : nil)
         codexTurn = (path, size, busy)
         return busy
     }
 
-    /// The agent's own busy/idle flag (Claude Code's session file, Codex's rollout). Claude stays
-    /// busy while subagents run, when the title spinner can pause, so a subagent finishing doesn't
-    /// look like the session finishing.
-    private func updateBusy(_ busy: Bool?) {
+    /// The agent's own busy/idle word: Claude Code's session file (it stays busy while subagents
+    /// run, so one finishing doesn't look like the session finishing), else what it reports to the
+    /// terminal, else Codex's rollout.
+    private func updateBusy() {
+        let busy = claudeBusy ?? signals.program.busy ?? (agentName == "codex" ? codexBusy() : nil)
         guard busy != signals.agentBusy else { return }
         signals.agentBusy = busy
         signals.lastBusyChange = Date()
         tick(now: Date())
     }
 
-    /// An agent waiting on a permission prompt is "needs you", even in the tab you're looking at.
-    private func updatePrompt() {
-        let visible = agentName != nil && PermissionPrompt.isVisible(screenText().components(separatedBy: "\n"))
-        guard visible != signals.promptVisible else { return }
-        signals.promptVisible = visible
-        tick(now: Date())
+    /// Claude's session file's word, as of the last look.
+    private var claudeBusy: Bool?
+
+    /// A program's question about the protocol, or its report of what it's doing.
+    private func reported(_ body: ArraySlice<UInt8>) {
+        if ProgramStatus.isQuery(body) { return view.sendPastHold(ProgramStatus.queryReply) }
+        let now = Date()
+        let shown = (topic, waitingFor), first = signals.program.busy == nil
+        guard signals.program.apply(body, now: now) else { return }
+        // Until now its output was all there was to go by, and drawing itself isn't a turn to call done.
+        if first, signals.program.busy == false { signals.lastWorking = nil }
+        // A report without a title mid-turn doesn't rename the tab; one at rest does (a new conversation).
+        if let title = signals.program.root?.title {
+            reportedTitle = title
+        } else if signals.program.busy != true {
+            reportedTitle = nil
+        }
+        updateBusy()
+        // Its question is usually drawn by now, for the notification.
+        if let waiting = signals.program.waiting(now: now), waiting.message == nil { updatePrompt() }
+        tick(now: now)
+        if shown != (topic, waitingFor) { onChange?() }
     }
 
-    private func updateAgent(_ agent: String?) {
-        guard agent != agentName else { return }
+    /// The shell has the terminal back, so nothing that reported is running.
+    private func programEnded() {
+        guard !signals.program.records.isEmpty || reportedTitle != nil else { return }
+        signals.program.programEnded()
+        reportedTitle = nil
+        onChange?()
+    }
+
+    /// What its agent says it needs from you ("Do you prefer tea or coffee?"), or, from one that
+    /// doesn't say (Codex), what its screen asks.
+    var waitingFor: String? {
+        guard status == .waiting else { return nil }
+        return signals.program.waiting(now: Date())?.message ?? askedOnScreen
+    }
+
+    private var askedOnScreen: String?
+
+    /// Its agent is waiting for you to pick an answer, right now.
+    var isAsking: Bool { agentName != nil && PermissionPrompt.isVisible(screenText().components(separatedBy: "\n")) }
+
+    /// An agent waiting on a permission prompt is "needs you", even in the tab you're looking at.
+    private func updatePrompt() {
+        // Reading the whole screen costs too much to do every second for a tab that hasn't changed.
+        guard screenChanged || agentName == nil else { return }
+        screenChanged = false
+        let lines = agentName == nil ? [] : screenText().components(separatedBy: "\n")
+        let visible = PermissionPrompt.isVisible(lines), shown = waitingFor
+        askedOnScreen = visible ? PermissionPrompt.summary(lines) : nil
+        if visible != signals.promptVisible {
+            signals.promptVisible = visible
+            tick(now: Date())
+        }
+        if shown != waitingFor { onChange?() }
+    }
+
+    private func updateAgent(_ agent: String?, pid: pid_t) {
+        // The same agent quit and started again between two looks is a new run.
+        guard agent != agentName || agent != nil && pid != agentPid else { return }
+        signals.agentStarted = agent == nil || StatusRules.startsWithPrompt(foreground?.argv ?? []) ? nil : Date()
+        // What it printed before agterm saw it start was its first screen, not work that has ended.
+        if agent != nil { signals.lastWorking = nil }
+        if agent == nil { signals.agentEnded = Date() }
         agentName = agent
+        agentPid = pid
+        screenChanged = true
         if let agent { Analytics.record(.agentStarted(agent)) }
         agentStartedAt = agent == nil ? nil : Date()
         claudeSessionID = nil
         codexRolloutCheckedAt = nil
         codexRolloutPath = nil
+        codexRolloutMisses = 0
         codexTurn = nil
         transcriptTitle = nil
+        agentRecordID = nil
         agentBaseline = nil
         agentBaselineRequested = false
         agentDiff = nil
@@ -531,10 +648,30 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         onChange?()
     }
 
+    private var agentPid: pid_t = 0
+    /// The conversation `AgentRecords` found this tab in, so no other tab takes it.
+    private(set) var agentRecordID: String?
+
+    /// What to look for in the records of an agent that doesn't say which conversation it's in.
+    func agentRecordTarget(taken: Set<String>) -> AgentConversation.Target? {
+        guard !isCloud, let agentName, AgentRecords.agents.contains(agentName), let since = agentRunningSince else { return nil }
+        return AgentConversation.Target(agent: agentName, cwd: cwd, since: since, argv: foreground?.argv ?? [], title: parsedTitle.topic, taken: taken)
+    }
+
+    /// Return presses in this tab, with the agent's own start: after a relaunch there may be no others.
+    func agentReturns(since: Date) -> [Date] { ([since] + view.returns).sorted() }
+
+    func updateAgentRecord(_ read: (id: String, usage: AgentUsage)?) {
+        guard let read else { return }
+        agentRecordID = read.id
+        updateAgentUsage(read.usage)
+    }
+
     var needsTranscriptTitle: Bool {
         switch agentName {
         case "claude": ClaudeSessionTitle.isGeneric(parsedTitle.topic)
         case "codex": CodexSessionTitle.isGeneric(parsedTitle.topic, cwd: cwd)
+        case "agy": parsedTitle.topic.isEmpty
         default: false
         }
     }
@@ -553,9 +690,10 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
 
     /// Claude Code, Codex and Grok: lines changed, plus the model and spend, from the transcript.
     func updateAgentUsage(_ usage: AgentUsage) {
-        guard usage != agentUsage || agentDiff?.added != usage.added || agentDiff?.removed != usage.removed else { return }
+        let sameLines = !usage.countsLines || (agentDiff?.added == usage.added && agentDiff?.removed == usage.removed)
+        guard usage != agentUsage || !sameLines else { return }
         agentUsage = usage
-        agentDiff = (usage.added, usage.removed)
+        if usage.countsLines { agentDiff = (usage.added, usage.removed) }
         onChange?()
     }
 
@@ -621,17 +759,20 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
 
     func sizeChanged(source: AgentTerminalView, newCols: Int, newRows: Int) {
         signals.lastResize = Date()
+        screenChanged = true
     }
 
     func setTerminalTitle(source: AgentTerminalView, title: String) {
         guard TitleParser.isNews(title, previous: rawTitle) else { return }
         rawTitle = title
         signals.lastTitleChange = Date()
+        let shown = topic
         parsedTitle = TitleParser.parse(title)
         signals.titleActivity = parsedTitle.activity
         signals.titleReportsWaiting = TitleParser.reportsWaiting(title)
         tick(now: Date())
-        onChange?()
+        // Spinners animate about ten times a second, and every change redraws the tab list.
+        if topic != shown { onChange?() }
     }
 
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {

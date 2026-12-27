@@ -62,6 +62,22 @@ struct ProtoFields {
         return nil
     }
 
+    /// A repeated number, whether packed into one field or not.
+    func ints(_ number: Int) -> [Int] {
+        all(number).flatMap { value -> [Int] in
+            switch value {
+            case .varint(let one): return [Int(truncatingIfNeeded: one)]
+            case .fixed: return []
+            case .bytes(let packed):
+                let bytes = [UInt8](packed)
+                var index = 0
+                var out: [Int] = []
+                while index < bytes.count, let next = Self.varint(bytes, &index) { out.append(Int(truncatingIfNeeded: next)) }
+                return out
+            }
+        }
+    }
+
     func data(_ number: Int) -> Data? {
         for case .bytes(let data) in all(number) { return data }
         return nil

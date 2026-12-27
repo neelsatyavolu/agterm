@@ -3,7 +3,7 @@ import AppKit
 
 /// One tab in the sidebar, up to four lines:
 ///   ● Topic …………………………………   (× on hover)
-///     WORKING  Claude Code · Opus 4.5
+///     WORKING  Claude Code · Opus 4.5   (NEEDS YOU and its question while it waits for an answer)
 ///     folder  branch ………… +12 −4
 ///     $1.24 · 38k tokens · 12m
 /// When the tabs don't all fit, the sidebar asks for fewer lines (`Density`).
@@ -130,7 +130,7 @@ final class SidebarCardView: NSView {
         browserRect = nil
         guard let model else { return }
         drawBackground(model)
-        TabCardDrawing.dot(model.status, center: NSPoint(x: Self.padX + 4, y: Self.topY + 9), blinkOn: blinkOn)
+        TabCardDrawing.dot(model.status, unread: model.unread, center: NSPoint(x: Self.padX + 4, y: Self.topY + 9), blinkOn: blinkOn)
         var topicRight = rightEdge
         if hovering {
             TabCardDrawing.close(in: closeRect)
@@ -176,12 +176,12 @@ final class SidebarCardView: NSView {
 
     /// Status, then the agent and its model, or the program running in a plain shell.
     private static func detailLine(_ model: TabModel) -> Bool {
-        model.moving != nil || TabCardDrawing.statusLabel(model.status) != nil || model.agent != nil || model.program != nil
+        model.moving != nil || TabCardDrawing.statusLabel(model.status, unread: model.unread) != nil || model.agent != nil || model.program != nil
     }
 
     private func drawDetail(_ model: TabModel, y: CGFloat) {
         var x = Self.textX
-        if let label = TabCardDrawing.statusLabel(model.status) {
+        if let label = TabCardDrawing.statusLabel(model.status, unread: model.unread) {
             label.draw(at: NSPoint(x: x, y: y + 2))
             x += ceil(label.size().width) + 8
         }
@@ -192,6 +192,11 @@ final class SidebarCardView: NSView {
         if let logo = model.logo {
             logo.draw(in: NSRect(x: Self.padX - 1, y: y + 2, width: 12, height: 12), from: .zero, operation: .sourceOver,
                       fraction: 1, respectFlipped: true, hints: nil)
+        }
+        // Its logo says which agent asks; one without a logo is named.
+        if model.status == .waiting, let need = model.need {
+            let who = model.logo == nil ? model.agent.map { $0 + ": " } ?? "" : ""
+            return TabCardDrawing.draw(TabCardDrawing.text(who + need, Theme.metaFont, Theme.fg2), x: x, y: y, maxX: rightEdge)
         }
         let line = NSMutableAttributedString()
         if let agent = model.agent ?? model.program {

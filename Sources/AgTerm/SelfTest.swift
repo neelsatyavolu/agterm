@@ -39,8 +39,11 @@ enum SelfTest {
             return
         }
         if let out = ProcessInfo.processInfo.environment["AGTERM_TEAMS_PREVIEW"] {
-            let ids = Set((ProcessInfo.processInfo.environment["AGTERM_TEAMS_CLAUDE"] ?? "").split(separator: ",").map(String.init))
-            let payload = TeamsSync.previewPayload(claudeSessions: ids)
+            let since = ProcessInfo.processInfo.environment["AGTERM_TEAMS_SINCE"].flatMap(Double.init).map(Date.init(timeIntervalSince1970:)) ?? .distantPast
+            func ids(_ name: String) -> [String: Date] {
+                Dictionary((ProcessInfo.processInfo.environment[name] ?? "").split(separator: ",").map { (String($0), since) }) { a, _ in a }
+            }
+            let payload = TeamsSync.previewPayload(claims: [.claude: ids("AGTERM_TEAMS_CLAUDE"), .grok: ids("AGTERM_TEAMS_GROK"), .agy: ids("AGTERM_TEAMS_AGY")])
             if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) {
                 try? data.write(to: URL(fileURLWithPath: out))
             }
@@ -57,6 +60,9 @@ enum SelfTest {
         if ProcessInfo.processInfo.environment["AGTERM_PERCH_CHECK"] == "1" { return perchCheck(controller, outDir: outDir) }
         if ProcessInfo.processInfo.environment["AGTERM_PANES_CHECK"] == "1" { return panesCheck(controller, outDir: outDir) }
         if ProcessInfo.processInfo.environment["AGTERM_CHAT_CHECK"] == "1" { return chatCheck(controller, outDir: outDir) }
+        if let agents = ProcessInfo.processInfo.environment["AGTERM_DELIVER_LIVE_CHECK"] {
+            return deliverLiveCheck(controller, agents: agents)
+        }
         if let agents = ProcessInfo.processInfo.environment["AGTERM_CHAT_LIVE_CHECK"] {
             return chatLiveCheck(controller, agents: agents, outDir: outDir)
         }
@@ -82,6 +88,10 @@ enum SelfTest {
         if ProcessInfo.processInfo.environment["AGTERM_USAGE_CHECK"] == "time" { return usageTiming() }
         if ProcessInfo.processInfo.environment["AGTERM_MACS_CHECK"] == "1" { return macsCheck(outDir: outDir) }
         if ProcessInfo.processInfo.environment["AGTERM_WELCOME_CHECK"] == "1" { return welcomeCheck(controller, outDir: outDir) }
+        if let minutes = ProcessInfo.processInfo.environment["AGTERM_LOAD_CHECK"].flatMap(Int.init) { return loadCheck(controller, minutes: minutes) }
+        if let list = ProcessInfo.processInfo.environment["AGTERM_RECORDS_CHECK"] { return recordsCheck(controller, list, outDir: outDir) }
+        if ProcessInfo.processInfo.environment["AGTERM_STATUS_CHECK"] == "1" { return statusCheck(controller, outDir: outDir) }
+        if let agents = ProcessInfo.processInfo.environment["AGTERM_STATUS_LIVE_CHECK"] { return statusLiveCheck(controller, agents: agents, outDir: outDir) }
         if ProcessInfo.processInfo.environment["AGTERM_REVIEW_CHECK"] == "1" { return reviewCheck(controller, outDir: outDir) }
         if let dir = ProcessInfo.processInfo.environment["AGTERM_SHOWCASE"] { return showcase(controller, dir: dir, outDir: outDir) }
         window.setContentSize(NSSize(width: 1100, height: 680))

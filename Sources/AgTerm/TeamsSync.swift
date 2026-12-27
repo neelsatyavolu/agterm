@@ -38,16 +38,17 @@ final class TeamsSync {
         let account = TeamsAccount.shared
         guard !running, account.isSignedIn, let token = account.token else { return }
         running = true
-        let claims = TeamsClaims.shared.claudeSessions
+        let claims = TeamsClaims.shared.sessions
         let spans = TeamsLoginSpans.shared.all
         let memory = memory
         worker.async { [weak self] in
-            let result = Self.collectBuckets(claudeSessions: claims, spans: spans, memory: memory)
+            let result = Self.collectBuckets(claims: claims, spans: spans, memory: memory)
+            let changes = Self.changes(buckets: result.buckets, accounts: result.accounts, ledger: Self.readLedger(), now: Date())
             Task { @MainActor in
                 guard let self else { return }
                 self.memory = result.memory
                 let labels = await self.wantsLabels(token: token) ? AccountLabel.from(spans) : []
-                await self.upload(result.buckets, accounts: result.accounts, labels: labels, token: token)
+                await self.upload(changes, labels: labels, token: token)
                 self.running = false
             }
         }
@@ -63,19 +64,25 @@ final class TeamsSync {
             var offset: UInt64
             var parser: any TranscriptLineParser
             var events: [UsageEvent]
+            var priced: PricedModels
         }
         var tails: [String: Tail] = [:]
         var claudeFiles: [String: [URL]] = [:]
         var codexStarted: [String: Bool] = [:]
         var codexOwners: [String: String] = [:]
+        var grokFolders: [String: URL] = [:]
+        /// Antigravity databases: their size and date when read, and what was in them.
+        var agy: [String: (stamp: String, folder: String, usage: AgyUsage)] = [:]
     }
 
-    private nonisolated static func collectBuckets(claudeSessions: Set<String>, spans: [LoginSpan], memory: Memory)
+    private nonisolated static func collectBuckets(claims: [TeamsClaims.Agent: [String: Date]], spans: [LoginSpan], memory: Memory)
         -> (buckets: [HourlyBucket], accounts: [AccountBucket], memory: Memory) {
         let cutoff = Date().addingTimeInterval(-windowDays * 86400)
+        let claudeSessions = Set((claims[.claude] ?? [:]).keys)
         // Costs are set per event when a line is first read, as agmux does.
         let prices = PriceList.current()
-        var next = Memory(claudeFiles: memory.claudeFiles, codexStarted: memory.codexStarted, codexOwners: memory.codexOwners)
+        var next = Memory(claudeFiles: memory.claudeFiles, codexStarted: memory.codexStarted, codexOwners: memory.codexOwners,
+                          grokFolders: memory.grokFolders)
         var events: [UsageEvent] = []
 
         // Agents only append, so only the lines added since the last sync are read.
@@ -83,17 +90,20 @@ final class TeamsSync {
             // Per file, so URLs and strings made while reading are freed as it goes.
             autoreleasepool {
                 // Not URL.resourceValues: it caches on the URL.
-                guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
+                guard let attributes = TranscriptFile.attributes(file.path),
                       let modified = attributes[.modificationDate] as? Date, modified >= cutoff,
                       let size = attributes[.size] as? UInt64 else { return }
                 var tail = memory.tails[file.path]
-                // A shorter file was replaced or rewritten: start over.
-                if tail == nil || size < tail!.offset { tail = Memory.Tail(offset: 0, parser: makeParser(), events: []) }
+                // A shorter file was replaced or rewritten, and a new price needs the requests again: start over.
+                if tail.map({ size < $0.offset || $0.priced.isOutdated(by: prices) }) ?? true {
+                    tail = Memory.Tail(offset: 0, parser: makeParser(), events: [], priced: PricedModels())
+                }
                 guard var tail else { return }
                 if size > tail.offset {
                     guard let end = TranscriptFile.read(file.path, from: tail.offset, line: { tail.parser.feed($0) }) else { return }
                     tail.offset = end
                     tail.events = tail.parser.events
+                    tail.priced = PricedModels(tail.events, prices: tail.parser.prices)
                 }
                 next.tails[file.path] = tail
                 events += tail.events
@@ -112,7 +122,8 @@ final class TeamsSync {
                 }
             }
         }
-        for id in claudeSessions {
+        // Sorted, so an unchanged hour's costs add up in the same order, to the same last digit, every time.
+        for id in claudeSessions.sorted() {
             for file in next.claudeFiles[id] ?? [] {
                 let dir = file.deletingLastPathComponent().lastPathComponent
                 use(file) { ClaudeTranscript.Parser(sessionID: id, fallbackDir: dir, prices: prices) }
@@ -146,12 +157,48 @@ final class TeamsSync {
                 }
             }
         }
+        // Grok: what it writes when a turn ends, and its log for the tools in between.
+        let grok = claims[.grok] ?? [:]
+        if grok.keys.contains(where: { next.grokFolders[$0] == nil }) { next.grokFolders.merge(GrokFiles.folders(of: Set(grok.keys))) { old, _ in old } }
+        var counted: Set<String> = []
+        for (id, since) in grok.sorted(by: { $0.key < $1.key }) {
+            guard let dir = next.grokFolders[id], let summary = GrokFiles.summary(dir) else { continue }
+            let first = events.count
+            use(dir.appendingPathComponent("updates.jsonl")) {
+                GrokTranscript.Activity(sessionID: id, cwd: summary.cwd, model: summary.model, prices: prices)
+            }
+            events.replaceSubrange(first..., with: events[first...].filter { $0.at >= since })
+            guard let usage = try? String(contentsOf: dir.appendingPathComponent("usage.json"), encoding: .utf8) else { continue }
+            events += GrokTranscript.turns(usage: usage, sessionID: id, cwd: summary.cwd, since: since, counted: &counted)
+        }
+        for (id, since) in (claims[.agy] ?? [:]).sorted(by: { $0.key < $1.key }) {
+            let file = AgyConversations.folder.appendingPathComponent(id + ".db")
+            guard AgyConversations.changed(file) >= cutoff else { continue }
+            var read = memory.agy[id] ?? ("", "", AgyUsage())
+            let stamp = AgyConversations.stamp(file)
+            if read.stamp != stamp {
+                autoreleasepool {
+                    guard let calls = AgyConversations.generations(file, from: read.usage.nextGeneration),
+                          let steps = AgyConversations.steps(file, from: read.usage.nextStep) else { return }
+                    calls.forEach { read.usage.add(generation: $0.index, $0.data) }
+                    read.usage.add(steps: steps)
+                    read.stamp = stamp
+                }
+            }
+            if read.folder.isEmpty { read.folder = AgyConversations.metadata(file).flatMap(AgyUsage.workspace) ?? "" }
+            next.agy[id] = read
+            // Sent without its project, the same hour would count twice once the project is known.
+            guard !read.folder.isEmpty else { continue }
+            events += read.usage.events(sessionID: id, cwd: read.folder, prices: prices).filter { $0.at >= since }
+        }
         // A request copied into both a session's transcript and a subagent's counts once.
         events = ClaudeTranscript.reconcile(events)
         let now = Date()
         let buckets = TeamsAggregator.buckets(events: events, now: now, timeZone: .current)
         let accounts = TeamsAggregator.accountBuckets(events: events, spans: LoginSpanIndex(spans), now: now)
-        return (buckets, accounts, next)
+        // An hour at the window's edge misses whatever was in transcripts now past it.
+        let oldest = TeamsTime.hourKey(cutoff)
+        return (buckets.filter { $0.hourUtc > oldest }, accounts.filter { $0.hourUtc > oldest }, next)
     }
 
     /// The first line, once it's complete (ends in a newline within the first 256 KB).
@@ -162,10 +209,10 @@ final class TeamsSync {
         return String(decoding: data[..<end], as: UTF8.self)
     }
 
-    /// The exact upload body for these Claude sessions plus agterm's Codex sessions, without sending
-    /// it (self-test and debugging).
-    nonisolated static func previewPayload(claudeSessions: Set<String>) -> [String: Any] {
-        let collected = collectBuckets(claudeSessions: claudeSessions, spans: TeamsLoginSpans.shared.all, memory: Memory())
+    /// The exact upload body for these sessions plus agterm's Codex sessions, without sending it
+    /// (self-test and debugging).
+    nonisolated static func previewPayload(claims: [TeamsClaims.Agent: [String: Date]]) -> [String: Any] {
+        let collected = collectBuckets(claims: claims, spans: TeamsLoginSpans.shared.all, memory: Memory())
         return payload(buckets: collected.buckets, accounts: collected.accounts, labels: [])
     }
 
@@ -183,49 +230,86 @@ final class TeamsSync {
 
     // MARK: Uploading
 
-    private static let stateURL = AgentIntegration.supportDir.appendingPathComponent("teams-sync-state.json")
+    private nonisolated static let stateURL = AgentIntegration.supportDir.appendingPathComponent("teams-sync-state.json")
+
+    private nonisolated static func readLedger() -> UploadLedger {
+        UploadLedger(entries: (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: stateURL))) ?? [:])
+    }
+
+    private static func save(_ ledger: UploadLedger) {
+        do {
+            try FileManager.default.createDirectory(at: stateURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(ledger.entries).write(to: stateURL, options: .atomic)
+        } catch {
+            NSLog("agterm: couldn't save what Teams has: %@", error.localizedDescription)
+        }
+    }
+
+    /// SHA-256 of the sorted JSON: stable across launches, unlike Swift's seeded hashValue.
+    private nonisolated static func digest<T: Encodable>(_ value: T) -> String? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return (try? encoder.encode(value)).map { SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined() }
+    }
+
+    /// One hour to send.
+    struct Change<Value: Sendable>: Sendable {
+        let key: String
+        let hash: String
+        let tokens: Int
+        let value: Value
+    }
+
+    struct Changes: Sendable {
+        var ledger: UploadLedger
+        var buckets: [Change<HourlyBucket>]
+        var accounts: [Change<AccountBucket>]
+    }
+
+    /// The hours whose totals differ from the last accepted upload.
+    private nonisolated static func changes(buckets: [HourlyBucket], accounts: [AccountBucket], ledger: UploadLedger, now: Date) -> Changes {
+        func change<T: Encodable & Sendable>(_ value: T, _ key: String, _ hour: String, _ tokens: Int) -> Change<T>? {
+            guard let hash = digest(value), ledger.needs(key, hash: hash, tokens: tokens, hour: hour, now: now) else { return nil }
+            return Change(key: key, hash: hash, tokens: tokens, value: value)
+        }
+        return Changes(ledger: ledger, buckets: buckets.compactMap { b in
+            change(b, [b.hourUtc, b.provider, b.model, b.projectKey].joined(separator: "|"), b.hourUtc,
+                   b.tokensIn + b.tokensOut + b.tokensCacheRead + b.tokensCacheWrite)
+        }, accounts: accounts.compactMap { a in
+            change(a, ["account", a.hourUtc, a.provider, a.identityHash].joined(separator: "|"), a.hourUtc,
+                   a.tokensIn + a.tokensOut + a.tokensCacheRead + a.tokensCacheWrite)
+        })
+    }
 
     /// Uploads hours whose totals changed since the last accepted upload, with the per-login
     /// hours that changed and, when a team shows them, the Claude logins' emails.
-    private func upload(_ buckets: [HourlyBucket], accounts: [AccountBucket], labels: [AccountLabel], token: String) async {
-        var sent = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: Self.stateURL))) ?? [:]
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        // SHA-256 of the sorted JSON: stable across launches, unlike Swift's seeded hashValue.
-        func digest<T: Encodable>(_ value: T) -> String? {
-            (try? encoder.encode(value)).map { SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined() }
-        }
-        func changes<T: Encodable>(_ values: [T], key: (T) -> String) -> [(key: String, hash: String, value: T)] {
-            values.compactMap { value in
-                guard let hash = digest(value), sent[key(value)] != hash else { return nil }
-                return (key(value), hash, value)
-            }
-        }
-        let changed = changes(buckets) { [$0.hourUtc, $0.provider, $0.model, $0.projectKey].joined(separator: "|") }
-        let changedAccounts = changes(accounts) { ["account", $0.hourUtc, $0.provider, $0.identityHash].joined(separator: "|") }
-        let labelsHash = labels.isEmpty ? nil : digest(labels)
-        let newLabels = labelsHash != nil && sent["account-labels"] != labelsHash
+    private func upload(_ changes: Changes, labels: [AccountLabel], token: String) async {
+        var ledger = changes.ledger
+        let labelsHash = labels.isEmpty ? nil : Self.digest(labels)
+        let newLabels = labelsHash != nil && ledger[plain: "account-labels"] != labelsHash
         // The server deletes Claude emails when an owner turns sharing off, so forget what was
         // sent; turning it back on then sends them again.
-        if labels.isEmpty, sent.removeValue(forKey: "account-labels") != nil {
-            try? JSONEncoder().encode(sent).write(to: Self.stateURL, options: .atomic)
+        if labels.isEmpty, ledger[plain: "account-labels"] != nil {
+            ledger[plain: "account-labels"] = nil
+            Self.save(ledger)
         }
-        guard !changed.isEmpty || !changedAccounts.isEmpty || newLabels else { return }
+        guard !changes.buckets.isEmpty || !changes.accounts.isEmpty || newLabels else { return }
         let size = Self.maxBucketsPerUpload
-        let chunks = max(1, (changed.count + size - 1) / size, (changedAccounts.count + size - 1) / size)
+        let chunks = max(1, (changes.buckets.count + size - 1) / size, (changes.accounts.count + size - 1) / size)
         do {
             for index in 0..<chunks {
-                let part = Array(changed.dropFirst(index * size).prefix(size))
-                let accountPart = Array(changedAccounts.dropFirst(index * size).prefix(size))
+                let part = Array(changes.buckets.dropFirst(index * size).prefix(size))
+                let accountPart = Array(changes.accounts.dropFirst(index * size).prefix(size))
                 let body = Self.payload(buckets: part.map(\.value), accounts: accountPart.map(\.value),
                                         labels: index == 0 && newLabels ? labels : [])
                 let _: UploadReceipt = try await TeamsAccount.post("/api/metrics/upload", body: body, token: token)
-                for item in part { sent[item.key] = item.hash }
-                for item in accountPart { sent[item.key] = item.hash }
-                if index == 0, newLabels { sent["account-labels"] = labelsHash }
+                for item in part { ledger.accepted(item.key, hash: item.hash, tokens: item.tokens) }
+                for item in accountPart { ledger.accepted(item.key, hash: item.hash, tokens: item.tokens) }
+                if index == 0, newLabels { ledger[plain: "account-labels"] = labelsHash }
+                // After each part, so a later one failing doesn't send this one again.
+                ledger.forget(before: TeamsTime.hourKey(Date().addingTimeInterval(-Self.windowDays * 86400)))
+                Self.save(ledger)
             }
-            try? FileManager.default.createDirectory(at: Self.stateURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? JSONEncoder().encode(sent).write(to: Self.stateURL, options: .atomic)
             TeamsAccount.shared.lastUpload = Date()
         } catch TeamsAccount.TeamsError.unauthorized {
             TeamsAccount.shared.tokenRejected()
@@ -277,6 +361,23 @@ enum PriceList {
     /// The cached lists (each refreshed in the background when older than a day) over the
     /// built-in prices. Built again only when a list changes, or hourly.
     static func current() -> PriceCatalog {
+        lock.lock()
+        if let checked, Date().timeIntervalSince(checked.at) < 30 {
+            defer { lock.unlock() }
+            return checked.catalog
+        }
+        lock.unlock()
+        let catalog = load()
+        lock.lock()
+        checked = (catalog, Date())
+        lock.unlock()
+        return catalog
+    }
+
+    /// The last answer, for the many transcripts one poll reads.
+    nonisolated(unsafe) private static var checked: (catalog: PriceCatalog, at: Date)?
+
+    private static func load() -> PriceCatalog {
         // Not URL.resourceValues: the static URL would keep its first date off the main thread,
         // and the list would be fetched on every sync once a day old.
         let dates = sources.map { (try? FileManager.default.attributesOfItem(atPath: $0.cache.path))?[.modificationDate] as? Date }
@@ -286,7 +387,7 @@ enum PriceList {
         lock.lock()
         defer { lock.unlock() }
         if let built, built.dates == dates, Date().timeIntervalSince(built.at) < 3600 { return built.catalog }
-        var catalog = (try? Data(contentsOf: sources[0].cache)).flatMap { try? PriceCatalog(openRouterJSON: $0) } ?? .builtIn
+        var catalog = (try? Data(contentsOf: sources[0].cache)).flatMap { try? PriceCatalog(openRouterJSON: $0, fetchedAt: dates[0] ?? .distantPast) } ?? .builtIn
         if let data = try? Data(contentsOf: sources[1].cache), let withList = try? catalog.adding(priceList: data) { catalog = withList }
         built = (catalog, dates, Date())
         return catalog

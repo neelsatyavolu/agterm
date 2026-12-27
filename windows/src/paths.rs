@@ -43,25 +43,35 @@ fn short_hash(text: &str) -> String {
     Sha256::digest(text.as_bytes()).iter().take(4).map(|b| format!("{b:02x}")).collect()
 }
 
-/// `AGTERM_TEAM_SOCK`: a named pipe on Windows, a Unix socket in the data folder elsewhere.
-pub fn team_socket() -> String {
+/// A named pipe for this user and data folder on Windows, a Unix socket in the data folder elsewhere.
+fn socket(name: &str) -> String {
     #[cfg(windows)]
     {
         let user = std::env::var("USERNAME").unwrap_or_else(|_| "user".into());
         let user: String = user.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
         match std::env::var("AGTERM_STATE_DIR").ok().filter(|d| !d.is_empty()) {
-            Some(dir) => format!(r"\\.\pipe\agterm-team-{user}-{}", short_hash(&dir)),
-            None => format!(r"\\.\pipe\agterm-team-{user}"),
+            Some(dir) => format!(r"\\.\pipe\agterm-{name}-{user}-{}", short_hash(&dir)),
+            None => format!(r"\\.\pipe\agterm-{name}-{user}"),
         }
     }
     #[cfg(not(windows))]
     {
         let _ = short_hash;
-        data_dir().join("team.sock").to_string_lossy().into_owned()
+        data_dir().join(format!("{name}.sock")).to_string_lossy().into_owned()
     }
 }
 
-/// The folder holding the MCP bundles: `mcp` next to agterm.exe, else (running from a checkout)
+/// `AGTERM_TEAM_SOCK`, which agterm's MCP server calls.
+pub fn team_socket() -> String {
+    socket("team")
+}
+
+/// The sessions helper's (sessions/).
+pub fn sessions_socket() -> String {
+    socket("sessions")
+}
+
+/// The folder holding the MCP server: `mcp` next to agterm.exe, else (running from a checkout)
 /// the repo's `Resources/mcp`. `AGTERM_MCP_DIR` overrides.
 pub fn mcp_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("AGTERM_MCP_DIR") {
@@ -69,12 +79,12 @@ pub fn mcp_dir() -> Option<PathBuf> {
     }
     let exe = std::env::current_exe().ok()?;
     let mut dir = exe.parent()?.to_path_buf();
-    if dir.join("mcp").join(CONSULT_BUNDLE).exists() {
+    if dir.join("mcp").join(MCP_BUNDLE).exists() {
         return Some(dir.join("mcp"));
     }
     loop {
         let candidate = dir.join("Resources").join("mcp");
-        if candidate.join(CONSULT_BUNDLE).exists() {
+        if candidate.join(MCP_BUNDLE).exists() {
             return Some(candidate);
         }
         if !dir.pop() {
@@ -83,15 +93,16 @@ pub fn mcp_dir() -> Option<PathBuf> {
     }
 }
 
-pub const CONSULT_BUNDLE: &str = "agmux-consult-mcp.bundle.mjs";
-pub const MEMORY_BUNDLE: &str = "agmux-memory-mcp.bundle.mjs";
+/// agterm's MCP server, which also answers other computers' questions (`--answer-team-ask`).
+pub const MCP_BUNDLE: &str = "agterm-mcp.bundle.mjs";
 
-pub fn consult_bundle() -> Option<PathBuf> {
-    mcp_dir().map(|d| d.join(CONSULT_BUNDLE)).filter(|p| p.exists())
+pub fn mcp_bundle() -> Option<PathBuf> {
+    mcp_dir().map(|d| d.join(MCP_BUNDLE)).filter(|p| p.exists())
 }
 
-pub fn memory_bundle() -> Option<PathBuf> {
-    mcp_dir().map(|d| d.join(MEMORY_BUNDLE)).filter(|p| p.exists())
+/// Project memory, one folder per repo.
+pub fn projects_dir() -> PathBuf {
+    data_dir().join("projects")
 }
 
 /// A Windows path as WSL sees it: `C:\Users\me\x` → `/mnt/c/Users/me/x`. None for UNC paths.
@@ -105,9 +116,30 @@ pub fn to_wsl_path(path: &Path) -> Option<String> {
     Some(format!("/mnt/{}{}", drive.to_ascii_lowercase(), &text[2..]))
 }
 
+/// A folder inside a WSL distro as Windows opens it: the PC's own drives directly, which it can't
+/// reach through the distro.
+pub fn from_wsl(path: &str, distro: &str) -> PathBuf {
+    let drive = path.strip_prefix("/mnt/").and_then(|rest| {
+        let (letter, inside) = rest.split_once('/').unwrap_or((rest, ""));
+        (letter.len() == 1 && letter.as_bytes()[0].is_ascii_alphabetic()).then(|| format!("{}:\\{}", letter.to_uppercase(), inside.replace('/', "\\")))
+    });
+    if let Some(path) = drive {
+        return path.into();
+    }
+    PathBuf::from(format!(r"\\wsl.localhost\{distro}{}", path.replace('/', "\\")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reaches_a_distros_folders_and_the_pcs_drives() {
+        assert_eq!(from_wsl("/home/me/shop", "Ubuntu").to_string_lossy(), r"\\wsl.localhost\Ubuntu\home\me\shop");
+        assert_eq!(from_wsl("/mnt/c/code/shop", "Ubuntu").to_string_lossy(), r"C:\code\shop");
+        assert_eq!(from_wsl("/mnt/d", "Ubuntu").to_string_lossy(), r"D:\");
+        assert_eq!(from_wsl("/mnt/wsl/x", "Ubuntu").to_string_lossy(), r"\\wsl.localhost\Ubuntu\mnt\wsl\x");
+    }
 
     #[test]
     fn wsl_paths() {

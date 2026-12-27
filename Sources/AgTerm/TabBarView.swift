@@ -27,6 +27,8 @@ struct TabModel: Equatable {
     var model: String?
     var usage: String?
     var agentSince: Date?
+    /// What the agent says it's waiting for you to answer.
+    var need: String?
     var program: String?
     /// The one you type in: of a split's tabs, which are all `selected`.
     var focused = false
@@ -34,6 +36,8 @@ struct TabModel: Equatable {
     var logo: NSImage?
     /// Pinned to the top of the list; the sidebar shows a pin.
     var pinned = false
+    /// Marked unread; shows when the tab has nothing more pressing to say.
+    var unread = false
     /// Perch tabs the tab's agent has open; a click on the globe brings them forward.
     var browserTabs = 0
 }

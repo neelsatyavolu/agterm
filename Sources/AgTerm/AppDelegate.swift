@@ -238,6 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Unsplit", #selector(MainWindowController.unsplitTab)),
             .separator(),
             item("Rename Tab…", #selector(MainWindowController.renameTab)),
+            item("Mark Tab as Unread", #selector(MainWindowController.toggleUnread as (MainWindowController) -> () -> Void), "u", [.command, .option]),
             item("Close Tab", #selector(MainWindowController.closeTab), "w"),
         ]))
         main.addItem(submenu("Git", [

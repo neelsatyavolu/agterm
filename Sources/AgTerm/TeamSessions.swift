@@ -22,14 +22,17 @@ final class TeamSessions: ObservableObject {
 
     /// The window's tabs; set by MainWindowController.
     var tabs: () -> [TerminalSession] = { [] }
+    /// Opens (folder, command, bring forward) and closes tabs for agents; set by MainWindowController.
+    var openTabInWindow: ((String, String?, Bool) -> TerminalSession?)?
+    var closeTabInWindow: ((TerminalSession) -> Void)?
+    /// Tabs agents opened with open_tab: the tab, and the tab of the agent that opened it.
+    var openedTabs: [String: String] = [:]
 
     private var server: LineRPCServer?
     private var timers: [Timer] = []
     private var checkingInbox = false
     /// Bumped whenever sharing changes, so a reply that arrives after it was turned off is dropped.
     private var generation = 0
-    /// When each tab is free for the next teammate message, so two never type over each other.
-    private var nextTypingAt: [String: Date] = [:]
 
     // MARK: Lifecycle
 
@@ -190,30 +193,24 @@ final class TeamSessions: ObservableObject {
 
     /// Types a message into the tab's agent: one at a time per tab, and only while the same agent
     /// is still in the foreground and `allowed` holds, so it can never land at a shell prompt.
+    /// What you were writing there stays (`AgentDelivery`).
+    static let askingNote = "That agent is asking its user something, so the message wasn't delivered. Try again once they've answered."
+    static let writingNote = "That agent's user is in the middle of writing to it, so the message wasn't delivered. Try again in a few minutes."
+
     func deliver(_ text: String, to tab: TerminalSession, allowed: @escaping () -> Bool,
                  finish: @escaping (Result<String, Error>) -> Void) {
         tab.pollProcess()
         guard !tab.isCloud, let agent = tab.agentName else { return finish(.failure(Self.failure("That tab's agent has exited."))) }
-        let start = max(Date(), nextTypingAt[tab.tabID] ?? .distantPast)
-        nextTypingAt[tab.tabID] = start.addingTimeInterval(1)
         let stillThere = { [weak self] () -> Bool in
             tab.pollProcess()
             return self != nil && tab.agentName == agent && allowed()
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, start.timeIntervalSinceNow)) {
-            MainActor.assumeIsolated {
-                guard stillThere() else { return finish(.failure(Self.failure("That tab's agent has exited."))) }
-                tab.view.send(txt: "\u{15}" + text)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    MainActor.assumeIsolated {
-                        guard stillThere() else {
-                            tab.view.send(txt: "\u{15}")
-                            return finish(.failure(Self.failure("That tab's agent has exited.")))
-                        }
-                        tab.view.send(txt: "\r")
-                        finish(.success("Delivered."))
-                    }
-                }
+        Task { @MainActor in
+            switch await AgentDelivery(tab: tab, agent: agent, stillThere: stillThere).send(text) {
+            case .delivered: finish(.success("Delivered."))
+            case .exited: finish(.failure(Self.failure("That tab's agent has exited.")))
+            case .asking: finish(.failure(Self.failure(Self.askingNote)))
+            case .writing: finish(.failure(Self.failure(Self.writingNote)))
             }
         }
     }
@@ -231,7 +228,7 @@ final class TeamSessions: ObservableObject {
     private nonisolated static func answer(_ input: Data, environment login: [String: String]) -> Result<String, Error> {
         let path = QuickCommandRunner.shared.searchPath
         let node = path.split(separator: ":").map { $0 + "/node" }.first { FileManager.default.isExecutableFile(atPath: $0) }
-        guard let bundle = AgentIntegration.shippedConsultBundle(), let node else {
+        guard let bundle = AgentIntegration.mcpBundle(), let node else {
             return .failure(failure("consult can't run on their Mac (it needs Node.js 22 or later)."))
         }
         let process = Process()
@@ -279,7 +276,7 @@ final class TeamSessions: ObservableObject {
     // MARK: consult's team tools in this Mac's tabs
 
     private func serve(_ method: String, _ params: [String: Any], _ reply: @escaping LineRPCServer.Reply) {
-        if serveLocal(method, params, reply) { return }
+        if serveLocal(method, params, reply) || serveTabs(method, params, reply) { return }
         guard let token = TeamsAccount.shared.token else {
             return reply(.failure(Self.failure("Sign in to agterm Teams in agterm Settings → Teams & Phone first.")))
         }

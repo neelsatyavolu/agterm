@@ -125,7 +125,7 @@ final class TeamsCodexTests: XCTestCase {
         XCTAssertEqual(e.projectKey, "helios-api")
         XCTAssertEqual([e.tokensIn, e.tokensOut, e.cacheRead, e.cacheWrite], [90, 50, 900, 10], "tokens_in is uncached")
         XCTAssertEqual(e.reasoning, 40)
-        let expected = 90.0 / 1e6 * 4.0 + 900.0 / 1e6 * 0.40 + 10.0 / 1e6 * 5.0 + 50.0 / 1e6 * 20.0
+        let expected = 90.0 / 1e6 * 5.0 + 900.0 / 1e6 * 0.50 + 10.0 / 1e6 * 6.25 + 50.0 / 1e6 * 30.0
         XCTAssertEqual(e.costUSD, expected, accuracy: 1e-9)
     }
 
@@ -136,7 +136,7 @@ final class TeamsCodexTests: XCTestCase {
         XCTAssertEqual(e.cacheRead, 11008)
         XCTAssertEqual(e.tokensOut, 363)
         XCTAssertEqual(e.reasoning, 101)
-        let expected = Double(17879 - 11008) / 1e6 * 4.0 + 11008.0 / 1e6 * 0.40 + 363.0 / 1e6 * 20.0
+        let expected = Double(17879 - 11008) / 1e6 * 5.0 + 11008.0 / 1e6 * 0.50 + 363.0 / 1e6 * 30.0
         XCTAssertEqual(e.costUSD, expected, accuracy: 1e-9)
     }
 
@@ -193,6 +193,22 @@ final class TeamsCodexTests: XCTestCase {
         }
     }
 
+    func testFastModeIsPricedUntilTheSessionLeavesIt() {
+        func settings(_ tier: String) -> String {
+            jsonLine(["timestamp": "2026-12-01T00:00:00Z", "type": "event_msg",
+                      "payload": ["type": "thread_settings_applied", "thread_settings": ["model": "gpt-6.3-astra", "service_tier": tier]]])
+        }
+        func turn(_ total: Int) -> String {
+            let used = ["input_tokens": 1000 * total, "cached_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 0]
+            return jsonLine(["timestamp": "2026-12-01T00:00:0\(total)Z", "type": "event_msg", "payload": ["type": "token_count", "model": "gpt-6.3-astra", "info": [
+                "last_token_usage": ["input_tokens": 1000, "cached_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 0],
+                "total_token_usage": used]]])
+        }
+        let events = parse([settings("priority"), turn(1), settings("default"), turn(2), settings("ultrafast"), turn(3)].joined(separator: "\n"))
+        XCTAssertEqual(events.map(\.costUSD), [0.016, 0.008, 0])
+        XCTAssertEqual(events.map(\.costIncomplete), [false, false, true])
+    }
+
     func testAccountingAuditPricesEachRequestWithItsModel() {
         func row(_ model: String, _ total: Int) -> String {
             jsonLine(["timestamp": "2026-07-29T14:05:00Z", "payload": ["model": model, "info": [
@@ -204,7 +220,7 @@ final class TeamsCodexTests: XCTestCase {
         let events = parse([row("gpt-5.6-sol", 1), row("gpt-5.6-sol", 1), row("gpt-5.6-sol", 2)].joined(separator: "\n"))
         XCTAssertEqual(events.count, 2)
         // 320k cumulative input must not charge the >272k request tier.
-        let perRequest = (10000.0 * 4.0 + 150000.0 * 0.4 + 100.0 * 20.0) / 1e6
+        let perRequest = (10000.0 * 5.0 + 150000.0 * 0.5 + 100.0 * 30.0) / 1e6
         XCTAssertEqual(events.map(\.costUSD).reduce(0, +), 2 * perRequest, accuracy: 1e-9)
         let changed = parse([row("gpt-5.6-sol", 1), row("gpt-5.4-mini", 2)].joined(separator: "\n"))
         XCTAssertEqual(changed[0].model, "gpt-5.6-sol")

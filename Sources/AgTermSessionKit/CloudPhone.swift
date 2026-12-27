@@ -41,6 +41,8 @@ final class CloudPhone {
     private var lastThreads = ""
     private var approvals: [String: String] = [:] // tab id → request id
     private var lastProcessing: [String: Bool] = [:]
+    /// When the message being typed into a tab will have been sent.
+    private var typingUntil: [String: DispatchTime] = [:]
     private var screenLeases: [String: Date] = [:]
     private var sentScreen: [String: String] = [:]
     private var chatLeases: [String: Date] = [:]
@@ -241,13 +243,24 @@ final class CloudPhone {
         host.sessions().first { $0.tabID == tabID }
     }
 
-    /// As the Mac does: clear the line, type, wait, then Enter.
+    /// Clear the line, type, wait, then Enter; not into a draft you left in the agent's box, which
+    /// would go out with it. A second message waits until the first has had its Enter.
     private func type(_ text: String, into thread: String) {
         guard let session = session(thread) else {
             return send(["type": "error", "threadId": thread, "message": "That agterm tab is closed."])
         }
-        session.type("\u{15}" + text)
-        queue.asyncAfter(deadline: .now() + 0.3) { [weak session] in session?.type("\r") }
+        if let until = typingUntil[thread], until > .now() {
+            return queue.asyncAfter(deadline: until + 0.05) { [weak self] in self?.type(text, into: thread) }
+        }
+        let asking = PermissionPrompt.isVisible(session.screenText().components(separatedBy: "\n"))
+        if !asking, let agent = session.status.agent, [.draft, .cutOff].contains(session.inputBox(agent: agent)) {
+            return send(["type": "error", "threadId": thread, "message": "There's a draft in that tab. Send or clear it on your Mac first."])
+        }
+        session.type(ChatInput.typing(text, bracketedPaste: session.bracketedPaste) ?? ChatInput.clearLine)
+        let enter = DispatchTime.now() + 0.3
+        // Then a moment for the program to take it out of its box.
+        typingUntil[thread] = enter + 0.3
+        queue.asyncAfter(deadline: enter) { [weak session] in session?.type("\r") }
     }
 
     private func press(_ text: String, keys: [String], into thread: String) {

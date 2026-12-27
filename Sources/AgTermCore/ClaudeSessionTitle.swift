@@ -25,7 +25,7 @@ public enum ClaudeSessionTitle {
         public var title: String? { aiTitle ?? firstPrompt.flatMap(ClaudeSessionTitle.promptTitle) }
 
         public mutating func feed<Line: StringProtocol>(_ line: Line) {
-            guard line.contains("\"ai-title\"") || (firstPrompt == nil && line.contains("\"last-prompt\"")),
+            guard line.containsBytes("\"ai-title\"") || (firstPrompt == nil && line.containsBytes("\"last-prompt\"")),
                   let record = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { return }
             if record["type"] as? String == "ai-title", let title = record["aiTitle"] as? String, !title.isEmpty {
                 aiTitle = title

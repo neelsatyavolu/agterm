@@ -137,6 +137,7 @@ extension TeamDashboard {
         case "codex": "Codex"
         case "grok": "Grok"
         case "gemini": "Gemini"
+        case "antigravity": "Antigravity"
         default: key.isEmpty ? "Other" : key.prefix(1).uppercased() + key.dropFirst()
         }
     }

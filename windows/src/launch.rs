@@ -1,9 +1,10 @@
-//! What agterm adds when an agent starts in one of its tabs: the consult server (always, when
-//! Node.js 22+ is there), project memory (native tabs in a git repo) and the instructions, as
-//! arguments or an environment variable depending on the agent.
+//! What agterm adds when an agent starts in one of its tabs: its MCP server (when Node.js 22+ is
+//! there), with project memory in a git repo, and the instructions, as arguments or an environment
+//! variable depending on the agent.
 
+use crate::agterm_mcp::{self, Saved};
 use crate::mcp::{self, Server};
-use crate::memory;
+use crate::{digest, memory};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -14,13 +15,14 @@ pub struct Context {
     pub socket: String,
     /// Node.js 22 or later, as the agent will start it.
     pub node: Option<String>,
-    pub consult_bundle: Option<String>,
-    pub memory_bundle: Option<String>,
+    pub bundle: Option<String>,
     pub memory: Option<memory::Project>,
+    /// Project memory the server finds by itself (WSL, where the repo is only known when the agent starts).
+    pub memory_env: BTreeMap<String, String>,
     /// Server names the user already configured for this agent.
     pub configured: Vec<String>,
-    /// Extra variables the consult server needs (WSLENV when the agent runs in WSL).
-    pub consult_env: BTreeMap<String, String>,
+    /// Paired computers `agterm-remote` reaches: name, and whether it's a Windows PC.
+    pub computers: Vec<(String, bool)>,
     /// The real CLI is a .cmd/.bat file, which can't take arguments with line breaks.
     pub batch: bool,
 }
@@ -31,46 +33,30 @@ pub struct Plan {
     pub env: Vec<(String, String)>,
 }
 
-pub fn servers(ctx: &Context) -> Vec<Server> {
-    let Some(node) = &ctx.node else { return Vec::new() };
-    let mut out = Vec::new();
-    if let (Some(bundle), Some(project)) = (&ctx.memory_bundle, &ctx.memory) {
-        if !ctx.configured.iter().any(|n| n == "agmux-memory") {
-            out.push(Server {
-                name: "agmux-memory".into(),
-                command: node.clone(),
-                args: vec![bundle.clone()],
-                env: project.env(&format!("agterm-{}", ctx.tab_id)),
-            });
-        }
+pub fn server(ctx: &Context) -> Option<Server> {
+    let (node, bundle) = (ctx.node.as_ref()?, ctx.bundle.as_ref()?);
+    let mut env = BTreeMap::from([("AGTERM_TEAM_SOCK".to_string(), ctx.socket.clone()), ("AGTERM_TAB_ID".to_string(), ctx.tab_id.clone())]);
+    if let Some(project) = &ctx.memory {
+        env.extend(project.env(&format!("agterm-{}", ctx.tab_id)));
     }
-    if let Some(bundle) = &ctx.consult_bundle {
-        if !ctx.configured.iter().any(|n| n == "consult") {
-            let mut env = BTreeMap::from([
-                ("AGTERM_TEAM_SOCK".to_string(), ctx.socket.clone()),
-                ("AGMUX_THREAD_ID".to_string(), ctx.tab_id.clone()),
-            ]);
-            if let Some(project) = &ctx.memory {
-                env.insert("AGMUX_PROJECT_ID".into(), project.id.clone());
-            }
-            env.extend(ctx.consult_env.clone());
-            out.push(Server { name: "consult".into(), command: node.clone(), args: vec![bundle.clone()], env });
-        }
+    env.extend(ctx.memory_env.clone());
+    if !ctx.computers.is_empty() {
+        env.insert("AGTERM_COMPUTERS".into(), "1".into());
     }
-    out
+    Some(Server { name: agterm_mcp::server_name(&ctx.configured).into(), command: node.clone(), args: vec![bundle.clone()], env })
 }
 
-/// The instructions for the servers given, one line when they must pass through a batch file.
-pub fn instructions(servers: &[Server], batch: bool) -> String {
-    let mut blocks = Vec::new();
-    if servers.iter().any(|s| s.name == "agmux-memory") {
-        blocks.push(mcp::MEMORY_INSTRUCTIONS);
-    }
-    if servers.iter().any(|s| s.name == "consult") {
-        blocks.push(mcp::CONSULT_INSTRUCTIONS);
-    }
-    let text = blocks.join("\n\n");
-    if batch { text.split_whitespace().collect::<Vec<_>>().join(" ") } else { text }
+/// The instructions, one line when they must pass through a batch file (which also has no room
+/// for what's saved in memory).
+fn instructions(server: &Server, ctx: &Context) -> String {
+    let memory = match &ctx.memory {
+        Some(project) if !ctx.batch => Some(Saved::Digest(digest::render(&project.data_dir))),
+        Some(_) => Some(Saved::Unread),
+        None => (!ctx.memory_env.is_empty()).then_some(Saved::Unread),
+    };
+    let mut text = agterm_mcp::instructions(&server.name, memory.as_ref(), &ctx.configured);
+    text += &agterm_mcp::computers(&ctx.computers);
+    if ctx.batch { text.split_whitespace().collect::<Vec<_>>().join(" ") } else { text }
 }
 
 /// The arguments and variables to start `agent` with, or None to run it unchanged.
@@ -78,15 +64,14 @@ pub fn plan(agent: &str, user: &[String], ctx: &Context, instructions_file: impl
     if !mcp::SUPPORTED.contains(&agent) || !mcp::starts_session(agent, user) {
         return None;
     }
-    let servers = servers(ctx);
-    if servers.is_empty() {
-        return None;
-    }
-    let text = instructions(&servers, ctx.batch);
+    let server = server(ctx)?;
+    let text = instructions(&server, ctx);
+    let servers = [server];
     let args = match agent {
         "claude" => mcp::claude_args(user, &servers, &text),
         "codex" => mcp::codex_args(user, &servers, &text),
         "amp" => mcp::amp_args(user, &servers),
+        "cursor-agent" => mcp::cursor_args(user, &servers, &text, &instructions_file(&text)?.with_extension("cursor")),
         _ => {
             let variable = mcp::inline_config_variable(agent)?;
             let file = instructions_file(&text);
@@ -97,53 +82,77 @@ pub fn plan(agent: &str, user: &[String], ctx: &Context, instructions_file: impl
     Some(Plan { args, env: Vec::new() })
 }
 
+/// Cursor's plugin for a WSL wrapper, which writes the files itself when it starts.
+pub fn cursor_files(ctx: &Context) -> Option<[(&'static str, String); 3]> {
+    let server = server(ctx)?;
+    let text = instructions(&server, ctx);
+    Some(mcp::cursor_files(&[server], &text))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn ctx() -> Context {
-        Context {
-            tab_id: "t1".into(),
-            socket: "sock".into(),
-            node: Some("node".into()),
-            consult_bundle: Some("consult.mjs".into()),
-            ..Default::default()
-        }
+        Context { tab_id: "t1".into(), socket: "sock".into(), node: Some("node".into()), bundle: Some("agterm.mjs".into()), ..Default::default() }
     }
 
     #[test]
-    fn no_node_means_no_servers() {
+    fn no_node_means_no_server() {
         let c = Context { node: None, ..ctx() };
         assert_eq!(plan("claude", &[], &c, |_| None), None);
     }
 
     #[test]
-    fn claude_plan_has_consult_and_one_line_instructions_for_batch_files() {
-        let c = Context { batch: true, ..ctx() };
+    fn claude_plan_has_one_server_and_one_line_instructions_for_batch_files() {
+        let c = Context { batch: true, memory: Some(project("/d/agterm-x")), ..ctx() };
         let p = plan("claude", &["-p".into(), "hi".into()], &c, |_| None).unwrap();
-        assert!(p.args[1].contains("\"AGMUX_THREAD_ID\":\"t1\""));
+        assert!(p.args[1].contains("\"AGTERM_TAB_ID\":\"t1\""));
         assert!(!p.args[3].contains('\n'));
         assert_eq!(&p.args[4..], ["-p", "hi"]);
+        // cmd.exe takes 8,191 characters at most, quotes doubled.
+        assert!(p.args.iter().map(|a| a.len() + a.matches('"').count() + 3).sum::<usize>() < 7_500);
     }
 
     #[test]
-    fn opencode_gets_a_variable_and_already_configured_servers_are_skipped() {
+    fn paired_computers_turn_the_tools_on() {
+        let p = plan("claude", &[], &ctx(), |_| None).unwrap();
+        assert!(!p.args.concat().contains("AGTERM_COMPUTERS") && !p.args.concat().contains("run_on_computer"));
+        let c = Context { computers: vec![("Studio".into(), false), ("Tower".into(), true)], ..ctx() };
+        let text = plan("claude", &[], &c, |_| None).unwrap().args.concat();
+        assert!(text.contains(r#""AGTERM_COMPUTERS":"1""#) && text.contains("\"Studio\" (Mac), \"Tower\" (Windows PC)"));
+    }
+
+    #[test]
+    fn opencode_gets_a_variable_and_the_users_own_agterm_server_stays() {
         let p = plan("opencode", &[], &ctx(), |_| Some(PathBuf::from("i.md"))).unwrap();
         assert_eq!(p.env[0].0, "OPENCODE_CONFIG_CONTENT");
-        let c = Context { configured: vec!["consult".into()], ..ctx() };
-        assert_eq!(plan("codex", &[], &c, |_| None), None);
+        let c = Context { configured: vec!["agterm".into()], ..ctx() };
+        assert!(plan("codex", &[], &c, |_| None).unwrap().args[1].starts_with("mcp_servers.agterm-app="));
         assert_eq!(plan("gemini", &[], &ctx(), |_| None), None);
     }
 
     #[test]
-    fn memory_server_comes_with_a_repo() {
-        let c = Context {
-            memory_bundle: Some("memory.mjs".into()),
-            memory: Some(memory::Project { id: "agterm-x".into(), repo: "/r".into(), data_dir: "/d/agterm-x".into() }),
-            ..ctx()
-        };
-        let names: Vec<String> = servers(&c).into_iter().map(|s| s.name).collect();
-        assert_eq!(names, ["agmux-memory", "consult"]);
-        assert!(instructions(&servers(&c), false).starts_with("## Project memory"));
+    fn cursor_gets_a_plugin_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = plan("cursor-agent", &["hi".into()], &ctx(), |_| Some(dir.path().join("t1.md"))).unwrap();
+        assert_eq!((p.args[0].as_str(), p.args[2].as_str()), ("--plugin-dir", "hi"));
+        let read = |name: &str| std::fs::read_to_string(PathBuf::from(&p.args[1]).join(name)).unwrap();
+        assert!(read("mcp.json").contains(r#""AGTERM_TAB_ID":"t1""#) && read("rules/agterm.mdc").starts_with("---\n") && read(".cursor-plugin/plugin.json").contains("agterm"));
+        assert_eq!(plan("cursor-agent", &["login".into()], &ctx(), |_| None), None);
+    }
+
+    fn project(dir: &str) -> memory::Project {
+        memory::Project { id: "agterm-x".into(), repo: "/r".into(), data_dir: dir.into() }
+    }
+
+    #[test]
+    fn memory_comes_with_a_repo_and_shows_what_is_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("memory.json"), r#"{"entries":[{"kind":"fact","title":"Ports"}]}"#).unwrap();
+        let c = Context { memory: Some(project(dir.path().to_str().unwrap())), ..ctx() };
+        assert_eq!(server(&c).unwrap().env["AGMUX_SESSION_ID"], "agterm-t1");
+        let p = plan("claude", &[], &c, |_| None).unwrap();
+        assert!(p.args[3].contains("- [fact] Ports"));
     }
 }

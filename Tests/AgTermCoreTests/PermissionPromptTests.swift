@@ -2,6 +2,24 @@ import XCTest
 @testable import AgTermCore
 
 final class PermissionPromptTests: XCTestCase {
+    func testSummaryIsWhatCodexWantsToRun() {
+        let screen = """
+              Would you like to run the following command?
+              Environment: local
+              Reason: Do you approve running touch a.txt?
+              $ touch a.txt
+
+            › 1. Yes, proceed (y)
+              2. No, and tell Codex what to do differently (esc)
+
+              Press enter to confirm or esc to cancel
+            """.components(separatedBy: "\n")
+        XCTAssertEqual(PermissionPrompt.summary(screen), "Run touch a.txt")
+        let edit = ["Would you like to make the following edits?", "› 1. Yes, proceed (y)", "  2. No (esc)", "Press enter to confirm or esc to cancel"]
+        XCTAssertEqual(PermissionPrompt.summary(edit), "Would you like to make the following edits?")
+        XCTAssertNil(PermissionPrompt.summary(["$ ls", "› "]))
+    }
+
     func testClaudePermissionPrompt() {
         let screen = """
             ⏺ Bash(touch made.txt)
@@ -17,6 +35,35 @@ final class PermissionPromptTests: XCTestCase {
 
             """
         XCTAssertTrue(PermissionPrompt.isVisible(screen.components(separatedBy: "\n")))
+    }
+
+    func testAListWithoutNumbers() {
+        let screen = """
+          Claude in Chrome extension detected
+          ❯ No, keep browser tools off
+            Yes, use my browser
+          enter to confirm · esc to keep browser tools off
+        """.components(separatedBy: "\n")
+        XCTAssertTrue(PermissionPrompt.isVisible(screen))
+        XCTAssertNil(PermissionPrompt.read(screen))
+    }
+
+    /// Recorded from OpenCode 1.19.6.
+    func testOpenCodesBoxes() {
+        let command = ["  ┃", "  ┃  make a file", "  ┃", "     $ touch notes", "     ▣  Build · Mock", "  ┃", "  ┃  △ Permission required", "  ┃    # Shell command", "  ┃", "  ┃  $ touch notes", "  ┃", "  ┃", "  ┃   Allow once   Allow always   Reject          ctrl+f fullscreen  ⇆ select  enter confirm", "  ┃"]
+        XCTAssertTrue(PermissionPrompt.isVisible(command))
+        XCTAssertEqual(PermissionPrompt.summary(command), "Run touch notes")
+        let folder = ["     $ touch /private/tmp/x", "     ▣  Build · Mock", "  ┃", "  ┃  △ Permission required", "  ┃    ← Access external directory /private/tmp", "  ┃", "  ┃  Patterns", "  ┃", "  ┃  - /private/tmp/*", "  ┃", "  ┃   Allow once   Allow always   Reject", "  ┃", "  ┃  ctrl+f fullscreen  ⇆ select  enter confirm", "  ┃"]
+        XCTAssertEqual(PermissionPrompt.summary(folder), "Access external directory /private/tmp")
+        let question = ["     ▣  Build · Mock", "  ┃", "  ┃  Tea or coffee?", "  ┃", "  ┃  1. Tea", "  ┃     Green", "  ┃  2. Coffee", "  ┃     Black", "  ┃  3. Type your own answer", "  ┃", "  ┃  ↑↓ select  enter submit  esc dismiss", "  ┃"]
+        XCTAssertEqual(PermissionPrompt.summary(question), "Tea or coffee?")
+        let idle = ["  ┃  △ Permission required", "  ┃  $ touch notes", "     ▣  Build · Mock", "  ┃", "  ┃", "  ┃  Build · Mock Mock", "  ╹▀▀▀▀▀▀▀▀", "   ~/shop                       tab agents  ctrl+p commands"]
+        XCTAssertFalse(PermissionPrompt.isVisible(idle))
+        XCTAssertFalse(PermissionPrompt.isVisible(["  In the menu: ↑↓ select  enter open", "❯"]), "an answer about keys")
+        XCTAssertFalse(PermissionPrompt.isVisible(["  Its keys are:", "  ↑↓ select  enter open"]))
+        XCTAssertTrue(PermissionPrompt.isVisible(["  ┃  - /private/tmp/*", "  ┃   Allow once   Allow always   Reject      ⇆ select  enter confirm", "  ┃"]), "its heading is off the screen")
+        XCTAssertNil(PermissionPrompt.read(["❯ 1. Yes", "  2. No"] + question), "answers of an older question")
+        XCTAssertEqual(TitleParser.parse("OC | Fix login bug"), ParsedTitle(topic: "Fix login bug", activity: .unknown))
     }
 
     func testCodexChoice() {

@@ -7,9 +7,15 @@ public protocol TranscriptLineParser {
     mutating func feed(_ line: String)
     /// The usage events so far, as a whole-file parse of the lines fed would return them.
     var events: [UsageEvent] { get }
+    /// What the events are costed with, from the first line to the last.
+    var prices: PriceCatalog { get }
+    /// Lines each tool call changed, when the transcript records them apart from its events.
+    var edits: [String: LineChange] { get }
 }
 
 extension TranscriptLineParser {
+    public var edits: [String: LineChange] { [:] }
+
     /// Feeds every complete line in `chunk` and returns how many bytes that used: up to and
     /// including the last newline. A trailing partial line is left for the next chunk.
     public mutating func feed(chunk: Data) -> Int {
@@ -20,13 +26,9 @@ extension TranscriptLineParser {
 /// Calls `body` with every complete line in `chunk` (without its newline or a trailing `\r`)
 /// and returns how many bytes that used: up to and including the last newline.
 func forEachCompleteLine(in chunk: Data, _ body: (String) -> Void) -> Int {
-    guard let end = chunk.lastIndex(of: 0x0A) else { return 0 }
-    let complete = chunk[chunk.startIndex...end]
-    for piece in complete.split(separator: 0x0A, omittingEmptySubsequences: false).dropLast() {
-        let trimmed = piece.last == 0x0D ? piece.dropLast() : piece
-        body(String(decoding: trimmed, as: UTF8.self))
+    chunk.withUnsafeBytes { bytes in
+        TranscriptFile.eachLine(in: bytes) { body(String(decoding: $0, as: UTF8.self)) }
     }
-    return complete.count
 }
 
 extension CodexTranscript {
@@ -43,6 +45,8 @@ extension CodexTranscript {
             guard !line.isEmpty, let v = JSONValue.parse(line) else { return }
             rollout.consume(v)
         }
+
+        public var prices: PriceCatalog { rollout.prices }
 
         public var events: [UsageEvent] {
             var copy = rollout

@@ -8,4 +8,5 @@
 pub mod backend;
 pub mod colors;
 pub mod input;
+mod mouse;
 pub mod render;

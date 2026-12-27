@@ -9,7 +9,7 @@ struct TeamsSection: View {
     @State private var confirming = false
 
     static let shared = [
-        "Hourly totals from Claude Code and Codex sessions started in agterm: tokens, estimated cost, active time",
+        "Hourly totals from Claude Code, Codex, Grok and Antigravity sessions started in agterm: tokens, estimated cost, active time",
         "Session, turn and tool-call counts, by kind of tool, and failed tool calls",
         "Files changed and lines added or removed, as counts only",
         "Provider and model names, and project folder names",

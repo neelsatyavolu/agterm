@@ -50,7 +50,18 @@ final class TeamsAccount: ObservableObject {
 
     private static let keychainService = (Bundle.main.bundleIdentifier ?? "agterm-dev") + ".teams"
 
+    /// Read from the keychain once: timers ask for it every few seconds, and each read goes to
+    /// another process.
+    private var knownToken: String?
+
     var token: String? {
+        if knownToken == nil { knownToken = readToken() }
+        return knownToken
+    }
+
+    private func readToken() -> String? {
+        // Self-tests don't use your sign-in, and a rebuilt app would stop at a keychain prompt.
+        guard ProcessInfo.processInfo.environment["AGTERM_SELFTEST"] == nil else { return nil }
         var query = keychainQuery()
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -60,6 +71,7 @@ final class TeamsAccount: ObservableObject {
     }
 
     private func storeToken(_ token: String?) {
+        knownToken = token
         SecItemDelete(keychainQuery() as CFDictionary)
         guard let token else { return }
         var item = keychainQuery()

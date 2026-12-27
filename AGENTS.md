@@ -8,14 +8,15 @@ agterm is a macOS terminal for coding agents (SwiftPM, AppKit), plus agterm Remo
 | `Sources/AgTerm/` | The Mac app (AppKit, SwiftTerm) |
 | `Sources/AgTermCore/` | Logic shared with the iPhone app: no AppKit, no SwiftTerm imports |
 | `Sources/AgTermSessionKit/` | The session helper's server, socket code and entry point (shells live here, not in the app). The helper is the app's own executable run as `agterm --sessions-helper`, so it keeps agterm's code identity and privacy permissions; don't split it back into a separate binary |
-| `Sources/agterm-sessions/` | The sessions helper alone, built only on Linux, for cloud sessions (`docs/cloud-sessions-plan.md`). Keep `AgTermCore` and `AgTermSessionKit` building on Linux |
+| `Sources/agterm-sessions/` | The sessions helper alone, built only on Linux, for cloud sessions (`docs/cloud-sessions-plan.md`). Keep `AgTermCore` and `AgTermSessionKit` building on Linux, and watch descriptors with `FDSource`, never `DispatchSource`: libdispatch there crashes as they hang up |
 | `Vendor/SwiftTerm/` | SwiftTerm with local changes; edit in place, keep the comments explaining each change |
 | `Mobile/` | agterm Remote (iOS); see `Mobile/README.md` |
 | `Tests/AgTermCoreTests/` | XCTest for `AgTermCore` |
 | `Tests/AgTermSessionKitTests/` | XCTest for the session helper (runs a server in-process) |
 | `site/` | agterm.dev landing page (Vercel) |
 | `windows-worker/` | agterm-worker (Rust): the Windows PC side of Settings → Macs & PCs, speaking the same TLS-PSK link and `SessionWire` frames as a Mac worker; built with `scripts/windows-worker.sh` (cross-compiles with mingw-w64) and attached to each release as `agterm-worker.exe`; see `windows-worker/README.md` |
-| `windows/` | agterm for Windows (Rust, egui, alacritty_terminal): tabs for PowerShell, cmd and WSL, agent detection, consult over a named pipe, My machines; built with `scripts/windows-app.sh` (cross-compiles with mingw-w64); see `windows/README.md` |
+| `windows/` | agterm for Windows (Rust, egui, alacritty_terminal): tabs for PowerShell, cmd and WSL, split panes, agent detection, the Chat view, the agterm MCP server over a named pipe, My machines, signed updates, tasks for Macs; built with `scripts/windows-app.sh` (cross-compiles with mingw-w64); see `windows/README.md` |
+| `Resources/mcp/` | The `agterm` MCP server agents in tabs get, on both apps; built from agmux's `sidecar/`. See `docs/agterm-mcp.md` |
 | `agl/` | agl, the local-model coding agent (Rust). agterm.app ships it as `Contents/MacOS/agl` and links it into its bin folder, first on PATH in tabs; see `agl/README.md` |
 | `teams/` | agterm Teams (teams.agterm.dev, formerly agmux Teams): Worker, D1 and web UI, shared with agmux, which still calls teams.agmux.dev; see `teams/README.md` |
 | `cloud/` | agterm Cloud: the machine image (`Dockerfile`, `entrypoint.sh`) and the control plane Worker (`control/`, TypeScript, D1); see `docs/cloud-sessions-plan.md` |
@@ -49,8 +50,13 @@ agterm is a macOS terminal for coding agents (SwiftPM, AppKit), plus agterm Remo
 ## Self-tests
 - `Sources/AgTerm/SelfTest.swift` holds them; each `AGTERM_*_CHECK=1` picks one check and prints `selftest:` lines. The quit-and-relaunch check (`AGTERM_PERSIST_CHECK=1`, `persist:` lines) is in `SelfTestPersist.swift`; the beta updates row (`AGTERM_BETA_CHECK=1`, optionally with `AGTERM_BETA_KEY=<key>` to check a real key) in `SelfTestBeta.swift`.
 - `AGTERM_MACS_CHECK=1` (`SelfTestMacs.swift`) turns on Settings → Macs' worker as a launchd job on port 47998, pairs this Mac with itself and runs `agterm-remote` through it; it turns the worker off and restores your paired Macs when done.
+- `AGTERM_STATUS_CHECK=1` (`SelfTestStatus.swift`) runs a stand-in Antigravity that reports its state over OSC 7501 (`ProgramStatus`); `AGTERM_STATUS_AGY_DB=<conversation .db>` adds its model and tokens.
+- `AGTERM_STATUS_LIVE_CHECK=codex,agy` (or `claude`, `grok`; `SelfTestStatus.swift`) starts the real agents in tabs, sends each one short message and prints the status, title and usage the tab shows; it uses their accounts, and `AGTERM_CHAT_LIVE_DIR` puts them in a folder they already trust. With `AGTERM_STATUS_LIVE_STEPS=1` it instead interrupts an answer, leaves a permission question open, refuses it, and quits the agent mid-answer.
+- `AGTERM_RECORDS_CHECK=opencode:<folder>,claude:<session ID>` (or `kilo`, `pi`, `gemini`, `kimi`, `droid`; `SelfTestRecords.swift`) prints the model, tokens, cost and lines a tab would show for real conversations on this Mac (`AgentRecords`, `ClaudeEdits`); `=1` checks two stand-in Pi tabs in one folder. Windows: `records.rs`, `lines.rs`, and the ignored test `real_conversations`.
+- `AGTERM_LOAD_CHECK=1` (`SelfTestLoad.swift`) prints CPU use with eight tabs, at rest and working; `=20` keeps them working for 20 minutes and prints memory. Measure an optimized build: `swift build -c release -Xswiftc -DDEBUG --scratch-path .build/load`, then run `.build/load/release/AgTerm`. A plain release build has no self-tests and starts as the normal app.
 - `AGTERM_WELCOME_CHECK=1` (`SelfTestWelcome.swift`) snapshots the 1.2 welcome window in Ink and Paper.
 - `AGTERM_CHAT_CHECK=1` (`SelfTestChat*.swift`) runs the Chat view on fixtures for all five agents (Antigravity's is a SQLite file, `SelfTestChatAgy.swift`). `AGTERM_CHAT_LIVE_CHECK=claude,codex,grok,agy` (`SelfTestChatLive.swift`) runs the real agents, sends two messages through the composer and checks the replies; it uses their accounts, and `AGTERM_CHAT_LIVE_DIR_CODEX=<folder>` puts Codex in a folder it already trusts. It never answers trust or update prompts.
+- `AGTERM_DELIVER_LIVE_CHECK=claude,codex,grok` (`SelfTestDeliver.swift`) sends real agents a message over a half-written draft and checks the draft comes back (`AgentDelivery`, `InputBox`; Windows: `draft.rs`, `hub.rs`). Run it when an agent changes its input box; it uses their accounts.
 - Quitting leaves tab shells running in the sessions helper (`agterm --sessions-helper`), so self-tests end the helper's sessions when they exit.
 - PNG snapshots land in the `AGTERM_SELFTEST` directory; look at them after UI changes.
 - Add a check there for any UI change you can't cover with a unit test.

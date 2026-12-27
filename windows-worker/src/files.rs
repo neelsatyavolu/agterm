@@ -27,7 +27,7 @@ pub fn safe_relative(rel: &str) -> Option<PathBuf> {
     Some(out)
 }
 
-fn mtime(meta: &fs::Metadata) -> u64 {
+pub fn mtime(meta: &fs::Metadata) -> u64 {
     meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0)
 }
 
@@ -96,6 +96,12 @@ fn make_writable(path: &Path) {
 /// often can't make), are skipped with a note on `err`, and macOS `._` metadata files
 /// silently; returns whether every entry was unpacked.
 pub fn receive(root: &Path, input: &mut dyn Read, err: &mut dyn Write) -> io::Result<bool> {
+    receive_only(root, input, err, &mut |_| true)
+}
+
+/// `receive`, but only the entries `wanted` says yes to (asked with forward slashes, right before
+/// each is written); the others are left out silently.
+pub fn receive_only(root: &Path, input: &mut dyn Read, err: &mut dyn Write, wanted: &mut dyn FnMut(&str) -> bool) -> io::Result<bool> {
     fs::create_dir_all(root)?;
     let mut archive = tar::Archive::new(input);
     archive.set_preserve_mtime(true);
@@ -116,6 +122,9 @@ pub fn receive(root: &Path, input: &mut dyn Read, err: &mut dyn Write) -> io::Re
         }
         if kind.is_symlink() || kind.is_hard_link() {
             writeln!(err, "agterm-worker: skipped link {name}")?;
+            continue;
+        }
+        if !wanted(&rel.to_string_lossy().replace('\\', "/")) {
             continue;
         }
         make_writable(&root.join(&rel));

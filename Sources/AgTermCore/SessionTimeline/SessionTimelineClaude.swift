@@ -9,8 +9,8 @@ public struct SessionTimelineClaude: SessionTimelineFeed {
 
     public mutating func feed(_ line: String) {
         // Most lines are tool calls and results; skip them without parsing.
-        guard line.contains("\"type\":\"user\"") || line.contains("\"type\":\"assistant\"")
-                || line.contains("\"turn_duration\""),
+        guard line.containsBytes("\"type\":\"user\"") || line.containsBytes("\"type\":\"assistant\"")
+                || line.containsBytes("\"turn_duration\""),
               let v = JSONValue.parse(line), v["isSidechain"]?.bool != true else { return }
         switch v["type"]?.string {
         case "user": user(v)

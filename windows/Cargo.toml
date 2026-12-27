@@ -20,9 +20,15 @@ name = "agterm_win"
 path = "src/lib.rs"
 
 [dependencies]
+# Copies of WSL databases.
+tempfile = "3"
+# Running tasks for your Macs (worker.rs); also shipped on its own as agterm-worker.exe.
+agterm-worker = { path = "../windows-worker" }
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
 egui = "0.31"
 alacritty_terminal = "0.25"
+# The sessions helper's pseudoterminals (ConPTY on Windows).
+portable-pty = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sysinfo = { version = "0.33", default-features = false, features = ["system"] }
@@ -33,10 +39,19 @@ sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 open = "5"
 image = { version = "0.25", default-features = false, features = ["png"] }
-arboard = { version = "3", default-features = false }
+arboard = { version = "3", default-features = false, features = ["image-data"] }
+ed25519-dalek = "2"
+base64 = "0.22"
+tar = "0.4"
+memchr = "2"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+pulldown-cmark = { version = "0.13.6", default-features = false }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Threading"] }
+tauri-winrt-notification = "0.9"
+widestring = "1"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Power", "Win32_System_Threading", "Win32_System_Time"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -45,7 +60,8 @@ libc = "0.2"
 winresource = "0.1"
 
 [dev-dependencies]
-tempfile = "3"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
 
 [profile.release]
 opt-level = 3

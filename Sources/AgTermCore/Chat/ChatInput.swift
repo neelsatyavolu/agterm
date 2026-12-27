@@ -37,10 +37,20 @@ public enum ChatInput {
             text = text.split(separator: "\n", omittingEmptySubsequences: true)
                 .map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
         }
-        // An `@path` at the end would leave the agent's file list open, and Enter would pick
-        // from it instead of sending; a space after it closes the list.
-        if text.split(whereSeparator: \.isWhitespace).last?.hasPrefix("@") == true { text += " " }
-        return clearLine + pastes + (lines && bracketedPaste ? paste(text) : text)
+        text = closingList(text)
+        return clearLine + pastes + (bracketedPaste && (lines || text.count > longestTyped) ? paste(text) : text)
+    }
+
+    /// Codex takes longer text typed key by key for a paste, and the Enter after it for part of
+    /// that paste, so the message stays in its box.
+    private static let longestTyped = 500
+
+    /// An `@path` or `$skill` at the end would leave the agent's list open, and Enter would pick
+    /// from it instead of sending; a space after it closes the list.
+    public static func closingList(_ text: String) -> String {
+        guard let first = text.split(whereSeparator: \.isWhitespace).last?.first, "@$".contains(first),
+              text.last?.isWhitespace == false else { return text }
+        return text + " "
     }
 
     private static func paste(_ text: String) -> String { "\u{1b}[200~" + text + "\u{1b}[201~" }

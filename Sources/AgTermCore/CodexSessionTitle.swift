@@ -8,6 +8,12 @@ public enum CodexSessionTitle {
         topic.isEmpty || topic == "Codex" || topic == (cwd as NSString).lastPathComponent
     }
 
+    /// Codex titles a named thread "Fix login | folder"; tabs show the folder on its own line.
+    public static func withoutFolder(_ topic: String, cwd: String) -> String {
+        let suffix = " | " + (cwd as NSString).lastPathComponent
+        return topic.hasSuffix(suffix) && topic.count > suffix.count ? String(topic.dropLast(suffix.count)) : topic
+    }
+
     /// The thread's name when Codex has given it one, else the first prompt.
     public static func title(threadName: String?, scanner: Scanner) -> String? {
         threadName ?? scanner.title
@@ -16,12 +22,11 @@ public enum CodexSessionTitle {
     /// The rollout's first prompt, a line at a time, so a growing rollout is read once.
     public struct Scanner {
         public private(set) var title: String?
-        private static let message = #""type":"message""#
 
         public init() {}
 
         public mutating func feed<Line: StringProtocol>(_ line: Line) {
-            guard title == nil, line.contains(Self.message), line.contains(#""role":"user""#),
+            guard title == nil, line.containsBytes("\"type\":\"message\""), line.containsBytes("\"role\":\"user\""),
                   let json = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
                   json["type"] as? String == "response_item", let payload = json["payload"] as? [String: Any] else { return }
             for part in payload["content"] as? [[String: Any]] ?? [] {

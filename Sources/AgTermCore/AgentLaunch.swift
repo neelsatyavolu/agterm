@@ -112,7 +112,10 @@ public enum AgentLaunch {
 
     /// First lines of the instruction blocks agterm gives agents; the joined instructions start
     /// with one of them. Keep in step with the blocks (`addingMCP` checks this in debug builds).
+    /// The memory and consult ones are from versions with separate memory and consult servers: tabs saved then
+    /// still carry them.
     public static let instructionHeadings = [
+        AgtermMCP.heading,
         "## Project memory (agmux-memory)", "## Other agents on this Mac (consult)", "## Perch browser",
         "## Other computers (agterm-remote)",
     ]

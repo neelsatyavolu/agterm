@@ -1,5 +1,93 @@
 # Changelog
 
+## 1.6.0 — 2026-12-23
+- Changed: Agents in agterm tabs get one MCP server, `agterm`, in place of `consult` and `agmux-memory`. It has a name of its own, so it no longer clashes with a consult or memory server you set up. Saved memory stays where it is. The tool names changed, so agents ask again for permissions you had saved for the old ones.
+- Added: Agents can open a tab with a shell, a dev server or another agent, read any tab's output, and wait for another agent to finish. They can only type into and close tabs they opened. They can also send you a notification, check usage, and run commands on your paired computers as a tool.
+- Added: Mark a tab unread to come back to it later: right-click it, or press ⌥⌘U (Ctrl+Shift+U on Windows). It shows UNREAD until you next go to it, and keeps the mark after agterm restarts.
+- Fixed: Pinned tabs stay pinned when agterm restarts.
+- Added: agterm for Windows updates itself. It checks once a day and installs when you click. 1.5.1 can't do this, so download agterm-windows.zip one more time.
+- Added: On Windows, tabs keep running when agterm quits or updates, and the next launch reconnects to them.
+- Added: On Windows, a Chat view (Ctrl+`) for Claude Code, Codex and Grok tabs, with steps, diffs, permission prompts and a message box that lists commands after `/` and files after `@`. It takes dropped files and pasted images, shows the context used and your plan's limits, and has a menu to switch model or effort.
+- Added: On Windows, hand a tab's conversation to another agent: "Hand off to…" in the command palette.
+- Added: On Windows, split panes, find in scrollback, a command palette (Ctrl+Shift+P), reopening closed tabs, notifications, and a new Settings window.
+- Added: On Windows, programs that use the mouse, such as vim, htop and lazygit, get drags, movement and right clicks too. Hold Shift to select text in them.
+- Added: On Windows, text you're composing with a Chinese, Japanese or Korean input method shows at the cursor.
+- Fixed: On Windows, Chinese, Japanese and Korean text shows instead of empty boxes.
+- Fixed: On Windows, slow touchpad scrolling moves the terminal.
+- Added: On Windows, a changes panel (Ctrl+Shift+E) with diffs, and lines changed and estimated cost in each tab.
+- Added: On Windows, a Usage window (Claude Code and Codex over the last 30 days, by day, model and project) and a Project Memory window. Open them from the command palette.
+- Added: On Windows, commit from the changes panel with a drafted message you can edit, push the branch, and open a pull request (needs the GitHub CLI).
+- Added: On Windows, worktree tabs (Ctrl+Shift+N): a new branch in its own folder with the agent you pick and, if you like, its first task. Remove them from the command palette.
+- Added: On Windows, Ctrl+Shift+K writes a shell command from your description.
+- Added: On Windows, Settings → Agents can start each agent without permission prompts. Off by default.
+- Added: On Windows, tabs can go down the left side: Settings → Appearance. Each agent there shows its model, its question while it waits for you, its folder and branch, the lines it changed and its cost.
+- Added: On Windows, closing a tab asks first when an agent or program is still running in it.
+- Added: On Windows, Settings → General can keep the PC awake while agents work.
+- Added: On Windows, Cursor Agent gets agterm's MCP server.
+- Added: On Windows, the Usage window shows Codex's plan limits.
+- Added: On Windows, team sessions, project memory inside WSL tabs, and questions from your other computers to Codex and Grok tabs.
+- Added: agterm for Windows can run tasks for your other computers itself: Settings → "Let my other computers run tasks on this PC". It replaces agterm-worker.exe and keeps its pairing.
+- Fixed: Commands run on a PC with Windows PowerShell 5.1 no longer print XML (`#< CLIXML`) around errors and progress.
+- Added: Agents on a Windows PC can send builds and tests to your Mac or another PC with `agterm-remote`. Paste the other computer's pairing code in Settings → Computers. It works in PowerShell, Command Prompt and WSL tabs. The copy is the git repo without ignored files, so repos outside WSL need Git for Windows.
+- Fixed: A message from another agent, or from the Chat view's message box, no longer answers a permission prompt the agent is showing. The sender is told to try again, and your draft stays in the box.
+- Fixed: agterm no longer uses a full CPU core while a forked Claude Code conversation is open in a tab. It was reading the original conversation's subagent transcripts again every few seconds.
+- Fixed: Long messages between agents no longer arrive split into pieces.
+- Fixed: Messages to Codex no longer wait in its box for you to press Return. It happened with long messages, and with ones ending in a `$skill` or `@file`.
+- Fixed: A message from another agent no longer sends or erases what you're writing in a Claude Code, Codex or Grok tab. Your draft is put away, the message goes on its own, and the draft comes back with anything you typed meanwhile. If agterm can't put a draft away safely, the message isn't sent and the other agent is told to try again.
+- Fixed: Costs in Teams, Usage and tabs cover Claude Opus 5.6, Claude Sonnet 5.6 and GPT-6.3 Astra, and GPT-5.6 Sol is counted at its current price. When prices change, recorded usage is priced again (for older hours sent to Teams before this version, the first time only the last 28 days).
+- Fixed: Costs count fast mode, US-only Claude requests, Claude's web searches, and the higher price of very long prompts for models agterm learns about between updates.
+- Fixed: Past days in Teams no longer shrink when Claude Code deletes conversations older than 30 days.
+- Fixed: Starting OpenCode, or another agent that doesn't report what it's doing, in a tab you then left could notify you that it had finished.
+- Fixed: The terminal's automatic answers to a program's questions no longer count as you typing, which could make a tab look busy.
+- Changed: agterm for Windows does less in the background while your tabs are quiet, most of all with WSL tabs open.
+- Fixed: A shell or connection closing on a cloud machine can no longer end every tab there.
+- Fixed: Two messages sent quickly from your phone to a cloud tab both arrive.
+- Fixed: An Antigravity tab's cost could miss a call that finished after a later one.
+- Fixed: OpenCode tabs say NEEDS YOU, and what for, when OpenCode asks for permission or asks a question.
+- Fixed: A model that got its price after a conversation began stayed unpriced in that conversation.
+- Fixed: On Windows, Codex costs match the Mac's: forked conversations don't count their parent's requests, and requests reported together aren't billed as one long prompt.
+- Fixed: On Windows, a tab's cost includes Claude's workflow agents and counts a request copied into a subagent's conversation once.
+- Added: Claude Code, Codex, Grok and Antigravity tell agterm themselves when they're working, finished or waiting for you, so tab status is quicker and no longer guessed from their screens. It works over ssh too.
+- Added: A tab that needs you shows the agent's question in the sidebar (on Windows, in the tab) and in the notification.
+- Added: Antigravity tabs show the conversation's name, model, tokens, cost and lines changed.
+- Fixed: Two Codex tabs in one folder showed the same title, cost and lines changed. A resumed Codex conversation, or one still running after agterm restarted, showed none.
+- Added: OpenCode, Kilo Code, Pi, Gemini CLI, Kimi Code and Droid tabs show their model, tokens and estimated cost. A model without a known price shows tokens only.
+- Fixed: Lines changed in Claude Code tabs come from the diffs Claude records. They now include files changed by shell commands and lines lost when a file is overwritten, and leave out failed edits and the unchanged lines around an edit.
+- Added: On Windows, Antigravity, OpenCode, Kilo Code, Pi, Gemini CLI, Kimi Code and Droid tabs show their model, tokens and estimated cost. Antigravity, OpenCode and Kilo Code inside WSL don't yet.
+- Added: Prices for Gemini 4 Carbon, Neon and Hydrogen, Gemini Helium and Gemini 3.5 Flash-Lite.
+- Fixed: On Windows, lines changed in Claude Code, Codex and Grok tabs come from what the agent recorded, so another tab's work in the same folder no longer counts.
+- Fixed: Two agents without their own line counts in one repository could stop each other's lines changed from updating.
+- Fixed: Quitting an agent and starting it again right away kept the old conversation's figures on the tab.
+- Fixed: Pressing Esc in an agent that kept working left its tab showing as idle.
+- Fixed: A tab could show as working and then finished again just after its agent quit, and a new Grok tab was titled with its program's file name.
+- Fixed: agterm reads conversations with many screenshots about ten times faster and in a small fraction of the memory. A very long one could take gigabytes.
+- Changed: agterm does less work while agents run: it looks at a tab's screen, Codex's folders and your Teams sign-in only when they may have changed.
+- Fixed: Removing a worktree stops if a file you hadn't committed changed again after you confirmed.
+- Fixed: Commit no longer includes files with unresolved merge conflicts.
+- Fixed: After `/new` in Codex, the tab drops the old conversation's title and cost.
+- Fixed: Costs and lines of Codex subagents count for conversations that are more than a month old or run past midnight.
+- Added: On Windows, a tab shows the status of an agent running over SSH, when that agent reports it.
+- Fixed: Messages from your phone, and the "continue" agterm sends after a lost connection, leave a draft you were writing in place.
+- Fixed: Long messages from your phone to a cloud tab are sent instead of waiting in the agent's box.
+- Fixed: Other agents can message an Antigravity tab; agterm took its empty box for a draft you were writing.
+- Fixed: Codex no longer shows as done when it has only just started, and its tab title no longer repeats the folder.
+- Fixed: On Windows, tab titles leave out the agent's spinner symbol.
+- Fixed: Moving tabs to or from the cloud no longer hangs at the end when a lot was copied.
+- Fixed: A Codex tab waiting for your approval shows what Codex wants to run, and its title no longer flickers.
+- Fixed: Messages sent from your phone to a cloud tab while your Mac is offline leave a draft in that tab alone.
+- Fixed: Two messages arriving at once are typed one after the other, and a question is noticed while you're scrolled up.
+- Changed: On Windows, output in tabs you're not looking at no longer redraws the window, so busy agents in the background use less power.
+- Fixed: Antigravity's edits count in the lines changed again, from the diff it records, and show as diffs in the Chat view. Its newer edit tool wasn't recognized.
+- Fixed: Two tabs running the same agent in folders with similar names, or started seconds apart, don't show each other's cost.
+- Fixed: Antigravity, Grok, OpenCode, Kilo Code, Pi, Kimi and Droid tabs reopen their own conversation. Two tabs with the same agent in one folder used to reopen the same one.
+- Fixed: Lines changed in OpenCode, Kilo Code, Pi and Droid tabs come from the edits those agents record, so another tab's work in the same folder no longer counts.
+- Added: On Windows, the Chat view shows Antigravity conversations.
+- Added: On Windows, folder suggestions while you type `cd`: Tab picks one, the arrow keys move, Esc hides them.
+- Fixed: On Windows, PowerShell tabs follow you when you `cd`. The folder, branch, changes panel and new tabs used to stay on the folder the tab started in.
+- Fixed: The Pi, Cline and Kimi logos show in light themes.
+- Added: On Windows, OpenCode, Kilo Code and Antigravity tabs in WSL show their cost, and Antigravity tabs show the lines it changed.
+- Added: agterm Teams counts Grok and Antigravity sessions too: tokens, cost, turns, tools and lines changed. Only conversations in agterm tabs count, from this version on.
+
 ## 1.5.1 — 2026-12-20
 - Fixed: agterm for Windows showed a WSL tab running Claude Code as Codex when Claude had started Codex in the background. A tab now shows the agent in its terminal's foreground, so other computers see it as Claude and can ask it questions.
 

@@ -17,9 +17,26 @@ final class SessionStatus {
     func output() { signals.lastOutput = Date() }
 
     func input(_ bytes: [UInt8]) {
+        guard !StatusRules.isReply(bytes) else { return }
         let now = Date()
         signals.lastInput = now
         if StatusRules.isInterrupt(bytes), agent != nil || status == .working { signals.lastInterrupt = now }
+    }
+
+    /// A program's own report of what it's doing (OSC 7501). The attached app answers its queries.
+    func reported(_ body: ArraySlice<UInt8>) {
+        guard !ProgramStatus.isQuery(body), signals.program.apply(body) else { return }
+        updateBusy(now: Date())
+    }
+
+    func programEnded() { signals.program.programEnded() }
+
+    private func updateBusy(now: Date) {
+        let claude = agent == "claude" && foreground?.claudeSessionID != nil ? foreground?.claudeBusy : nil
+        let busy = claude ?? signals.program.busy
+        guard busy != signals.agentBusy else { return }
+        signals.agentBusy = busy
+        signals.lastBusyChange = now
     }
 
     func bell() { signals.lastBell = Date() }
@@ -45,6 +62,9 @@ final class SessionStatus {
         foreground = info
         let next = info.isShell ? nil : AgentCatalog.agent(argv: info.argv)
         if next != agent {
+            signals.agentStarted = next == nil || StatusRules.startsWithPrompt(info.argv) ? nil : now
+            if next != nil { signals.lastWorking = nil }
+            if next == nil { signals.agentEnded = now }
             agent = next
             agentStartedAt = next == nil ? nil : now
         }
@@ -55,13 +75,10 @@ final class SessionStatus {
             signals.titleActivity = .unknown
             signals.titleReportsWaiting = false
         }
+        if info.isShell { programEnded() }
         signals.commandRunning = !info.isShell && agent == nil
         signals.promptVisible = agent != nil && PermissionPrompt.isVisible(screen.components(separatedBy: "\n"))
-        let busy = agent == "claude" && info.claudeSessionID != nil ? info.claudeBusy : nil
-        if busy != signals.agentBusy {
-            signals.agentBusy = busy
-            signals.lastBusyChange = now
-        }
+        updateBusy(now: now)
         tick(now)
     }
 

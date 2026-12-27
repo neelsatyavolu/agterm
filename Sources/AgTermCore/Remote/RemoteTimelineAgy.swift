@@ -28,7 +28,9 @@ public struct AgyStep: Equatable, Sendable {
 /// - planner response (15): 20.3 its thinking, 20.1 its reply, each 20.7 a tool call
 ///   (1 id, 2 tool name, 3 JSON arguments);
 /// - a tool run (132, and the older typed steps): 5.4 is the call, 140.2.1 the result's text
-///   (140.2.3.10.3 a command's exit code and output), 31.2 an error.
+///   (140.2.3.10.3 a command's exit code and output), 31.2 an error. An edit's 140.2.6.2 is the
+///   file with every line marked: 3.3.3 each line, its 1 the text and 2 the mark (1 added,
+///   2 removed, 3 unchanged).
 public struct AgyTimeline {
     enum StepType {
         static let user = 14
@@ -103,6 +105,9 @@ public struct AgyTimeline {
             let exit = command?.int(3) ?? 0
             let output = command?.string(4) ?? result?.string(1).map(Self.withoutHeader) ?? ""
             entry = TimelineTools.applyingResult(entry, content: output, isError: exit != 0)
+            if exit == 0, let edit = result?.nested(6, 2).flatMap(Self.recordedDiff) {
+                (entry.body, entry.additions, entry.deletions) = (timelineTruncate(edit.body, TimelineTools.diffBodyLimit), edit.added, edit.removed)
+            }
         case Status.error, Status.canceled, Status.interrupted:
             let reason = message.nested(31)?.string(2).flatMap { $0.isBlank ? nil : $0 }
                 ?? (step.status == Status.error ? "Failed" : "Canceled")
@@ -118,6 +123,33 @@ public struct AgyTimeline {
             callIndex[callID] = entries.count
             entries.append(entry)
         }
+    }
+
+    /// What an edit changed, with three unchanged lines around each change; nil without a record.
+    private static func recordedDiff(_ edit: ProtoFields) -> (body: String, added: Int, removed: Int)? {
+        let lines = edit.messages(3).flatMap { $0.messages(3) }.flatMap { $0.messages(3) }.map { (text: $0.string(1) ?? "", mark: $0.int(2) ?? 3) }
+        guard !lines.isEmpty else { return nil }
+        let changed = lines.indices.filter { lines[$0].mark != 3 }
+        var hunks: [Range<Int>] = []
+        for index in changed {
+            let around = max(index - 3, 0)..<min(index + 4, lines.count)
+            if let last = hunks.last, around.lowerBound <= last.upperBound {
+                hunks[hunks.count - 1] = last.lowerBound..<around.upperBound
+            } else {
+                hunks.append(around)
+            }
+        }
+        var (body, old, new, at) = ("", 1, 1, 0)
+        for hunk in hunks {
+            // Only unchanged lines sit between hunks.
+            (old, new, at) = (old + hunk.lowerBound - at, new + hunk.lowerBound - at, hunk.upperBound)
+            let (added, removed) = (lines[hunk].count { $0.mark == 1 }, lines[hunk].count { $0.mark == 2 })
+            let (oldCount, newCount) = (hunk.count - added, hunk.count - removed)
+            body += "@@ -\(oldCount == 0 ? 0 : old),\(oldCount) +\(newCount == 0 ? 0 : new),\(newCount) @@\n"
+            for line in lines[hunk] { body += (line.mark == 1 ? "+" : line.mark == 2 ? "-" : " ") + line.text + "\n" }
+            (old, new) = (old + oldCount, new + newCount)
+        }
+        return (body, lines.count { $0.mark == 1 }, lines.count { $0.mark == 2 })
     }
 
     // MARK: Tools
@@ -153,6 +185,8 @@ public struct AgyTimeline {
         case "replace_file_content":
             return ("Edit", object(["file_path": pick(["TargetFile"]), "old_string": pick(["TargetContent"]),
                                     "new_string": pick(["ReplacementContent"])]))
+        case "edit_file":
+            return ("Edit", object(["file_path": pick(["Path"]), "old_string": pick(["Target"]), "new_string": pick(["Replacement"])]))
         case "multi_replace_file_content":
             let chunks = pick(["ReplacementChunks"]).flatMap { $0.array ?? $0.string.flatMap(JSONValue.parse)?.array } ?? []
             let edits = chunks.map { chunk in

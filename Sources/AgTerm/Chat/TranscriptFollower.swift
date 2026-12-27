@@ -104,7 +104,7 @@ final class TranscriptFollower: @unchecked Sendable {
             }
         }
         if target.agent == .agy { return refreshAgy() }
-        guard let path, let attributes = try? FileManager.default.attributesOfItem(atPath: path.path),
+        guard let path, let attributes = TranscriptFile.attributes(path.path),
               let fileSize = attributes[.size] as? UInt64 else { return false }
         let fileDate = attributes[.modificationDate] as? Date
         if fileSize == size, fileDate == modified { return false }
@@ -164,8 +164,18 @@ final class TranscriptFollower: @unchecked Sendable {
         guard let path else { return false }
         let stamp = AgyConversations.stamp(path)
         guard stamp != agyStamp else { return false }
-        let from = agySteps.first { !$0.isSettled }?.index ?? (agySteps.last.map { $0.index + 1 } ?? 0)
-        guard let fresh = AgyConversations.steps(path, from: from) else { return false }
+        var from = agySteps.first { !$0.isSettled }?.index ?? (agySteps.last.map { $0.index + 1 } ?? 0)
+        // With the settled step before it: when that one is gone or different, you rewound.
+        let before = agySteps.last { $0.index < from }
+        guard var fresh = AgyConversations.steps(path, from: before?.index ?? from) else { return false }
+        if let before {
+            if fresh.first == before {
+                fresh.removeFirst()
+            } else {
+                guard let all = AgyConversations.steps(path) else { return false }
+                (from, fresh) = (0, all)
+            }
+        }
         agyStamp = stamp
         let kept = agySteps.filter { $0.index < from }
         guard feed == nil || kept + fresh != agySteps else { return false }
@@ -202,7 +212,7 @@ final class TranscriptFollower: @unchecked Sendable {
         case .codex:
             // The rollout Codex holds open: also a resumed session's, which was created long before.
             if let group = target.group,
-               let open = ProcInfo.openFiles(group: group, matching: { $0.contains("/sessions/") && $0.hasSuffix(".jsonl") && $0.contains("rollout-") }).first {
+               let open = ProcInfo.codexRollout(group: group) {
                 return URL(fileURLWithPath: open)
             }
             // A new rollout since the run started (a fresh session, `/new`), else the resumed one.

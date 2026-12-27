@@ -5,7 +5,7 @@ public enum ModelName {
     private static let claudeFamilies = ["opus", "sonnet", "haiku", "fable"]
 
     /// Claude IDs become family and version, GPT IDs read "GPT-5.1 Codex Max", Grok IDs
-    /// "Grok 4.7 Build Fast"; anything else (o3) stays as it is, minus a trailing date. Nil for an empty ID or a placeholder like "<synthetic>".
+    /// "Grok 4.7 Build Fast", Gemini IDs "Gemini 4 Neon"; anything else (o3) stays as it is, minus a trailing date. Nil for an empty ID or a placeholder like "<synthetic>".
     public static func short(_ id: String) -> String? {
         let trimmed = id.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty, !trimmed.hasPrefix("<") else { return nil }
@@ -17,6 +17,7 @@ public enum ModelName {
         let parts = core.split(separator: "-").map(String.init).filter { !isDate($0) && !($0.hasPrefix("v") && $0.dropFirst().allSatisfy(\.isNumber)) }
         if parts.first == "gpt", parts.count > 1 { return gpt(parts) }
         if parts.first == "grok", parts.count > 1 { return grok(parts) }
+        if parts.first == "gemini", parts.count > 1 { return parts.map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ") }
         guard parts.first == "claude", let family = parts.first(where: claudeFamilies.contains) else {
             return parts.isEmpty ? trimmed : parts.joined(separator: "-")
         }

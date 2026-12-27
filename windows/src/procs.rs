@@ -21,7 +21,10 @@ pub struct TabProcesses {
     /// The agent's short name and the pids of its processes (the wrapper and the real CLI).
     pub agent: Option<&'static str>,
     pub agent_pids: Vec<u32>,
-    /// Every pid under the shell, the shell included: how a consult call's `callerPid` is matched.
+    /// The real CLI's command line and start (seconds since the epoch).
+    pub agent_argv: Vec<String>,
+    pub agent_start: u64,
+    /// Every pid under the shell, the shell included: how a call's `callerPid` is matched.
     pub pids: Vec<u32>,
     /// The agent's folder, else the shell's.
     pub cwd: Option<String>,
@@ -51,11 +54,12 @@ pub fn descendants(procs: &[Proc], root: u32) -> Vec<(&Proc, usize)> {
     out
 }
 
-/// The agent in the tree under `shell`, if any, and the tree's pids.
-pub fn tab_processes(procs: &[Proc], shell: u32) -> TabProcesses {
+/// The agent in the tree under `shell`, if any, and the tree's pids. `folder` is where the shell
+/// says it is, when it does.
+pub fn tab_processes(procs: &[Proc], shell: u32, folder: Option<&str>) -> TabProcesses {
     let tree = descendants(procs, shell);
     let mut result = TabProcesses { pids: tree.iter().map(|(p, _)| p.pid).collect(), ..Default::default() };
-    result.cwd = tree.first().and_then(|(p, _)| p.cwd.clone());
+    result.cwd = folder.map(String::from).or_else(|| tree.first().and_then(|(p, _)| p.cwd.clone()));
     let found = tree.iter().filter(|(p, d)| *d > 0 && agents::agent_for_argv(&p.argv).is_some()).min_by_key(|(_, d)| *d);
     if let Some((first, _)) = found {
         let agent = agents::agent_for_argv(&first.argv);
@@ -70,8 +74,41 @@ pub fn tab_processes(procs: &[Proc], shell: u32) -> TabProcesses {
         if let Some(cwd) = real.and_then(|p| p.cwd.clone()) {
             result.cwd = Some(cwd);
         }
+        if let Some(real) = real {
+            (result.agent_argv, result.agent_start) = (real.argv.clone(), real.start);
+        }
     }
     result
+}
+
+/// Whether a process with this id is running.
+pub fn is_running(pid: u32) -> bool {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+    let mut system = System::new();
+    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), true, ProcessRefreshKind::nothing());
+    system.process(Pid::from_u32(pid)).is_some_and(|p| p.status() != sysinfo::ProcessStatus::Zombie)
+}
+
+/// Whether the process `pid` was started with `argument`.
+pub fn has_argument(pid: u32, argument: &str) -> bool {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let mut system = System::new();
+    let kind = ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always);
+    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), true, kind);
+    system.process(Pid::from_u32(pid)).is_some_and(|p| p.cmd().iter().any(|a| a == argument))
+}
+
+pub fn has_children(pid: u32) -> bool {
+    Snapshot::new().refresh().iter().any(|p| p.parent == Some(pid))
+}
+
+/// Ends a process and everything it started.
+pub fn kill_tree(pid: u32) {
+    #[cfg(windows)]
+    let _ = crate::node::hidden(&mut std::process::Command::new("taskkill")).args(["/F", "/T", "/PID", &pid.to_string()]).output();
+    #[cfg(unix)]
+    let _ = std::process::Command::new("pkill").args(["-P", &pid.to_string()]).output()
+        .and_then(|_| std::process::Command::new("kill").arg(pid.to_string()).output());
 }
 
 /// Every process on the machine, read with sysinfo.
@@ -128,11 +165,11 @@ mod tests {
             p(10, 1, &["pwsh.exe"], 5),
             p(11, 10, &["C:\\agterm\\bin\\claude.exe"], 6),
             p(12, 11, &["C:\\Users\\me\\.local\\bin\\claude.exe", "--mcp-config", "x"], 6),
-            p(13, 12, &["node.exe", "C:\\agterm\\mcp\\agmux-consult-mcp.bundle.mjs"], 7),
+            p(13, 12, &["node.exe", "C:\\agterm\\mcp\\agterm-mcp.bundle.mjs"], 7),
             p(14, 13, &["codex.exe", "exec"], 8),
             p(20, 1, &["codex.exe"], 5),
         ];
-        let tab = tab_processes(&procs, 10);
+        let tab = tab_processes(&procs, 10, None);
         assert_eq!(tab.agent, Some("claude"));
         assert_eq!(tab.agent_pids, vec![11, 12]);
         assert_eq!(tab.pids, vec![10, 11, 12, 13, 14]);
@@ -142,15 +179,16 @@ mod tests {
     #[test]
     fn a_shell_alone_has_no_agent() {
         let procs = vec![p(10, 1, &["cmd.exe"], 5), p(11, 10, &["ping.exe"], 6)];
-        let tab = tab_processes(&procs, 10);
+        let tab = tab_processes(&procs, 10, None);
         assert_eq!(tab.agent, None);
         assert_eq!(tab.cwd.as_deref(), Some("C:\\p10"));
-        assert!(tab_processes(&procs, 99).pids.is_empty());
+        assert_eq!(tab_processes(&procs, 10, Some("D:\\app")).cwd.as_deref(), Some("D:\\app"), "PowerShell says where it is");
+        assert!(tab_processes(&procs, 99, None).pids.is_empty());
     }
 
     #[test]
     fn ignores_children_older_than_a_reused_parent_pid() {
         let procs = vec![p(10, 1, &["pwsh.exe"], 50), p(11, 10, &["claude.exe"], 6)];
-        assert_eq!(tab_processes(&procs, 10).agent, None);
+        assert_eq!(tab_processes(&procs, 10, None).agent, None);
     }
 }

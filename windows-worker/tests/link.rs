@@ -206,3 +206,86 @@ fn hanging_up_stops_the_command() {
     thread::sleep(Duration::from_secs(3));
     assert!(!marker.exists());
 }
+
+#[test]
+fn the_client_runs_commands_and_feeds_them() {
+    use agterm_worker::client;
+    let worker = start_worker();
+    let here = config::Pairing { addresses: vec![], host: "127.0.0.1".into(), name: "pc".into(), port: worker.port, secret: worker.secret.clone(), system: "windows".into() };
+    let argv = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+    let (status, out, _) = client::run(&here, &argv(&["agterm-worker", "info"]), b"").unwrap();
+    assert!(status == 0 && String::from_utf8_lossy(&out).contains("\"home\""));
+
+    // More input than one frame, all of it written there and listed back.
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("copy").to_string_lossy().into_owned();
+    let big: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
+    let mut tar = tar::Builder::new(Vec::new());
+    let mut header = tar::Header::new_gnu();
+    header.set_size(big.len() as u64);
+    header.set_mode(0o644);
+    header.set_mtime(1_700_000_000);
+    tar.append_data(&mut header, "a/big.bin", big.as_slice()).unwrap();
+    let (status, _, err) = client::run(&here, &argv(&["agterm-worker", "receive", &root]), &tar.into_inner().unwrap()).unwrap();
+    assert_eq!((status, err.as_str()), (0, ""));
+    assert_eq!(std::fs::read(Path::new(&root).join("a/big.bin")).unwrap(), big);
+    let (_, listed, _) = client::run(&here, &argv(&["agterm-worker", "manifest", &root]), b"").unwrap();
+    assert_eq!(String::from_utf8(listed).unwrap(), "a/big.bin\t3000000\t1700000000\0");
+
+    let wrong = config::Pairing { secret: crypto::new_secret(), ..here };
+    assert!(client::run(&wrong, &argv(&["agterm-worker", "info"]), b"").unwrap_err().contains("pair again"));
+}
+
+#[test]
+fn reads_codes_from_pcs_and_macs() {
+    let secret = crypto::new_secret();
+    let pc = config::Pairing { addresses: vec!["10.0.0.2".into()], host: "pc.local".into(), name: "PC".into(), port: 47821, secret: secret.clone(), system: "windows".into() };
+    assert_eq!(config::parse_code(&format!(" {}\n", config::code(&pc))), Some(pc));
+    let mac = format!(r#"{{"host":"Studio.local","name":"Studio","port":47820,"secret":"{secret}"}}"#);
+    let mac = config::parse_code(&format!("agterm-mac:{}", crypto::base64url(mac.as_bytes()))).unwrap();
+    assert_eq!((mac.name.as_str(), mac.system.as_str()), ("Studio", ""));
+    assert_eq!(config::parse_code("agterm-mac:nonsense"), None);
+}
+
+/// A socket whose read timeouts look as they do on Windows.
+struct LikeWindows(TcpStream);
+
+impl Read for LikeWindows {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(buf).map_err(|e| if e.kind() == std::io::ErrorKind::WouldBlock { std::io::ErrorKind::TimedOut.into() } else { e })
+    }
+}
+
+impl Write for LikeWindows {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+/// Without `Patient`, OpenSSL 4 (not 3) fails this.
+#[test]
+fn a_quiet_moment_on_windows_doesnt_end_the_connection() {
+    let secret = crypto::new_secret();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let theirs = secret.clone();
+    let client = thread::spawn(move || {
+        let mut stream = connect(port, &theirs);
+        thread::sleep(Duration::from_millis(300));
+        let _ = stream.write_all(b"late");
+        thread::sleep(Duration::from_millis(300));
+    });
+    let ssl = Ssl::new(&server::context(&secret).unwrap()).unwrap();
+    let socket = LikeWindows(listener.accept().unwrap().0);
+    let mut stream = ssl.accept(agterm_worker::patient::Patient(socket)).map_err(|_| "handshake").unwrap();
+    let mut buf = [0; 16];
+    stream.get_ref().0 .0.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
+    assert!(stream.read(&mut buf).is_err(), "nothing was sent yet");
+    stream.get_ref().0 .0.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    assert_eq!(stream.read(&mut buf).map(|n| buf[..n].to_vec()).unwrap(), b"late");
+    client.join().unwrap();
+}

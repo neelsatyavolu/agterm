@@ -19,12 +19,13 @@ struct TeamsColors {
     var danger: Color { color(palette.danger) }
     var colorScheme: ColorScheme { palette.isDark ? .dark : .light }
 
-    /// Claude in the accent, the others in the theme's other two signal colors.
+    /// Claude in the accent, Codex and Grok in the theme's other two signal colors, Antigravity in the text's.
     func provider(_ key: String) -> Color {
         switch key.lowercased() {
         case "claude": accent
         case "codex": ok
         case "grok": danger
+        case "antigravity": fg
         default: fg3
         }
     }

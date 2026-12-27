@@ -14,12 +14,14 @@ final class UsageScanner {
         var parser: any TranscriptLineParser
         var offset: UInt64
         var modified: Date
+        var priced = PricedModels()
     }
 
     /// A transcript's events as the disk cache had them. Its parser state isn't kept, so if the
     /// file changes it's read again from the start.
     private struct CachedEvents: TranscriptLineParser {
         let events: [UsageEvent]
+        let prices: PriceCatalog
         mutating func feed(_ line: String) {}
     }
 
@@ -40,9 +42,10 @@ final class UsageScanner {
     private(set) var lastReport: (report: UsageReport, at: Date)?
 
     private static var cacheURL: URL { AgentIntegration.supportDir.appendingPathComponent("usage-cache.lzfse") }
-    private static var cacheVersion: String {
+    /// The build and the downloaded price list: either changing can change what a cached event cost.
+    private static func cacheVersion(_ prices: PriceCatalog) -> String {
         let info = Bundle.main.infoDictionary
-        return "\(info?["CFBundleShortVersionString"] as? String ?? "dev") \(info?["CFBundleVersion"] as? String ?? "")"
+        return "\(info?["CFBundleShortVersionString"] as? String ?? "dev") \(info?["CFBundleVersion"] as? String ?? "") \(prices.listDigest)"
     }
 
     #if DEBUG
@@ -104,14 +107,14 @@ final class UsageScanner {
         let jobs = claude + codex
         if !loadedDiskCache {
             loadedDiskCache = true
-            entries.merge(Self.loadDiskCache()) { current, _ in current }
+            entries.merge(Self.loadDiskCache(prices: prices)) { current, _ in current }
         }
         let previous = entries
         // Files are independent, so they're read on every core; each slot is written by one iteration.
         var read = [Entry?](repeating: nil, count: jobs.count)
         read.withUnsafeMutableBufferPointer { slots in
             DispatchQueue.concurrentPerform(iterations: jobs.count) { i in
-                slots[i] = Self.read(jobs[i], previous: previous[jobs[i].found.url.path])
+                slots[i] = Self.read(jobs[i], previous: previous[jobs[i].found.url.path], prices: prices)
             }
         }
         // Files that aged out or were deleted give their memory back.
@@ -122,7 +125,7 @@ final class UsageScanner {
             guard let entry else { continue }
             kept[job.found.url.path] = entry
             events += entry.parser.events
-            if previous[job.found.url.path]?.modified != entry.modified { changed = true }
+            if previous[job.found.url.path]?.modified != entry.modified || previous[job.found.url.path]?.priced != entry.priced { changed = true }
         }
         entries = kept
         if changed { unsaved = true }
@@ -131,10 +134,11 @@ final class UsageScanner {
 
     // MARK: Disk cache
 
-    private static func loadDiskCache() -> [String: Entry] {
+    private static func loadDiskCache(prices: PriceCatalog) -> [String: Entry] {
         guard let data = try? Data(contentsOf: cacheURL) else { return [:] }
-        return UsageCache.decode(data, version: cacheVersion).mapValues {
-            Entry(parser: CachedEvents(events: $0.events), offset: 0, modified: Date(timeIntervalSinceReferenceDate: $0.modified))
+        return UsageCache.decode(data, version: cacheVersion(prices)).mapValues {
+            Entry(parser: CachedEvents(events: $0.events, prices: prices), offset: 0, modified: Date(timeIntervalSinceReferenceDate: $0.modified),
+                  priced: PricedModels($0.events, prices: prices))
         }
     }
 
@@ -151,8 +155,10 @@ final class UsageScanner {
     private static func saveDiskCache(_ entries: [String: Entry]) {
         // Seconds since 2001, Date's own reference: they come back as the same Date, so an
         // unchanged transcript compares equal. (Via 1970 about half of them don't.)
-        let files = entries.mapValues { UsageCache.File(modified: $0.modified.timeIntervalSinceReferenceDate, events: $0.parser.events) }
-        guard let data = UsageCache.encode(files, version: cacheVersion) else { return }
+        // Those costed with older prices are left out, to be read again.
+        let prices = PriceList.current()
+        let files = entries.filter { !$0.value.priced.isOutdated(by: prices) }.mapValues { UsageCache.File(modified: $0.modified.timeIntervalSinceReferenceDate, events: $0.parser.events) }
+        guard let data = UsageCache.encode(files, version: cacheVersion(prices)) else { return }
         do {
             try FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: cacheURL, options: .atomic)
@@ -163,8 +169,10 @@ final class UsageScanner {
 
     /// The file brought up to date, reading only the bytes added since the last scan. A file
     /// that shrank was rewritten, so it's read again from the start.
-    private static func read(_ job: Job, previous: Entry?) -> Entry? {
+    private static func read(_ job: Job, previous: Entry?, prices: PriceCatalog) -> Entry? {
         let url = job.found.url
+        // A new price needs the requests again.
+        let previous = previous?.priced.isOutdated(by: prices) == true ? nil : previous
         var entry = previous ?? Entry(parser: job.makeParser(), offset: 0, modified: .distantPast)
         guard entry.modified != job.found.modified else { return entry }
         if entry.parser is CachedEvents { entry = Entry(parser: job.makeParser(), offset: 0, modified: .distantPast) }
@@ -192,6 +200,7 @@ final class UsageScanner {
         }
         // A failed read keeps the old date, so the next scan tries the rest of the file again.
         if complete { entry.modified = job.found.modified }
+        entry.priced = PricedModels(entry.parser)
         return entry
     }
 
@@ -205,7 +214,7 @@ final class UsageScanner {
                 let end = base.distance(to: UnsafeRawPointer(newline))
                 let length = end - start
                 if needle.map({ memmem(base + start, length, $0, $0.count) != nil }) ?? true {
-                    parser.feed(String(decoding: UnsafeRawBufferPointer(start: base + start, count: length), as: UTF8.self))
+                    parser.feed(TranscriptFile.text(UnsafeRawBufferPointer(start: base + start, count: length)))
                 }
                 start = end + 1
             }

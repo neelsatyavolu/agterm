@@ -32,4 +32,16 @@ final class HeadlessTerminalTests: XCTestCase {
         terminal.feed(text: "\u{1b}[?2026l")
         XCTAssertFalse(terminal.synchronizedOutputActive)
     }
+
+    /// Memory grows only until the scrollback is full, however much an agent prints after that.
+    func testMemoryStaysFlatOnceTheScrollbackIsFull() {
+        let terminal = HostedSession.makeTerminal(cols: 100, rows: 30, delegate: delegate)
+        func agentPrints(_ lines: Range<Int>) {
+            for i in lines { terminal.feed(text: "\u{1b}]0;⠋ Load \(i)\u{07}\r\u{1b}[2K✻ Working \(i)\r\n\u{1b}[31mline \(i)\u{1b}[0m") }
+        }
+        agentPrints(0..<11_000)
+        let full = processFootprint()
+        agentPrints(11_000..<41_000)
+        XCTAssertLessThan(processFootprint() - full, 5 * 1024 * 1024)
+    }
 }

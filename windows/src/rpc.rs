@@ -3,7 +3,7 @@
 //! newline; the server answers `{id, result}` or `{id, error: {message}}` and a newline, then
 //! closes. A named pipe on Windows, a Unix socket elsewhere.
 
-use interprocess::local_socket::{prelude::*, GenericFilePath, ListenerOptions};
+use interprocess::local_socket::{prelude::*, GenericFilePath};
 use serde_json::{json, Map, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::Arc;
@@ -61,13 +61,7 @@ pub fn serve(name: &str, handler: Handler) -> std::io::Result<()> {
     if let Some(dir) = std::path::Path::new(name).parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let listener = ListenerOptions::new().name(name.to_fs_name::<GenericFilePath>()?).try_overwrite(true).create_sync()?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        // Only this user may connect.
-        let _ = std::fs::set_permissions(name, std::fs::Permissions::from_mode(0o600));
-    }
+    let listener = crate::pipe::listen(name)?;
     std::thread::Builder::new().name("team-socket".into()).spawn(move || {
         for conn in listener.incoming().flatten() {
             let handler = handler.clone();

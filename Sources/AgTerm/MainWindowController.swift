@@ -13,6 +13,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     let container = PaneHostView()
     /// Panes showing Chat instead of their terminal, by tab ID (MainWindowController+Chat).
     var chats: [String: ChatPaneView] = [:]
+    /// The tab you last went to, and whether tabs are still coming back at launch (`noteVisit`).
+    private var visitedTab: String?
+    private var restoringTabs = false
     /// What a new, empty pane shows until you choose a tab for it (Split Right / Split Down).
     let panePicker = PanePickerView()
     /// Paints the margins around the terminal; the terminal paints its own area, so a
@@ -61,7 +64,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         configure(window)
         observeFocus()
         applyAppearance()
+        restoringTabs = true
         restoreTabs()
+        restoringTabs = false
         startTimers()
         startCloudReturn()
         configureCommandBar()
@@ -75,6 +80,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         }
         RemoteClient.shared.tabs = { [weak self] in self?.sessions ?? [] }
         TeamSessions.shared.tabs = { [weak self] in self?.sessions ?? [] }
+        TeamSessions.shared.openTabInWindow = { [weak self] cwd, command, forward in self?.openAgentTab(cwd: cwd, command: command, forward: forward) }
+        TeamSessions.shared.closeTabInWindow = { [weak self] in self?.removePane($0) }
         RemoteClient.shared.onEnabledChange = { [weak self] in self?.syncPhoneToCloud() }
         RemoteClient.shared.openTab = { [weak self] folder, command in
             self?.addTab(cwd: folder, restoring: nil, command: command).tabID
@@ -230,24 +237,59 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
                 }
                 continue
             }
-            if session.agentName == "codex", let start = session.agentStartedAt {
-                transcripts.codex(cwd: session.cwd, since: start) { [weak session] usage in session?.updateAgentUsage(usage ?? AgentUsage()) }
+            if session.agentName == "codex" {
+                // Its own rollout: another Codex can be running in the same folder. None before its first message.
+                guard let rollout = session.codexRolloutPath else { continue }
+                transcripts.codex(rollout: rollout) { [weak session] usage in
+                    // /new may have moved on while it was being read.
+                    if let session, session.codexRolloutPath == rollout { session.updateAgentUsage(usage ?? AgentUsage()) }
+                }
                 if session.needsTranscriptTitle {
-                    transcripts.codexTitle(cwd: session.cwd, since: start) { [weak session] title in session?.updateTranscriptTitle(title) }
+                    transcripts.codexTitle(rollout: rollout) { [weak session] title in
+                        if let session, session.codexRolloutPath == rollout { session.updateTranscriptTitle(title) }
+                    }
                 }
                 continue
+            }
+            // Until its first message Antigravity has no conversation, and the git diff shows.
+            if session.agentName == "agy", !session.isCloud, let group = session.foregroundGroup {
+                transcripts.agy(group: group) { [weak session] read in
+                    guard let read, let session, session.agentName == "agy" else { return }
+                    session.updateAgentUsage(read.usage)
+                    session.updateTranscriptTitle(read.title)
+                    if let id = read.usage.conversation, let since = session.agentRunningSince { TeamsClaims.shared.record(.agy, id, since: since) }
+                }
+                if session.agentUsage != nil { continue }
             }
             // Grok writes its totals only when a turn ends, so until its first one the git diff shows.
             if session.agentName == "grok", let target = TranscriptFollower.Target(session) {
                 transcripts.grok(target) { [weak session] usage in
-                    if let usage { session?.updateAgentUsage(usage) }
+                    guard let usage else { return }
+                    session?.updateAgentUsage(usage)
+                    if let id = usage.conversation, let since = target.since { TeamsClaims.shared.record(.grok, id, since: since) }
                 }
                 if session.agentUsage != nil { continue }
             }
+            let others = sessions.filter { $0 !== session }
+            if var target = session.agentRecordTarget(taken: Set(others.compactMap(\.agentRecordID))) {
+                target.returns = session.agentReturns(since: target.since)
+                target.rivals = others.filter { $0.agentName == target.agent && $0.cwd == target.cwd }
+                    .compactMap { other in other.agentRunningSince.map(other.agentReturns) }
+                transcripts.other(tabID: session.tabID, target) { [weak self, weak session] read in
+                    guard let self, let session, session.agentName == target.agent, session.agentRunningSince == target.since else { return }
+                    // Another tab can have claimed it while this was reading.
+                    if self.sessions.contains(where: { $0 !== session && $0.agentRecordID != nil && $0.agentRecordID == read?.id }) { return }
+                    session.updateAgentRecord(read)
+                }
+            }
+            // It says what it changed; git also sees other tabs' work.
+            if let usage = session.agentUsage, usage.countsLines { continue }
             if let baseline = session.agentBaseline {
                 // On the same schedule as its folder's git status.
                 guard asked.contains(session.cwd) else { continue }
-                git.agentDiff(baseline) { [weak session] diff in session?.updateAgentDiff(diff) }
+                git.agentDiff(baseline, tabID: session.tabID) { [weak session] diff in
+                    if session?.agentUsage?.countsLines != true { session?.updateAgentDiff(diff) }
+                }
             }
         }
     }
@@ -473,6 +515,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         return session
     }
 
+    /// A tab an agent opened (open_tab). You stay on the tab you're in unless it asked to bring this one forward.
+    func openAgentTab(cwd: String, command: String?, forward: Bool) -> TerminalSession? {
+        guard !sessions.isEmpty else { return nil }
+        let current = focusedSession?.tabID
+        let session = addTab(cwd: cwd, restoring: nil, command: command)
+        if !forward, let current { focus(current) }
+        return session
+    }
+
     /// A new tab showing `session`.
     private func install(_ session: TerminalSession) {
         wire(session)
@@ -599,7 +650,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         session.onStatusChange = { [weak session] status in
             // No banner for the tab you're already looking at.
             guard let session, !(session.signals.focused && NSApp.isActive) else { return }
-            Notifier.shared.post(status: status, tabID: session.tabID, topic: session.topic, folder: session.folder)
+            Notifier.shared.post(status: status, tabID: session.tabID, topic: session.topic, folder: session.folder,
+                                 need: session.waitingFor)
         }
         session.onTyped = { [weak self, weak session] in
             guard let self, let session, self.focusedSession === session else { return }
@@ -647,6 +699,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         let entries: [(String, Selector)?] = [
             ("Rename Tab…", #selector(renameTabFromMenu(_:))),
             session.pinned ? ("Unpin Tab", #selector(togglePinFromMenu(_:))) : ("Pin Tab", #selector(togglePinFromMenu(_:))),
+            (session.isUnread ? "Mark as Read" : "Mark as Unread", #selector(toggleUnreadFromMenu(_:))),
             nil,
             ("New Tab in This Folder", #selector(newTabInFolderFromMenu(_:))),
         ] + split + [
@@ -705,6 +758,26 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     @objc private func togglePinFromMenu(_ sender: NSMenuItem) {
         guard let session = sender.representedObject as? TerminalSession else { return }
         setPinned(session, !session.pinned)
+    }
+
+    /// ⌥⌘U: the tab you're in stays marked until you leave it and come back.
+    @objc func toggleUnread() { focusedSession.map(toggleUnread) }
+
+    @objc private func toggleUnreadFromMenu(_ sender: NSMenuItem) {
+        (sender.representedObject as? TerminalSession).map(toggleUnread)
+    }
+
+    private func toggleUnread(_ session: TerminalSession) {
+        session.setUnread(!session.isUnread)
+        saveWorkspace()
+    }
+
+    /// Going to a tab reads it. Bringing the tabs back at launch selects each in turn, which doesn't count.
+    private func noteVisit() {
+        let session = focusedSession
+        guard session?.tabID != visitedTab else { return }
+        visitedTab = session?.tabID
+        if !restoringTabs, let session, session.markedUnread { session.setUnread(false) }
     }
 
     /// Pins `session`'s tab to the top of the list, or puts it back below the pinned ones.
@@ -773,7 +846,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         guard !savedForQuit else { return }
         let tabs = sessions.map { session in
             let tab = session.snapshot()
-            return endingSessions ? SavedTab(cwd: tab.cwd, scrollback: tab.scrollback, resume: tab.resume, tabID: tab.tabID, name: tab.name, pinned: tab.pinned) : tab
+            return endingSessions ? SavedTab(cwd: tab.cwd, scrollback: tab.scrollback, resume: tab.resume, tabID: tab.tabID, name: tab.name,
+                                              pinned: tab.pinned, unread: tab.unread) : tab
         }
         let focused = focusedSession.flatMap { sessions.firstIndex(of: $0) } ?? 0
         WorkspaceStore.save(SavedWorkspace(selected: focused, tabs: tabs, savedAt: Date(),
@@ -878,6 +952,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         }
         container.show(group.layout, views: views, focused: group.focused)
         container.layoutSubtreeIfNeeded()
+        noteVisit()
     }
 
     /// Closes `panes` (one tab's), asking first about any still running a program.
@@ -1004,6 +1079,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         commandPalette.refreshAppearance()
         sessions.forEach { $0.applyAppearance() }
         applyChatAppearance()
+        // Some logos follow the theme.
+        if focusedSession != nil { render() }
         window.invalidateShadow()
     }
 
@@ -1078,7 +1155,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
 
     // MARK: TabBarDelegate
 
-    func tabBar(_ bar: NSView, didSelect index: Int) { selectCard(index) }
+    func tabBar(_ bar: NSView, didSelect index: Int) {
+        // Also when you're already in it: a click on a tab you just marked takes the mark off.
+        if sessions.indices.contains(index), sessions[index].markedUnread { sessions[index].setUnread(false) }
+        selectCard(index)
+    }
     func tabBar(_ bar: NSView, didClose index: Int) {
         if sessions.indices.contains(index) { confirmClose([sessions[index]]) }
     }

@@ -58,11 +58,11 @@ public final class WireConnection {
     private var receivedFDs: [Int32] = []
     private var inbox = Data()
     private var queue: DispatchQueue?
-    private var readSource: DispatchSourceRead?
+    private var readSource: FDSource.Source?
     private var readPaused = false
     /// Called once the backlog is down to `bytes` (see `whenBacklog`).
     private var backlogWatch: (bytes: Int, handler: () -> Void)?
-    private var writeSource: DispatchSourceWrite?
+    private var writeSource: FDSource.Source?
     /// Sources still registered on `fd`; the descriptor closes after the last cancel handler.
     private let liveSources = DispatchGroup()
     private let readBuffer = UnsafeMutableRawPointer.allocate(byteCount: readSize, alignment: 8)
@@ -203,7 +203,7 @@ public final class WireConnection {
         guard !closed, self.queue == nil else { return }
         self.queue = queue
         UnixSocket.setNonBlocking(fd)
-        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        let source = FDSource.read(fd, queue: queue)
         liveSources.enter()
         source.setEventHandler { [weak self] in self?.readAvailable() }
         source.setCancelHandler { [liveSources] in liveSources.leave() }
@@ -370,7 +370,7 @@ public final class WireConnection {
 
     private func armWriteSource() {
         guard writeSource == nil, let queue else { return }
-        let source = DispatchSource.makeWriteSource(fileDescriptor: fd, queue: queue)
+        let source = FDSource.write(fd, queue: queue)
         liveSources.enter()
         source.setEventHandler { [weak self] in
             guard let self else { return }

@@ -6,6 +6,7 @@ describe("prettyProvider", () => {
     expect(prettyProvider("ClaudeCode")).toBe("Claude Code");
     expect(prettyProvider("Codex")).toBe("Codex");
     expect(prettyProvider("Grok")).toBe("Grok");
+    expect(prettyProvider("Antigravity")).toBe("Antigravity");
     expect(prettyProvider("Other")).toBe("Other");
   });
 });

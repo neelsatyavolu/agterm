@@ -279,12 +279,27 @@ final class RemoteClient: ObservableObject {
 
     private func tab(_ id: String) -> TerminalSession? { tabs().first { $0.tabID == id } }
 
-    /// Same as agmux for terminals: clear the line, type, wait, then Enter.
+    /// To an agent, without touching a draft you left in its box. To a shell, or an agent that's
+    /// asking something (your message is the answer): clear the line, type, wait, then Enter.
     private func type(_ text: String, into thread: String) {
         guard let tab = tab(thread) else {
             return send(["type": "error", "threadId": thread, "message": "That agterm tab is closed."])
         }
-        tab.view.send(txt: "\u{15}" + text)
+        if !tab.isAsking, let delivery = AgentDelivery(to: tab) {
+            Task { @MainActor in
+                let problem: String? = switch await delivery.send(text) {
+                case .delivered: nil
+                case .exited: "That tab's agent has exited."
+                case .asking: "The agent is asking something. Answer it, then send this again."
+                case .writing: "There's a draft in that tab on your Mac that agterm can't put aside. Send or clear it first."
+                }
+                if problem == nil { tab.typedFromPhone() }
+                if let problem { self.send(["type": "error", "threadId": thread, "message": problem]) }
+            }
+            return
+        }
+        let keys = ChatInput.typing(text, bracketedPaste: tab.view.getTerminal().bracketedPasteMode)
+        tab.view.send(txt: keys ?? ChatInput.clearLine)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { tab.view.send(txt: "\r") }
     }
 
@@ -339,7 +354,7 @@ final class RemoteClient: ObservableObject {
         let prompt = s.status == .waiting ? PermissionPrompt.read(s.screenText().components(separatedBy: "\n")) : nil
         let row = RemoteTabRow(
             id: s.tabID, title: s.topic, provider: Self.provider(s.agentName), projectName: s.folder,
-            processing: s.status == .working, unread: s.status == .done, needsApproval: s.status == .waiting,
+            processing: s.status == .working, unread: s.isUnread, needsApproval: s.status == .waiting,
             lastActive: Self.iso.string(from: s.signals.lastOutput ?? Date()),
             status: s.status == .working ? "Running" : (s.status == .done ? "Done" : "Idle"),
             // The raw model id, as agmux sends it; the phone shortens it ("Opus 5.5").

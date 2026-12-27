@@ -5,7 +5,8 @@
 #
 # Steps: Developer ID sign → notarize + staple → zip → EdDSA-sign for Sparkle → appcast.xml
 # → GitHub release v<version> with agterm-<version>.zip, agterm.zip (stable name for the
-# website) and appcast.xml (the feed every installed copy polls) → Homebrew cask.
+# website), appcast.xml (the feed every installed copy polls), the Windows app and its
+# signed feed agterm-windows.json → Homebrew cask.
 #
 # The cask (packaging/homebrew/agterm.rb, rendered by scripts/render-cask.sh) points at
 # agterm-<version>.zip. With AGTERM_HOMEBREW_TAP set to a local checkout of the tap (in
@@ -130,6 +131,9 @@ op read "$SPARKLE_KEY_ITEM" > "$SECRETS/sparkle.key"
     --download-url-prefix "https://github.com/$REPO/releases/download/$TAG/" \
     --link "https://agterm.dev" "$OUT"
 cp "$ARCHIVE" "$OUT/agterm.zip"
+# The feed agterm for Windows updates from (the latest stable release's copy).
+printf '%s' "$NOTES" | scripts/windows-feed.sh "$VERSION" "$WINDOWS_ZIP" \
+    "https://github.com/$REPO/releases/download/$TAG/agterm-windows.zip" "$SECRETS/sparkle.key" "$OUT/agterm-windows.json"
 
 # The beta feed: this release's item plus the newest one of the other kind, taken from the
 # feed that already lists it. Stable release: the beta in the current beta feed, if any.
@@ -178,7 +182,7 @@ if [ "$IS_BETA" = 1 ]; then
         "$ARCHIVE" "$OUT/agterm-worker.exe" "$WINDOWS_ZIP"
 else
     gh release create "$TAG" --repo "$REPO" --title "agterm $VERSION" --notes "$NOTES" \
-        "$ARCHIVE" "$OUT/agterm.zip" "$OUT/appcast.xml" "$OUT/agterm-worker.exe" "$WINDOWS_ZIP"
+        "$ARCHIVE" "$OUT/agterm.zip" "$OUT/appcast.xml" "$OUT/agterm-worker.exe" "$WINDOWS_ZIP" "$OUT/agterm-windows.json"
 fi
 if ! gh release view "$BETA_TAG" --repo "$REPO" >/dev/null 2>&1; then
     gh release create "$BETA_TAG" --repo "$REPO" --title "agterm beta feed" --prerelease --latest=false \

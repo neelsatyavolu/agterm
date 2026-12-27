@@ -14,6 +14,8 @@ struct WorktreeRemoval {
     let mainRoot: String
     let branch: String?
     let uncommitted: Int
+    /// What isn't committed; it differs once any of those files, or HEAD, changes.
+    let seen: String
     /// Commits on its branch that its base branch doesn't have; nil when that can't be told.
     let unmerged: Int?
     let base: String?
@@ -83,7 +85,7 @@ enum WorktreeActions {
         guard WorktreeNames.isManaged(top, home: NSHomeDirectory()), let main = mainRoot(cwd) else { return nil }
         let branch = GitRunner.git(["rev-parse", "--abbrev-ref", "HEAD"], in: top).trimmed
         let named = branch == "HEAD" || branch.isEmpty ? nil : branch
-        let dirty = GitRunner.git(["status", "--porcelain"], in: top).out.split(separator: "\n").count
+        guard case .success(let dirty) = uncommitted(top) else { return nil }
         let recorded = named.map { GitRunner.git(["config", "--get", "branch.\($0).agterm-base"], in: main).trimmed }.flatMap { $0.isEmpty ? nil : $0 }
         // A branch you had before gets compared with the default branch; unknown if there's none.
         let base = recorded ?? GitActions.defaultBranch(main)
@@ -92,18 +94,41 @@ enum WorktreeActions {
             let count = GitRunner.git(["rev-list", "--count", "\(base)..HEAD"], in: top)
             return count.ok ? Int(count.trimmed) : nil
         }
-        return WorktreeRemoval(path: top, mainRoot: main, branch: named, uncommitted: dirty, unmerged: unmerged, base: base,
+        return WorktreeRemoval(path: top, mainRoot: main, branch: named, uncommitted: dirty.count, seen: dirty.seen, unmerged: unmerged, base: base,
                                madeByAgterm: recorded != nil)
+    }
+
+    /// How many files aren't committed, and text that differs once any of them, or HEAD, changes.
+    private static func uncommitted(_ top: String) -> Result<(count: Int, seen: String), GitFailure> {
+        let status = GitRunner.git(["status", "--porcelain", "-uall"], in: top)
+        guard status.ok else { return .failure(status.failure) }
+        let head = GitRunner.git(["rev-parse", "HEAD"], in: top)
+        let diff = GitRunner.git(["diff", "HEAD", "--binary", "--no-ext-diff"], in: top)
+        // What's staged can differ from both HEAD and the file.
+        let staged = GitRunner.git(["diff", "--cached", "--binary", "--no-ext-diff"], in: top)
+        let untracked = GitRunner.git(["ls-files", "--others", "--exclude-standard", "-z"], in: top)
+        for output in [head, diff, staged, untracked] where !output.ok { return .failure(output.failure) }
+        let new = untracked.out.split(separator: "\0").map { file in
+            var info = stat()
+            // The change time moves with every write or replacement, even one that keeps the date.
+            guard lstat(top + "/" + file, &info) == 0 else { return "\(file) gone" }
+            return "\(file) \(info.st_ino) \(info.st_size) \(info.st_ctimespec.tv_sec).\(info.st_ctimespec.tv_nsec)"
+        }
+        let seen = [head.out, status.out, diff.out, staged.out] + new
+        return .success((status.out.split(separator: "\n").count, seen.joined(separator: "\n")))
     }
 
     /// Removes the worktree you confirmed. Stops, removing nothing, if it gained changes since you
     /// confirmed (an agent may still be writing). The branch is deleted only if it's merged.
     static func remove(_ removal: WorktreeRemoval, deleteBranch: Bool) -> Result<Void, GitFailure> {
-        let status = GitRunner.git(["status", "--porcelain"], in: removal.path)
-        guard status.ok else { return .failure(status.failure) }
-        let dirty = status.out.split(separator: "\n").count
-        guard dirty <= removal.uncommitted else {
-            return .failure("Files in the worktree changed after you confirmed, so nothing was removed. Try again to see what would be lost.")
+        let dirty: Int
+        switch uncommitted(removal.path) {
+        case .failure(let failure): return .failure(failure)
+        case .success(let now):
+            dirty = now.count
+            guard now.seen == removal.seen else {
+                return .failure("Files in the worktree changed after you confirmed, so nothing was removed. Try again to see what would be lost.")
+            }
         }
         // --force only to drop the changes you were told about.
         let removed = GitRunner.git(["worktree", "remove"] + (dirty > 0 ? ["--force"] : []) + [removal.path], in: removal.mainRoot, timeout: 120)

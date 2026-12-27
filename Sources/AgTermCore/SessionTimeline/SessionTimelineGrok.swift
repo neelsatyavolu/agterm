@@ -11,7 +11,7 @@ public enum SessionTimelineGrok {
         public init() {}
 
         public mutating func feed(_ line: String) {
-            guard line.contains("\"prompt_index\""), let v = JSONValue.parse(line),
+            guard line.containsBytes("\"prompt_index\""), let v = JSONValue.parse(line),
                   v["type"]?.string == "user", v["synthetic_reason"] == nil else { return }
             let raw: String
             if let text = v["content"]?.string {
@@ -34,7 +34,7 @@ public enum SessionTimelineGrok {
 
         public mutating func feed(_ line: String) {
             // The file is mostly phase changes; parse only turn lines.
-            guard line.contains("\"turn_"), let v = JSONValue.parse(line) else { return }
+            guard line.containsBytes("\"turn_"), let v = JSONValue.parse(line) else { return }
             switch v["type"]?.string {
             case "turn_started":
                 starts.append(v["ts"]?.string.map(parseLogTimestamp))

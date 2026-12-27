@@ -415,6 +415,7 @@ export function providerColor(name) {
   if (k.includes("claude")) return "var(--accent)";
   if (k.includes("codex") || k.includes("gpt")) return "var(--green)";
   if (k.includes("grok")) return "var(--violet)";
+  if (k.includes("antigravity")) return "var(--blue)";
   if (k.includes("cursor")) return "var(--cyan)";
   if (k.includes("kimi")) return "var(--pink)";
   return "var(--t4)";

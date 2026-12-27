@@ -19,7 +19,7 @@ public enum ClaudeTranscript {
     public struct Parser: TranscriptLineParser {
         let sessionID: String
         let fallbackDir: String
-        let prices: PriceCatalog
+        public let prices: PriceCatalog
         var out: [UsageEvent] = []
         var cwdSeen: String?
         // Tool results arrive on the user line after the assistant message that
@@ -31,6 +31,9 @@ public enum ClaudeTranscript {
         var seenToolIDs: Set<String> = []
         // Every event of a file shares one copy of its model and project.
         var strings = StringPool()
+        var claudeEdits = ClaudeEdits()
+
+        public var edits: [String: LineChange] { claudeEdits.changes }
 
         public init(sessionID: String, fallbackDir: String, prices: PriceCatalog = .builtIn) {
             self.sessionID = sessionID
@@ -43,6 +46,8 @@ public enum ClaudeTranscript {
             guard !line.isEmpty, let v = JSONValue.parse(line) else { return }
 
             if let cwd = v["cwd"]?.string, !cwd.isEmpty { cwdSeen = cwd }
+
+            claudeEdits.feed(v)
 
             let results = ClaudeTranscript.toolResults(v)
             if !results.isEmpty {
@@ -73,9 +78,12 @@ public enum ClaudeTranscript {
                 tools = tools.adding(pendingResults)
                 pendingResults = ToolTally()
             }
-            let cost = prices.cost(model: model, TokenCostSpec(
-                pureInput: tokensIn, pureOutput: tokensOut, cacheRead: cacheRead,
-                cacheWrite: max(cacheWrite - hourWrite, 0), cacheWrite1h: hourWrite))
+            var spec = TokenCostSpec(pureInput: tokensIn, pureOutput: tokensOut, cacheRead: cacheRead,
+                                     cacheWrite: max(cacheWrite - hourWrite, 0), cacheWrite1h: hourWrite)
+            spec.fast = usage["speed"]?.string == "fast"
+            spec.usOnly = usage["inference_geo"]?.string == "us"
+            spec.webSearches = usage.pointer("/server_tool_use/web_search_requests")?.int ?? 0
+            let cost = prices.cost(model: model, spec)
 
             var event = UsageEvent(at: at, provider: "ClaudeCode", model: strings.intern(model),
                                    projectKey: strings.intern(TeamsLabels.projectKey(workDir: cwdSeen ?? fallbackDir, private: false)),

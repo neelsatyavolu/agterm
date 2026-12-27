@@ -3,12 +3,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use agterm_worker::{builtin, config, server};
-use std::{
-    net::TcpListener,
-    process::exit,
-    sync::Arc,
-    thread,
-};
+use std::process::exit;
 
 const USAGE: &str = "\
 usage: agterm-worker [setup | serve | pair | new-code | uninstall | help]
@@ -32,7 +27,7 @@ fn main() {
     let dir = config::dir();
     let result = match args.first().map(String::as_str) {
         None | Some("setup") => setup(),
-        Some("serve") => serve(),
+        Some("serve") => server::run(),
         Some("pair") => config::load_or_create(&dir).map(|c| println!("{}", config::code(&config::pairing(&c)))).map_err(|e| e.to_string()),
         Some("new-code") => config::new_code(&dir).map(|c| println!("{}", config::code(&config::pairing(&c)))).map_err(|e| e.to_string()),
         Some("uninstall") => uninstall(),
@@ -49,33 +44,6 @@ fn main() {
         eprintln!("agterm-worker: {e}");
         exit(1);
     }
-}
-
-/// Listens on IPv6 and IPv4 at the configured port; runs until killed.
-fn serve() -> Result<(), String> {
-    let dir = config::dir();
-    let config = config::load_or_create(&dir).map_err(|e| e.to_string())?;
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let server = Arc::new(server::Server { dir, exe });
-    // On macOS and Linux `[::]` takes IPv4 too and the second bind fails, which is fine.
-    let listeners: Vec<TcpListener> = [format!("[::]:{}", config.port), format!("0.0.0.0:{}", config.port)]
-        .iter()
-        .filter_map(|addr| TcpListener::bind(addr).ok())
-        .collect();
-    if listeners.is_empty() {
-        return Err(format!("port {} is in use; is agterm-worker already running?", config.port));
-    }
-    let threads: Vec<_> = listeners
-        .into_iter()
-        .map(|listener| {
-            let server = server.clone();
-            thread::spawn(move || server::serve(listener, server))
-        })
-        .collect();
-    for thread in threads {
-        let _ = thread.join();
-    }
-    Ok(())
 }
 
 #[cfg(windows)]

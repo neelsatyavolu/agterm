@@ -3,3 +3,4 @@
 pub mod account;
 pub mod http;
 pub mod machines;
+pub mod sessions;

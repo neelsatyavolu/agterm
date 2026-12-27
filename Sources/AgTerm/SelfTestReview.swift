@@ -93,12 +93,30 @@ extension SelfTest {
                     let subject = GitRunner.git(["log", "-1", "--format=%s"], in: repo).trimmed
                     let retry = retryCheck(repo: repo, outDir: outDir)
                     let moved = movedBranchCheck(repo: repo)
+                    let conflicted = conflictCheck(repo: repo)
                     let made = WorktreeActions.create(cwd: repo, branch: "agterm/selftest")
-                    var worktreeOK = false, envCopied = false, baseRecorded = false, removed = false
+                    var worktreeOK = false, envCopied = false, baseRecorded = false, stopped = false, removed = false
                     if case let .success(tree) = made {
                         worktreeOK = FileManager.default.fileExists(atPath: tree.path + "/README.md")
                         envCopied = FileManager.default.fileExists(atPath: tree.path + "/.env")
                         baseRecorded = GitRunner.git(["config", "--get", "branch.agterm/selftest.agterm-base"], in: repo).trimmed == "main"
+                        // One file was already changed when you confirmed, and then changes again.
+                        let readme = tree.path + "/README.md"
+                        try? "one\n".write(toFile: readme, atomically: true, encoding: .utf8)
+                        if let removal = WorktreeActions.removal(tree.path) {
+                            try? "two\n".write(toFile: readme, atomically: true, encoding: .utf8)
+                            if case .failure = WorktreeActions.remove(removal, deleteBranch: false) {
+                                stopped = FileManager.default.fileExists(atPath: readme)
+                            }
+                        }
+                        // The same file on disk, with something else staged.
+                        if let removal = WorktreeActions.removal(tree.path) {
+                            try? "staged\n".write(toFile: readme, atomically: true, encoding: .utf8)
+                            _ = GitRunner.git(["add", "README.md"], in: tree.path)
+                            try? "two\n".write(toFile: readme, atomically: true, encoding: .utf8)
+                            if case .success = WorktreeActions.remove(removal, deleteBranch: false) { stopped = false }
+                        }
+                        _ = GitRunner.git(["checkout", "-q", "HEAD", "--", "README.md"], in: tree.path)
                         if let removal = WorktreeActions.removal(tree.path) {
                             removed = (try? WorktreeActions.remove(removal, deleteBranch: true).get()) != nil
                                 && !FileManager.default.fileExists(atPath: tree.path)
@@ -108,9 +126,11 @@ extension SelfTest {
                         report("commit", (try? committed.get()) != nil && subject == "test: commit from the self-test", subject)
                         report("push retried after a failure, without a second commit", retry.ok, retry.detail)
                         report("refuses when the checkout moved", moved, "")
+                        report("conflicts are never committed", conflicted, "")
                         report("worktree made", worktreeOK, "\(made)")
                         report("worktree has .env", envCopied, "")
                         report("worktree remembers its base", baseRecorded, "")
+                        report("worktree kept when a changed file changes again", stopped, "")
                         report("worktree removed", removed, "")
                         done()
                     }
@@ -137,6 +157,26 @@ extension SelfTest {
         let pushed = GitRunner.git(["rev-parse", "main"], in: remote).trimmed == GitRunner.git(["rev-parse", "HEAD"], in: repo).trimmed
         let ok = (try? second.get()) != nil && count() == before + 1 && pushed
         return (ok, "commits \(before) → \(count()), pushed \(pushed), \(second)")
+    }
+
+    /// A merge with a conflict left in it isn't committed, and stays as it is.
+    private static func conflictCheck(repo: String) -> Bool {
+        func git(_ args: String...) { _ = GitRunner.git(args, in: repo) }
+        let file = repo + "/conflict.txt"
+        func write(_ text: String, on branch: [String]) {
+            _ = GitRunner.git(["switch", "-q"] + branch, in: repo)
+            try? text.write(toFile: file, atomically: true, encoding: .utf8)
+            git("add", "conflict.txt")
+            git("commit", "-q", "-m", "test: \(text)")
+        }
+        write("base\n", on: ["main"])
+        write("theirs\n", on: ["-c", "theirs"])
+        write("ours\n", on: ["main"])
+        git("merge", "-q", "theirs")
+        defer { git("merge", "--abort") }
+        guard case let .success(context) = GitActions.context(cwd: repo),
+              case .failure = GitActions.publish([.commit], message: "x", context: context, branches: ["main"], progress: { _ in }) else { return false }
+        return !GitRunner.git(["ls-files", "-u"], in: repo).trimmed.isEmpty
     }
 
     /// Steps don't run on a branch the sheet didn't open on.

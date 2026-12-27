@@ -392,6 +392,12 @@ final class ChatCodexScenarioTests: XCTestCase {
         XCTAssertEqual(rows.last, .assistant(id: rows.last?.id ?? "", text: "hel", streaming: true))
     }
 
+    private func threadCPUTime() -> TimeInterval {
+        var now = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now)
+        return Double(now.tv_sec) + Double(now.tv_nsec) / 1e9
+    }
+
     func testTenThousandEntriesParseQuickly() {
         var parts: [[String]] = []
         for i in 0..<2_500 {
@@ -400,14 +406,18 @@ final class ChatCodexScenarioTests: XCTestCase {
             parts.append(assistant("answer \(i)"))
         }
         let text = rollout(parts)
-        let start = Date()
+        // Measured against bare JSON parsing of the same text, which a busy Mac slows just as much.
+        let started = threadCPUTime()
+        for line in text.split(separator: "\n") { _ = try? JSONSerialization.jsonObject(with: Data(line.utf8)) }
+        let parsing = threadCPUTime() - started
+        let start = threadCPUTime()
         let rows = rows(text)
-        let elapsed = Date().timeIntervalSince(start)
-        print("10k codex: \(rows.count) rows, \(text.utf8.count / 1024) KB, \(Int(elapsed * 1000)) ms")
+        let elapsed = threadCPUTime() - start
+        print("10k codex: \(rows.count) rows, \(text.utf8.count / 1024) KB, \(Int(elapsed * 1000)) ms, \(elapsed / parsing) times bare JSON")
         XCTAssertGreaterThanOrEqual(rows.count, 7_500)
         // The budget is the Mac app's; Linux runs these only to keep AgTermCore building there.
         #if !os(Linux)
-        XCTAssertLessThan(elapsed, 0.3)
+        XCTAssertLessThan(elapsed / parsing, 3.6)
         #endif
     }
 

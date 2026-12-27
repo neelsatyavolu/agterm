@@ -2,7 +2,7 @@ import Foundation
 
 /// A short digest of a project's memory and latest handoffs, put into each agent's instructions
 /// at launch. Agents act on memory they can already see far more reliably than on a request to
-/// go and list it; the full store stays reachable through the memory server's `search`.
+/// go and list it; the full store stays reachable through `memory_search`.
 /// Reads the memory server's memory.json and handoffs.json (agmux's format).
 public enum ProjectMemoryDigest {
     /// The longest the digest gets; entries past it are counted, not shown.
@@ -29,7 +29,7 @@ public enum ProjectMemoryDigest {
                 used += line.count
                 shown += 1
             }
-            if entries.count > shown { lines.append("- …and \(entries.count - shown) more entries; `search` finds them.") }
+            if entries.count > shown { lines.append("- …and \(entries.count - shown) more entries; `memory_search` finds them.") }
         }
         if !sessions.isEmpty {
             lines.append("")

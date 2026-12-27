@@ -46,7 +46,31 @@ pub fn install_fonts(ctx: &egui::Context) {
     fonts.families.insert(FontFamily::Name("mono".into()), [vec!["jbm".to_string()], fallbacks.clone()].concat());
     fonts.families.insert(FontFamily::Name("mono-bold".into()), [vec!["jbm-bold".to_string(), "jbm".into()], fallbacks].concat());
     fonts.families.entry(FontFamily::Monospace).or_default().insert(0, "jbm".into());
-    ctx.set_fonts(fonts);
+    ctx.set_fonts(fonts.clone());
+    // These are tens of megabytes, so the window doesn't wait for them.
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        if add_east_asian(&mut fonts, &windir) {
+            ctx.set_fonts(fonts);
+            ctx.request_repaint();
+        }
+    });
+}
+
+/// Chinese and Japanese, then Korean, after every other font; false when none is installed.
+fn add_east_asian(fonts: &mut FontDefinitions, windir: &str) -> bool {
+    let candidates = [
+        ("cjk", format!("{windir}\\Fonts\\msyh.ttc"), "/System/Library/Fonts/Hiragino Sans GB.ttc"),
+        ("korean", format!("{windir}\\Fonts\\malgun.ttf"), "/System/Library/Fonts/AppleSDGothicNeo.ttc"),
+    ];
+    let mut found = false;
+    for (name, windows, mac) in candidates {
+        let Some(data) = system_font(&[&windows, mac]) else { continue };
+        fonts.font_data.insert(name.into(), Arc::new(FontData::from_owned(data)));
+        fonts.families.values_mut().for_each(|family| family.push(name.into()));
+        found = true;
+    }
+    found
 }
 
 pub fn apply(ctx: &egui::Context, p: &Palette) {
@@ -76,4 +100,17 @@ pub fn apply(ctx: &egui::Context, p: &Palette) {
     v.widgets.hovered.weak_bg_fill = p.fg.over(p.chrome(), 0.10);
     v.widgets.active.weak_bg_fill = p.fg.over(p.chrome(), 0.14);
     ctx.set_visuals(v);
+    ctx.style_mut(|s| {
+        s.spacing.button_padding = egui::vec2(9.0, 4.0);
+        s.spacing.interact_size.y = 24.0;
+        s.spacing.menu_margin = egui::Margin::same(6);
+    });
+    // Windows draws the title bar in the same light or dark.
+    ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(if p.is_dark { egui::SystemTheme::Dark } else { egui::SystemTheme::Light }));
+}
+
+/// The frame of things that float over the terminal: the palette, search and settings.
+pub fn popup(p: &Palette) -> egui::Frame {
+    let shadow = egui::Shadow { offset: [0, 6], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(if p.is_dark { 120 } else { 40 }) };
+    egui::Frame::new().fill(p.chrome().color()).stroke(Stroke::new(1.0, p.fg.over(p.chrome(), 0.16))).corner_radius(6.0).shadow(shadow)
 }

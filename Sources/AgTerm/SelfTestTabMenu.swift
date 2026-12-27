@@ -5,7 +5,7 @@ import AppKit
 extension SelfTest {
     /// Right-clicking a tab: `AGTERM_TABMENU_CHECK=1 AGTERM_SELFTEST=<dir>`. Lists the menu, renames
     /// the first tab through the real sheet (`tab-renamed.png`), checks the name is saved, then
-    /// clears it and the program's title comes back, then checks pinning (`pinCheck`).
+    /// clears it and the program's title comes back, then checks marking unread (`unreadCheck`) and pinning (`pinCheck`).
     static func tabMenuCheck(_ controller: MainWindowController, outDir: String) {
         guard let window = controller.window else { exit(1) }
         window.setContentSize(NSSize(width: 900, height: 300))
@@ -21,8 +21,54 @@ extension SelfTest {
                 snapshot(window, "\(outDir)/tab-renamed.png")
                 rename(controller, to: "   ") {
                     print("selftest: tab menu: cleared, title back:", session.topic == automatic, "| name:", session.name ?? "none")
-                    pinCheck(controller, outDir: outDir)
+                    unreadCheck(controller, outDir: outDir)
                 }
+            }
+        }
+    }
+
+    /// Marks the second of two tabs unread from its menu (`tab-unread-top-ink.png`, `tab-unread-left-paper.png`):
+    /// it's saved, going there clears it, and the tab you're in keeps its mark until you leave and come back.
+    private static func unreadCheck(_ controller: MainWindowController, outDir: String) {
+        guard let window = controller.window else { exit(1) }
+        let tab = controller.sessions[1]
+        let choose = { (title: String) in
+            guard let item = controller.tabMenuForTest(1).items.first(where: { $0.title == title }), let action = item.action else {
+                print("selftest: unread: FAIL no \(title) item")
+                exit(1)
+            }
+            NSApp.sendAction(action, to: item.target, from: item)
+            controller.renderForTest()
+        }
+        choose("Mark as Unread")
+        let marked = tab.markedUnread && tab.snapshot().unread == true
+        let theme = Preferences.shared.appearance.themeID
+        after(0.4) {
+            snapshot(window, "\(outDir)/tab-unread-top-ink.png")
+            UserDefaults.standard.set(true, forKey: MainWindowController.tabsOnLeftKey)
+            controller.applyTabPlacement()
+            Preferences.shared.update { $0.themeID = "paper" }
+            controller.renderForTest()
+            after(0.4) {
+                snapshot(window, "\(outDir)/tab-unread-left-paper.png")
+                Preferences.shared.update { $0.themeID = theme }
+                choose("Mark as Read")
+                let undone = !tab.markedUnread
+                choose("Mark as Unread")
+                controller.select(1)
+                let visited = !tab.markedUnread && tab.snapshot().unread == nil
+                controller.toggleUnread()
+                controller.select(1)
+                let kept = tab.markedUnread
+                controller.select(0)
+                let left = tab.markedUnread
+                controller.select(1)
+                let back = !tab.markedUnread
+                controller.select(0)
+                let ok = marked && undone && visited && kept && left && back
+                print("selftest: unread: marked, undone, cleared by a visit, kept while you're there:", ok ? "ok" : "FAIL \([marked, undone, visited, kept, left, back])")
+                guard ok else { exit(1) }
+                pinCheck(controller, outDir: outDir)
             }
         }
     }

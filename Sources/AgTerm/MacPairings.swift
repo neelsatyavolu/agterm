@@ -72,7 +72,14 @@ enum MacPairings {
 
     // MARK: Keychain
 
+    /// Self-tests leave your pairings alone, and a rebuilt app would stop at a keychain prompt.
+    private static let usesKeychain: Bool = {
+        let environment = ProcessInfo.processInfo.environment
+        return environment["AGTERM_SELFTEST"] == nil || environment["AGTERM_MACS_CHECK"] != nil
+    }()
+
     private static func read(_ account: String) -> Data? {
+        guard usesKeychain else { return nil }
         var search = query(account)
         search[kSecReturnData as String] = true
         search[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -82,6 +89,7 @@ enum MacPairings {
     }
 
     private static func write(_ data: Data, to account: String) {
+        guard usesKeychain else { return }
         SecItemDelete(query(account) as CFDictionary)
         var add = query(account)
         add[kSecValueData as String] = data

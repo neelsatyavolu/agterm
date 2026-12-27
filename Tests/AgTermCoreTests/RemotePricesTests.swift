@@ -29,6 +29,25 @@ final class RemotePricesTests: XCTestCase {
         XCTAssertEqual(try prices.cost(model: "claude-sonnet-5-5", spec).get(), 2 + 10 + 0.10 + 2.50, accuracy: 1e-9)
     }
 
+    func testARowSaysWhatLongPromptsCost() throws {
+        let prices = try PriceCatalog.builtIn.adding(priceList: list(
+            #"{"ids":["gpt-9"],"input":1,"output":2,"cacheRead":0.1,"cacheWrite":1,"long":{"over":272000,"input":2,"output":1.5}}"#))
+        XCTAssertEqual(try prices.cost(model: "gpt-9", TokenCostSpec(pureInput: 272_000, pureOutput: 1000)).get(), 0.274, accuracy: 1e-9)
+        XCTAssertEqual(try prices.cost(model: "gpt-9", TokenCostSpec(pureInput: 272_001, pureOutput: 1000)).get(), 0.547002, accuracy: 1e-9)
+    }
+
+    /// Built-in prices are for when the list can't be downloaded: they must say the same.
+    func testRepoListMatchesTheBuiltInTable() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("prices.json")
+        for (model, rates) in try RemotePrices.parse(Data(contentsOf: url)) {
+            var plain = rates
+            plain.long = nil
+            XCTAssertEqual(PriceTable.rates(model: model), plain, model)
+            XCTAssertEqual(PriceTable.longContextStep(model: model), rates.long, model)
+        }
+    }
+
     func testBadListsAreRejected() {
         for body in ["[]", #"{"version":1}"#, #"{"version":2,"models":[]}"#,
                      #"{"version":1,"models":[{"ids":["x"],"input":-1,"output":1,"cacheRead":0,"cacheWrite":0}]}"#,

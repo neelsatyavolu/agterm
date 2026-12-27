@@ -26,12 +26,15 @@ public struct ParsedTitle: Equatable, Sendable {
 /// writes `✳ Fix login bug` when idle and cycles `◐`/`◑` while working; older builds and
 /// other CLIs spin braille dots. Grok 1.0.73 ends every title with its name and has no idle
 /// glyph: `⠋ - Thinking - Fix login bug - grok` while working, `Fix login bug - grok` when idle,
-/// and `⚠ Action Required - …` in front when it waits for an answer.
+/// and `⚠ Action Required - …` in front when it waits for an answer. Codex 0.179 blinks
+/// `[ ! ] Action Required | Fix login bug | folder` against `[ . ]` meanwhile.
 public enum TitleParser {
     private static let idleMarkers: Set<Character> = ["✳"]
+    private static let openCodePrefix = "OC | "
     private static let grokName = "grok"
     private static let grokSuffix = " - grok"
     private static let grokWaiting = "⚠ Action Required"
+    private static let codexWaiting = ["[ ! ] Action Required", "[ . ] Action Required"]
     private static let workingRanges: [ClosedRange<UInt32>] = [
         0x25D0...0x25D3, // ◐ ◑ ◒ ◓
         0x2800...0x28FF, // braille spinners
@@ -44,6 +47,14 @@ public enum TitleParser {
             let rest = trimmed.dropFirst(grokWaiting.count).drop { $0 == " " || $0 == "-" }
             return ParsedTitle(topic: parse(String(rest)).topic, activity: .waiting)
         }
+
+        if let mark = codexWaiting.first(where: trimmed.hasPrefix) {
+            let rest = trimmed.dropFirst(mark.count).drop { $0 == " " || $0 == "|" }
+            return ParsedTitle(topic: String(rest), activity: .waiting)
+        }
+
+        // OpenCode: "OC | Fix login bug".
+        if trimmed.hasPrefix(openCodePrefix) { return ParsedTitle(topic: String(trimmed.dropFirst(openCodePrefix.count)), activity: .unknown) }
 
         let activity: TitleActivity
         if idleMarkers.contains(first) {

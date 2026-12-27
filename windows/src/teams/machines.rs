@@ -129,10 +129,18 @@ impl Machines {
         })
     }
 
+    pub fn signed_in(&self) -> bool {
+        self.account.signed_in()
+    }
+
     fn live_token(&self) -> Result<String, String> {
         if !self.enabled.load(Ordering::Relaxed) {
             return Err("Connect my other machines is off in agterm Settings.".into());
         }
+        self.token()
+    }
+
+    fn token(&self) -> Result<String, String> {
         if !self.account.signed_in() {
             return Err("Sign in to agterm Teams in agterm Settings first.".into());
         }
@@ -140,7 +148,13 @@ impl Machines {
     }
 
     fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
-        let token = self.live_token()?;
+        self.live_token()?;
+        self.send(method, path, body)
+    }
+
+    /// A call that only needs you signed in, for team sessions.
+    pub(super) fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
+        let token = self.token()?;
         self.http.send(method, path, body, Some(&token)).map_err(|e| {
             if e == Error::Unauthorized {
                 self.account.token_rejected();
@@ -169,8 +183,13 @@ impl Machines {
         });
     }
 
+    /// This PC's tabs as reported to your computers or your team.
+    pub(super) fn report_body(&self) -> Value {
+        report_body(&self.hub.tabs(), self.node.is_some(), &self.wsl_node.lock().unwrap())
+    }
+
     pub fn report(&self) {
-        let body = report_body(&self.hub.tabs(), self.node.is_some(), &self.wsl_node.lock().unwrap());
+        let body = self.report_body();
         if let Err(e) = self.call("PUT", "/api/me/live-sessions", Some(&body)) {
             eprintln!("agterm: my machines report: {e}");
         }
@@ -199,20 +218,23 @@ impl Machines {
                 self.hub.deliver(&tab.tab_id, &wire::machine_message(&request.from, &request.body))?;
                 Ok("Delivered.".into())
             }
-            "ask" => {
-                let wsl_node = self.wsl_node.lock().unwrap().clone();
-                if !can_ask(&tab, self.node.is_some(), &wsl_node) {
-                    return Err("That tab's agent can't be copied right now.".into());
-                }
-                let (agent, conversation) = (tab.agent.clone().unwrap_or_default(), tab.conversation.clone().unwrap_or_default());
-                let input = wire::answer_request(&agent, &conversation, &tab.cwd, &request.body, request.effort.as_deref());
-                match (&tab.wsl_distro, &self.node) {
-                    (Some(distro), _) => answer::wsl(distro, &input),
-                    (None, Some(node)) => answer::native(node, &input),
-                    (None, None) => Err("consult can't run on this PC (it needs Node.js 22 or later).".into()),
-                }
-            }
+            "ask" => self.answer_ask(request, &tab),
             _ => Err("This version of agterm doesn't know that request.".into()),
+        }
+    }
+
+    /// Answers from a read-only copy of the tab's conversation.
+    pub(super) fn answer_ask(&self, request: &InboxRequest, tab: &TabInfo) -> Result<String, String> {
+        let wsl_node = self.wsl_node.lock().unwrap().clone();
+        if !can_ask(tab, self.node.is_some(), &wsl_node) {
+            return Err("That tab's agent can't be copied right now.".into());
+        }
+        let (agent, conversation) = (tab.agent.clone().unwrap_or_default(), tab.conversation.clone().unwrap_or_default());
+        let input = wire::answer_request(&agent, &conversation, &tab.cwd, &request.body, request.effort.as_deref());
+        match (&tab.wsl_distro, &self.node) {
+            (Some(distro), _) => answer::wsl(distro, &input),
+            (None, Some(node)) => answer::native(node, &input),
+            (None, None) => Err("consult can't run on this PC (it needs Node.js 22 or later).".into()),
         }
     }
 
@@ -232,18 +254,19 @@ impl Machines {
         let body = request_body("ask", question, effort)?;
         let created = self.call("POST", &format!("/api/me/live-sessions/{session_id}/requests"), Some(&body))?;
         let id = created["id"].as_str().ok_or("agterm Teams didn't return a request id.")?.to_string();
+        let answer = self.wait(&format!("/api/me/session-requests/{id}"), "The other machine couldn't answer.")?;
+        Ok(json!({"answer": answer, "machine": created["machine"], "agent": created["agent"], "durationMs": started.elapsed().as_millis() as u64}))
+    }
+
+    /// Waits for a request's answer; `failed` is what to say when there's no reason given.
+    pub(super) fn wait(&self, path: &str, failed: &str) -> Result<String, String> {
+        let started = Instant::now();
         while started.elapsed() < wire::ASK_TIMEOUT {
             std::thread::sleep(wire::ANSWER_POLL_INTERVAL);
-            let state = self.call("GET", &format!("/api/me/session-requests/{id}"), None)?;
+            let state = self.send("GET", path, None)?;
             match state["status"].as_str() {
-                Some("answered") => {
-                    return Ok(json!({
-                        "answer": state["answer"].as_str().unwrap_or(""),
-                        "machine": created["machine"], "agent": created["agent"],
-                        "durationMs": started.elapsed().as_millis() as u64,
-                    }))
-                }
-                Some("failed") => return Err(state["error"].as_str().unwrap_or("The other machine couldn't answer.").to_string()),
+                Some("answered") => return Ok(state["answer"].as_str().unwrap_or("").to_string()),
+                Some("failed") => return Err(state["error"].as_str().unwrap_or(failed).to_string()),
                 _ => {}
             }
         }

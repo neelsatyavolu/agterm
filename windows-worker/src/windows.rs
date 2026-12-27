@@ -55,18 +55,39 @@ fn install() -> Result<(), String> {
         stop_others();
         fs::copy(&me, &installed).map_err(|e| format!("couldn't copy it to {}: {e}", installed.display()))?;
     }
-    let value = format!("\"{}\" serve", installed.display());
-    run_quietly(Command::new("reg").args(["add", RUN_KEY, "/v", RUN_VALUE, "/t", "REG_SZ", "/d", &value, "/f"]))
-        .map_err(|e| format!("couldn't add it to login items: {e}"))?;
+    start_at_login(&installed, "serve")?;
     if !listening(config.port) {
-        start_detached(&installed)?;
+        start_detached(&installed, "serve")?;
     }
     copy_to_clipboard(&config::code(&config::pairing(&config)))
 }
 
+/// Makes `exe arg` the login item, replacing whichever program held it.
+pub fn start_at_login(exe: &Path, arg: &str) -> Result<(), String> {
+    let value = format!("\"{}\" {arg}", exe.display());
+    run_quietly(Command::new("reg").args(["add", RUN_KEY, "/v", RUN_VALUE, "/t", "REG_SZ", "/d", &value, "/f"]))
+        .map_err(|e| format!("couldn't add it to login items: {e}"))
+}
+
+pub fn remove_from_login() {
+    let _ = run_quietly(Command::new("reg").args(["delete", RUN_KEY, "/v", RUN_VALUE, "/f"]));
+}
+
+/// Stops agterm-worker.exe and deletes its installed copy, keeping its pairing code: agterm
+/// itself does its job now.
+pub fn retire() {
+    stop_others();
+    let _ = fs::remove_file(installed_exe());
+}
+
+/// Whether agterm-worker.exe is installed for this user.
+pub fn is_installed() -> bool {
+    installed_exe().exists()
+}
+
 /// Removes the login item, stops running copies and deletes the installed copy and its code.
 pub fn uninstall() -> Result<(), String> {
-    let _ = run_quietly(Command::new("reg").args(["delete", RUN_KEY, "/v", RUN_VALUE, "/f"]));
+    remove_from_login();
     stop_others();
     let dir = config::dir();
     let _ = fs::remove_file(dir.join("worker.json"));
@@ -105,13 +126,13 @@ fn listening(port: u16) -> bool {
     TcpStream::connect_timeout(&addr, Duration::from_millis(500)).is_ok()
 }
 
-fn start_detached(exe: &Path) -> Result<(), String> {
+pub fn start_detached(exe: &Path, arg: &str) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     Command::new(exe)
-        .arg("serve")
+        .arg(arg)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
