@@ -114,7 +114,7 @@ struct SignInPromptView: View {
         switch state {
         case .signedOut: "Sign in with your agterm Teams account here and on each of your other computers."
         case .linking(let code, _): "Finish signing in in your browser. Code: \(code)"
-        case .signedIn(let name, _): "This Mac is linked to \(name). Sign in on your other computers too, and their agents show up here."
+        case .signedIn(let name, _): "This Mac is linked to \(name == "Signed in" ? "your account" : name). Sign in on your other computers too, and their agents show up here."
         }
     }
 

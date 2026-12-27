@@ -215,7 +215,9 @@ impl App {
         self.worktree_sheet(ctx);
         self.closing_sheet(ctx);
         if self.sign_in {
-            let (state, error) = (self.services.account.state(), self.services.account.last_error.lock().unwrap().clone());
+            // The self-test shows it signed out, whatever this computer is.
+            let state = if self.selftest.is_some() { crate::teams::account::State::SignedOut } else { self.services.account.state() };
+            let error = self.services.account.last_error.lock().unwrap().clone();
             let mut actions = Vec::new();
             self.sign_in = super::signin_view::show(ctx, p, &state, error.as_deref(), &mut actions);
             self.settings_actions(ctx, actions);

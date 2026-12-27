@@ -6,7 +6,7 @@ extension SelfTest {
     /// A PC's tabs in this window, against a real agterm for Windows, or its development build on
     /// this Mac (`scripts/pc-tabs-check.sh` starts one): `AGTERM_PC_CHECK=<pairing code>`. Opens a
     /// tab there, types in it, closes it, and comes back to this Mac's tabs. Tabs that were there
-    /// before are only looked at. Snapshots in Ink and Paper.
+    /// before are only looked at. `AGTERM_PC_HOLD=<seconds>` also measures CPU. Snapshots in Ink and Paper.
     static func pcCheck(_ controller: MainWindowController, code: String, outDir: String) {
         Task { @MainActor in
             let left = controller.tabsOnLeft, theme = Preferences.shared.appearance.themeID
@@ -93,6 +93,20 @@ extension SelfTest {
             computer.session?.view.send(txt: "echo again-$((50+5))\r")
             guard await wait("typing works again", until: { screen().contains("again-55") }) else { return false }
         }
+        let hold = Double(ProcessInfo.processInfo.environment["AGTERM_PC_HOLD"] ?? "") ?? 0
+        /// This app's CPU over `hold` seconds of nothing happening.
+        func cpu(_ name: String) async {
+            guard hold > 0 else { return }
+            func used() -> Double {
+                var usage = rusage()
+                getrusage(RUSAGE_SELF, &usage)
+                return Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1e6
+            }
+            let before = used()
+            await pause(hold)
+            print(String(format: "selftest: pc: cpu %@: %.1f%% of a core", name, (used() - before) / hold * 100))
+        }
+        await cpu("showing the PC, quiet")
         controller.previousTab()
         guard await wait("switching tabs", until: { computer.selectedID != opened && computer.session?.tabID == computer.selectedID }) else { return false }
         computer.close(opened)
@@ -102,6 +116,7 @@ extension SelfTest {
         report("its terminal is back", controller.focusedSession.map { !$0.view.isHidden && window.firstResponder === $0.view } == true)
         await pause(0.5)
         snapshot(window, "\(outDir)/pc-back.png")
+        await cpu("back on this Mac, quiet")
         return !failed
     }
 }

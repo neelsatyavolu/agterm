@@ -17,7 +17,7 @@ pub fn show(ctx: &egui::Context, p: &Palette, state: &State, error: Option<&str>
         let lead = match state {
             State::SignedOut => "Sign in with your agterm Teams account here and on each of your other computers.".to_string(),
             State::Linking { code, .. } => format!("Finish signing in in your browser. Code: {code}"),
-            State::SignedIn { name, .. } => format!("This PC is linked to {name}. Sign in on your other computers too, and their agents show up here."),
+            State::SignedIn { name, .. } => format!("This PC is linked to {}. Sign in on your other computers too, and their agents show up here.", if name == "Signed in" { "your account" } else { name }),
         };
         ui.add(egui::Label::new(RichText::new(lead).color(p.fg2())).wrap());
         row(ui, p, "Your agents work across computers", "An agent here can see, ask and message the agents on your other PCs and Macs.");
