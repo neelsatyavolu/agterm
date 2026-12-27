@@ -8,7 +8,7 @@ import AppKit
 @MainActor
 final class ComputerLinks: ObservableObject {
     static let shared = ComputerLinks()
-    private static let namesKey = "linkedComputerNames"
+    static let namesKey = "linkedComputerNames"
     private static let timeout: TimeInterval = 5 * 60
     private static let poll: UInt64 = 2_000_000_000
 

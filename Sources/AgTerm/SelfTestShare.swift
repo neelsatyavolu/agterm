@@ -57,10 +57,10 @@ extension SelfTest {
     /// switcher's list, as clicking it does, and waits for its tabs.
     static func linkCheck(_ controller: MainWindowController, names: [String], outDir: String) {
         Task { @MainActor in
-            // Pairings from this check or one that stopped early; the script uses these ports.
-            func forget() {
-                for pairing in MacPairings.all where [47994, 47995].contains(pairing.port) { MacPairings.remove(named: pairing.name) }
-            }
+            // Self-tests keep no pairings, but their names go in the debug build's preferences.
+            let keys = [MacPairings.namesKey, MacPairings.windowsNamesKey, ComputerLinks.namesKey]
+            let before = keys.map { UserDefaults.standard.object(forKey: $0) }
+            func forget() { for (key, value) in zip(keys, before) { UserDefaults.standard.set(value, forKey: key) } }
             func wait(_ name: String, until ready: () -> Bool) async {
                 let start = Date()
                 while !ready() {
@@ -75,7 +75,6 @@ extension SelfTest {
                 print("selftest: link: \(name) (\(Int(Date().timeIntervalSince(start) * 1000)) ms): ok")
             }
             controller.window?.setContentSize(NSSize(width: 1000, height: 600))
-            forget()
             let links = ComputerLinks.shared
             links.controller = controller
             MyMachines.shared.start()
