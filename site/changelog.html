@@ -39,6 +39,101 @@
       </header>
 
       <div class="cl">
+        <section class="cl-release" id="v1.6.0" aria-labelledby="v1.6.0-title">
+          <header class="cl-head">
+            <h2 id="v1.6.0-title"><a href="#v1.6.0">1.6.0</a></h2>
+            <p class="meta"><time datetime="2026-12-26">December 26, 2026</time></p>
+          </header>
+          <ul class="cl-items">
+            <li><span class="cl-kind cl-changed">Changed</span><span>Agents in agterm tabs get one MCP server, <code>agterm</code>, in place of <code>consult</code> and <code>agmux-memory</code>. It has a name of its own, so it no longer clashes with a consult or memory server you set up. Saved memory stays where it is. The tool names changed, so agents ask again for permissions you had saved for the old ones.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>Agents can open a tab with a shell, a dev server or another agent, read any tab&#x27;s output, and wait for another agent to finish. They can only type into and close tabs they opened. They can also send you a notification, check usage, and run commands on your paired computers as a tool.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>Mark a tab unread to come back to it later: right-click it, or press ⌥⌘U (Ctrl+Shift+U on Windows). It shows UNREAD until you next go to it, and keeps the mark after agterm restarts.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Pinned tabs stay pinned when agterm restarts.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>agterm for Windows updates itself. It checks once a day and installs when you click. 1.5.1 can&#x27;t do this, so download agterm-windows.zip one more time.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>On Windows, tabs keep running when agterm quits or updates, and the next launch reconnects to them.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>On Windows, a Chat view (Ctrl+<code>) for Claude Code, Codex and Grok tabs, with steps, diffs, permission prompts and a message box that lists commands after </code>/<code> and files after </code>@<code>. It takes dropped files and pasted images, shows the context used and your plan&#x27;s limits, and has a menu to switch model or effort.</code></span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>On Windows, hand a tab&#x27;s conversation to another agent: &quot;Hand off to…&quot; in the command palette.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>On Windows, split panes, find in scrollback, a command palette (Ctrl+Shift+P), reopening closed tabs, notifications, and a new Settings window.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>On Windows, programs that use the mouse, such as vim, htop and lazygit, get drags, movement and right clicks too. Hold Shift to select text in them.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>On Windows, text you&#x27;re composing with a Chinese, Japanese or Korean input method shows at the cursor.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>On Windows, Chinese, Japanese and Korean text shows instead of empty boxes.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>On Windows, slow touchpad scrolling moves the terminal.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>On Windows, a changes panel (Ctrl+Shift+E) with diffs, and lines changed and estimated cost in each tab.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>On Windows, a Usage window (Claude Code and Codex over the last 30 days, by day, model and project) and a Project Memory window. Open them from the command palette.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>On Windows, commit from the changes panel with a drafted message you can edit, push the branch, and open a pull request (needs the GitHub CLI).</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>On Windows, worktree tabs (Ctrl+Shift+N): a new branch in its own folder with the agent you pick and, if you like, its first task. Remove them from the command palette.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>On Windows, Ctrl+Shift+K writes a shell command from your description.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>On Windows, Settings → Agents can start each agent without permission prompts. Off by default.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>On Windows, tabs can go down the left side: Settings → Appearance. Each agent there shows its model, its question while it waits for you, its folder and branch, the lines it changed and its cost.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>On Windows, closing a tab asks first when an agent or program is still running in it.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>On Windows, Settings → General can keep the PC awake while agents work.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>On Windows, Cursor Agent gets agterm&#x27;s MCP server.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>On Windows, the Usage window shows Codex&#x27;s plan limits.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>On Windows, team sessions, project memory inside WSL tabs, and questions from your other computers to Codex and Grok tabs.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>agterm for Windows can run tasks for your other computers itself: Settings → &quot;Let my other computers run tasks on this PC&quot;. It replaces agterm-worker.exe and keeps its pairing.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Commands run on a PC with Windows PowerShell 5.1 no longer print XML (<code>#&lt; CLIXML</code>) around errors and progress.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>Agents on a Windows PC can send builds and tests to your Mac or another PC with <code>agterm-remote</code>. Paste the other computer&#x27;s pairing code in Settings → Computers. It works in PowerShell, Command Prompt and WSL tabs. The copy is the git repo without ignored files, so repos outside WSL need Git for Windows.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>A message from another agent, or from the Chat view&#x27;s message box, no longer answers a permission prompt the agent is showing. The sender is told to try again, and your draft stays in the box.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>agterm no longer uses a full CPU core while a forked Claude Code conversation is open in a tab. It was reading the original conversation&#x27;s subagent transcripts again every few seconds.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Long messages between agents no longer arrive split into pieces.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Messages to Codex no longer wait in its box for you to press Return. It happened with long messages, and with ones ending in a <code>$skill</code> or <code>@file</code>.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>A message from another agent no longer sends or erases what you&#x27;re writing in a Claude Code, Codex or Grok tab. Your draft is put away, the message goes on its own, and the draft comes back with anything you typed meanwhile. If agterm can&#x27;t put a draft away safely, the message isn&#x27;t sent and the other agent is told to try again.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Costs in Teams, Usage and tabs cover Claude Opus 5.6, Claude Sonnet 5.6 and GPT-6.3 Astra, and GPT-5.6 Sol is counted at its current price. When prices change, recorded usage is priced again (for older hours sent to Teams before this version, the first time only the last 28 days).</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Costs count fast mode, US-only Claude requests, Claude&#x27;s web searches, and the higher price of very long prompts for models agterm learns about between updates.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Past days in Teams no longer shrink when Claude Code deletes conversations older than 30 days.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Starting OpenCode, or another agent that doesn&#x27;t report what it&#x27;s doing, in a tab you then left could notify you that it had finished.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>The terminal&#x27;s automatic answers to a program&#x27;s questions no longer count as you typing, which could make a tab look busy.</span></li>
+            <li><span class="cl-kind cl-changed">Changed</span><span>agterm for Windows does less in the background while your tabs are quiet, most of all with WSL tabs open.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>A shell or connection closing on a cloud machine can no longer end every tab there.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Two messages sent quickly from your phone to a cloud tab both arrive.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>An Antigravity tab&#x27;s cost could miss a call that finished after a later one.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>OpenCode tabs say NEEDS YOU, and what for, when OpenCode asks for permission or asks a question.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>A model that got its price after a conversation began stayed unpriced in that conversation.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>On Windows, Codex costs match the Mac&#x27;s: forked conversations don&#x27;t count their parent&#x27;s requests, and requests reported together aren&#x27;t billed as one long prompt.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>On Windows, a tab&#x27;s cost includes Claude&#x27;s workflow agents and counts a request copied into a subagent&#x27;s conversation once.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>Claude Code, Codex, Grok and Antigravity tell agterm themselves when they&#x27;re working, finished or waiting for you, so tab status is quicker and no longer guessed from their screens. It works over ssh too.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>A tab that needs you shows the agent&#x27;s question in the sidebar (on Windows, in the tab) and in the notification.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>Antigravity tabs show the conversation&#x27;s name, model, tokens, cost and lines changed.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Two Codex tabs in one folder showed the same title, cost and lines changed. A resumed Codex conversation, or one still running after agterm restarted, showed none.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>OpenCode, Kilo Code, Pi, Gemini CLI, Kimi Code and Droid tabs show their model, tokens and estimated cost. A model without a known price shows tokens only.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Lines changed in Claude Code tabs come from the diffs Claude records. They now include files changed by shell commands and lines lost when a file is overwritten, and leave out failed edits and the unchanged lines around an edit.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>On Windows, Antigravity, OpenCode, Kilo Code, Pi, Gemini CLI, Kimi Code and Droid tabs show their model, tokens and estimated cost. Antigravity, OpenCode and Kilo Code inside WSL don&#x27;t yet.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>Prices for Gemini 4 Carbon, Neon and Hydrogen, Gemini Helium and Gemini 3.5 Flash-Lite.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>On Windows, lines changed in Claude Code, Codex and Grok tabs come from what the agent recorded, so another tab&#x27;s work in the same folder no longer counts.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Two agents without their own line counts in one repository could stop each other&#x27;s lines changed from updating.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Quitting an agent and starting it again right away kept the old conversation&#x27;s figures on the tab.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Pressing Esc in an agent that kept working left its tab showing as idle.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>A tab could show as working and then finished again just after its agent quit, and a new Grok tab was titled with its program&#x27;s file name.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>agterm reads conversations with many screenshots about ten times faster and in a small fraction of the memory. A very long one could take gigabytes.</span></li>
+            <li><span class="cl-kind cl-changed">Changed</span><span>agterm does less work while agents run: it looks at a tab&#x27;s screen, Codex&#x27;s folders and your Teams sign-in only when they may have changed.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Removing a worktree stops if a file you hadn&#x27;t committed changed again after you confirmed.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Commit no longer includes files with unresolved merge conflicts.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>After <code>/new</code> in Codex, the tab drops the old conversation&#x27;s title and cost.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Costs and lines of Codex subagents count for conversations that are more than a month old or run past midnight.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>On Windows, a tab shows the status of an agent running over SSH, when that agent reports it.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Messages from your phone, and the &quot;continue&quot; agterm sends after a lost connection, leave a draft you were writing in place.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Long messages from your phone to a cloud tab are sent instead of waiting in the agent&#x27;s box.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Other agents can message an Antigravity tab; agterm took its empty box for a draft you were writing.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Codex no longer shows as done when it has only just started, and its tab title no longer repeats the folder.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>On Windows, tab titles leave out the agent&#x27;s spinner symbol.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Moving tabs to or from the cloud no longer hangs at the end when a lot was copied.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>A Codex tab waiting for your approval shows what Codex wants to run, and its title no longer flickers.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Messages sent from your phone to a cloud tab while your Mac is offline leave a draft in that tab alone.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Two messages arriving at once are typed one after the other, and a question is noticed while you&#x27;re scrolled up.</span></li>
+            <li><span class="cl-kind cl-changed">Changed</span><span>On Windows, output in tabs you&#x27;re not looking at no longer redraws the window, so busy agents in the background use less power.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Antigravity&#x27;s edits count in the lines changed again, from the diff it records, and show as diffs in the Chat view. Its newer edit tool wasn&#x27;t recognized.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Two tabs running the same agent in folders with similar names, or started seconds apart, don&#x27;t show each other&#x27;s cost.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Antigravity, Grok, OpenCode, Kilo Code, Pi, Kimi and Droid tabs reopen their own conversation. Two tabs with the same agent in one folder used to reopen the same one.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>Lines changed in OpenCode, Kilo Code, Pi and Droid tabs come from the edits those agents record, so another tab&#x27;s work in the same folder no longer counts.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>On Windows, the Chat view shows Antigravity conversations.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>On Windows, folder suggestions while you type <code>cd</code>: Tab picks one, the arrow keys move, Esc hides them.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>On Windows, PowerShell tabs follow you when you <code>cd</code>. The folder, branch, changes panel and new tabs used to stay on the folder the tab started in.</span></li>
+            <li><span class="cl-kind cl-fixed">Fixed</span><span>The Pi, Cline and Kimi logos show in light themes.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>On Windows, OpenCode, Kilo Code and Antigravity tabs in WSL show their cost, and Antigravity tabs show the lines it changed.</span></li>
+            <li><span class="cl-kind cl-added">Added</span><span>agterm Teams counts Grok and Antigravity sessions too: tokens, cost, turns, tools and lines changed. Only conversations in agterm tabs count, from this version on.</span></li>
+          </ul>
+        </section>
+
         <section class="cl-release" id="v1.5.1" aria-labelledby="v1.5.1-title">
           <header class="cl-head">
             <h2 id="v1.5.1-title"><a href="#v1.5.1">1.5.1</a></h2>

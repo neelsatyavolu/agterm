@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.6.0 — 2026-12-23
+## 1.6.0 — 2026-12-26
 - Changed: Agents in agterm tabs get one MCP server, `agterm`, in place of `consult` and `agmux-memory`. It has a name of its own, so it no longer clashes with a consult or memory server you set up. Saved memory stays where it is. The tool names changed, so agents ask again for permissions you had saved for the old ones.
 - Added: Agents can open a tab with a shell, a dev server or another agent, read any tab's output, and wait for another agent to finish. They can only type into and close tabs they opened. They can also send you a notification, check usage, and run commands on your paired computers as a tool.
 - Added: Mark a tab unread to come back to it later: right-click it, or press ⌥⌘U (Ctrl+Shift+U on Windows). It shows UNREAD until you next go to it, and keeps the mark after agterm restarts.
