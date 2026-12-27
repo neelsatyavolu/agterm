@@ -32,6 +32,15 @@
         ],
         "createdAt": "2026-11-25T08:50:27.271Z",
         "reason": "Claude: the site uses agterm's Paper theme (#F7F5EF), the same palette as the app's light theme; deliberate design system, not a default"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "site/changelog.html"
+        ],
+        "createdAt": "2026-12-27T17:38:27.308Z",
+        "reason": "Codex verified that the release list has separators only. The first section has no border and later sections have 28px vertical padding. The shared page gutter supplies horizontal spacing."
       }
     ]
   }

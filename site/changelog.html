@@ -12,7 +12,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;1,6..72,400&display=swap">
-  <link rel="stylesheet" href="/styles.css?v=1.2.2">
+  <link rel="stylesheet" href="/styles.css?v=1.8.0">
+  <script src="/assets/appearance.js"></script>
+  <script defer src="/assets/releases.js"></script>
   <script defer src="https://analytics.n3el.dev/p.js"></script>
 </head>
 <body>
@@ -20,25 +22,29 @@
 
   <header class="top">
     <div class="wrap top-row">
-      <a class="mark" href="/" aria-label="agterm home"><span class="mark-prompt" aria-hidden="true">&gt;</span>agterm</a>
+      <a class="mark" href="/" aria-label="agterm home"><img src="/favicon.svg" alt="" width="30" height="30">agterm</a>
       <nav aria-label="Sections">
         <a class="nav-gh" href="https://github.com/neelsatyavolu/agterm">GitHub</a>
-        <a class="btn btn-ghost btn-sm" href="https://github.com/neelsatyavolu/agterm/releases/latest/download/agterm.zip">Download</a>
+        <a class="btn btn-ghost btn-sm" href="/#install">Download</a>
       </nav>
     </div>
   </header>
 
-  <main id="main" class="block policy">
+  <main id="main" class="block policy changelog">
     <div class="wrap">
       <header class="sec-head">
-        <p class="label">Changelog</p>
         <div>
           <h1 class="policy-title">What's new in agterm</h1>
-          <p class="sec-lede">Every release, newest first. agterm updates itself; the same notes appear in its What's New tab.</p>
+          <p class="sec-lede">Release notes for Mac, Windows and agterm Remote.</p>
+        </div>
+        <div class="cl-filter" hidden>
+          <label for="search">Search releases</label>
+          <input id="search" type="search" placeholder="Version or keyword" aria-controls="releases">
+          <span role="status" class="meta"></span>
         </div>
       </header>
 
-      <div class="cl">
+      <div class="cl" id="releases">
         <section class="cl-release" id="v1.8.0" aria-labelledby="v1.8.0-title">
           <header class="cl-head">
             <h2 id="v1.8.0-title"><a href="#v1.8.0">1.8.0</a></h2>
@@ -771,7 +777,7 @@
 
   <footer class="foot">
     <div class="wrap foot-row">
-      <a class="mark" href="/" aria-label="agterm home"><span class="mark-prompt" aria-hidden="true">&gt;</span>agterm</a>
+      <a class="mark" href="/" aria-label="agterm home"><img src="/favicon.svg" alt="" width="30" height="30">agterm</a>
       <p class="meta">MIT licensed · <a href="https://github.com/neelsatyavolu/agterm">Source</a> · <a href="https://github.com/neelsatyavolu/agterm/releases">Releases</a> · <a href="/privacy">Privacy</a> · <a href="https://xanom.co">Xanom</a></p>
     </div>
   </footer>

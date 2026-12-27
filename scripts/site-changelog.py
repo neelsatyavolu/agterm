@@ -83,7 +83,9 @@ def render(releases):
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;1,6..72,400&display=swap">
-  <link rel="stylesheet" href="/styles.css?v=1.2.2">
+  <link rel="stylesheet" href="/styles.css?v=1.8.0">
+  <script src="/assets/appearance.js"></script>
+  <script defer src="/assets/releases.js"></script>
   <script defer src="https://analytics.n3el.dev/p.js"></script>
 </head>
 <body>
@@ -91,25 +93,29 @@ def render(releases):
 
   <header class="top">
     <div class="wrap top-row">
-      <a class="mark" href="/" aria-label="agterm home"><span class="mark-prompt" aria-hidden="true">&gt;</span>agterm</a>
+      <a class="mark" href="/" aria-label="agterm home"><img src="/favicon.svg" alt="" width="30" height="30">agterm</a>
       <nav aria-label="Sections">
         <a class="nav-gh" href="https://github.com/neelsatyavolu/agterm">GitHub</a>
-        <a class="btn btn-ghost btn-sm" href="https://github.com/neelsatyavolu/agterm/releases/latest/download/agterm.zip">Download</a>
+        <a class="btn btn-ghost btn-sm" href="/#install">Download</a>
       </nav>
     </div>
   </header>
 
-  <main id="main" class="block policy">
+  <main id="main" class="block policy changelog">
     <div class="wrap">
       <header class="sec-head">
-        <p class="label">Changelog</p>
         <div>
           <h1 class="policy-title">What's new in agterm</h1>
-          <p class="sec-lede">Every release, newest first. agterm updates itself; the same notes appear in its What's New tab.</p>
+          <p class="sec-lede">Release notes for Mac, Windows and agterm Remote.</p>
+        </div>
+        <div class="cl-filter" hidden>
+          <label for="search">Search releases</label>
+          <input id="search" type="search" placeholder="Version or keyword" aria-controls="releases">
+          <span role="status" class="meta"></span>
         </div>
       </header>
 
-      <div class="cl">
+      <div class="cl" id="releases">
 {body}
       </div>
     </div>
@@ -117,7 +123,7 @@ def render(releases):
 
   <footer class="foot">
     <div class="wrap foot-row">
-      <a class="mark" href="/" aria-label="agterm home"><span class="mark-prompt" aria-hidden="true">&gt;</span>agterm</a>
+      <a class="mark" href="/" aria-label="agterm home"><img src="/favicon.svg" alt="" width="30" height="30">agterm</a>
       <p class="meta">MIT licensed · <a href="https://github.com/neelsatyavolu/agterm">Source</a> · <a href="https://github.com/neelsatyavolu/agterm/releases">Releases</a> · <a href="/privacy">Privacy</a> · <a href="https://xanom.co">Xanom</a></p>
     </div>
   </footer>
@@ -134,6 +140,17 @@ def main():
     if not releases:
         sys.exit("error: CHANGELOG.md has no stable release sections")
     page = render(releases)
+    home = ROOT / "site" / "index.html"
+    current = home.read_text(encoding="utf-8")
+    latest = releases[0][0]
+    updated, links = re.subn(r'href="/changelog#v[0-9.]+"[^>]*>What’s new in [0-9.]+',
+                             f'href="/changelog#v{latest}">What’s new in {latest}', current)
+    if links != 1:
+        sys.exit("error: expected one release link in site/index.html")
+    if current != updated:
+        if check:
+            sys.exit("error: run scripts/site-changelog.py to update the release link in site/index.html")
+        home.write_text(updated, encoding="utf-8")
     if check:
         if not OUTPUT.exists() or OUTPUT.read_text(encoding="utf-8") != page:
             sys.exit("error: site/changelog.html is out of date; run scripts/site-changelog.py and commit it")
