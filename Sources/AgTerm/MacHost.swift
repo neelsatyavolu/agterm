@@ -69,7 +69,7 @@ final class MacHost: ExecHost, CustomStringConvertible {
     }
 
     /// Authenticated, ready for `exec`. A PC isn't on Bonjour: its name, then its addresses.
-    private func connect() throws -> WireConnection {
+    func connect() throws -> WireConnection {
         var endpoints = MacLink.endpoints(name: pairing.name, host: pairing.host, port: pairing.port)
         if pairing.isWindows {
             endpoints.removeFirst()

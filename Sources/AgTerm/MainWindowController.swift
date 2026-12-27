@@ -23,6 +23,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     private let backdrop = MarginView()
     /// Fallback blur, used only if the window server's blur radius call is unavailable.
     private let blur = NSVisualEffectView()
+    /// The paired PC whose tabs the window shows instead of this Mac's (MainWindowController+Computers).
+    var viewed: ViewedComputer?
+    let computerNotice: NSTextField = {
+        let label = NSTextField(wrappingLabelWithString: "")
+        label.alignment = .center
+        label.isSelectable = false
+        label.translatesAutoresizingMaskIntoConstraints = false
+        return label
+    }()
     /// Every pane's shell, tab by tab in order (each tab's panes in layout order).
     private(set) var sessions: [TerminalSession] = []
     /// The tabs, each one or more of `sessions`.
@@ -357,10 +366,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     /// New tabs open in the selected tab's folder, as in Terminal.app.
     private var currentFolder: String { focusedSession?.cwd ?? NSHomeDirectory() }
 
-    var selectedGroup: PaneGroup? { groups.indices.contains(selected) ? groups[selected] : nil }
+    var selectedGroup: PaneGroup? { viewed == nil && groups.indices.contains(selected) ? groups[selected] : nil }
 
     /// The pane you're typing in, in the selected tab.
-    var focusedSession: TerminalSession? { selectedGroup.flatMap { session($0.focused) } }
+    var focusedSession: TerminalSession? { viewed != nil ? viewed?.session : selectedGroup.flatMap { session($0.focused) } }
 
     func session(_ tabID: String) -> TerminalSession? { sessions.first { $0.tabID == tabID } }
 
@@ -374,7 +383,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         sessions = groups.flatMap { $0.layout.panes.compactMap { byID[$0] } }
     }
 
-    @objc func newTab() { addTab(cwd: currentFolder, restoring: nil) }
+    @objc func newTab() {
+        if let viewed { return viewed.open() }
+        addTab(cwd: currentFolder, restoring: nil)
+    }
 
     /// A tab whose shell runs on the cloud machine (`CloudHost.configured`), in the same folder
     /// if the machine has it.
@@ -640,6 +652,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     /// Selects `tabID`'s tab and types in its pane.
     func focus(_ tabID: String) {
         guard let index = groups.firstIndex(where: { $0.layout.contains(tabID) }) else { return }
+        leaveComputer()
         groups[index].focused = tabID
         select(index)
     }
@@ -673,6 +686,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     /// ⌘W: the tab you're typing in; in a split, its neighbor takes the space. In an empty
     /// pane, closes that pane.
     @objc func closeTab() {
+        if let viewed { return confirmClose(viewed, viewed.selectedID) }
         guard let session = focusedSession else { return cancelPicker() }
         confirmClose([session])
     }
@@ -849,7 +863,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
             return endingSessions ? SavedTab(cwd: tab.cwd, scrollback: tab.scrollback, resume: tab.resume, tabID: tab.tabID, name: tab.name,
                                               pinned: tab.pinned, unread: tab.unread) : tab
         }
-        let focused = focusedSession.flatMap { sessions.firstIndex(of: $0) } ?? 0
+        let focused = groups.indices.contains(selected) ? sessions.firstIndex { $0.tabID == groups[selected].focused } ?? 0 : 0
         WorkspaceStore.save(SavedWorkspace(selected: focused, tabs: tabs, savedAt: Date(),
                                            groups: groups.compactMap(\.saved)))
     }
@@ -861,6 +875,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         timers.forEach { $0.invalidate() }
         saveWorkspace(endingSessions: endingSessions)
         savedForQuit = true
+        viewed?.stop()
         // Empty the list first so the quit check doesn't ask about these tabs again.
         let closing = sessions
         sessions = []
@@ -889,6 +904,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     @objc func previousTab() { stepTab(by: -1) }
 
     private func stepTab(by step: Int) {
+        if let viewed { return viewed.step(by: step) }
         guard !sessions.isEmpty else { return }
         let current = focusedSession.flatMap { sessions.firstIndex(of: $0) }
             ?? selectedGroup.flatMap { group in sessions.firstIndex { group.layout.contains($0.tabID) } } ?? 0
@@ -897,6 +913,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
 
     @objc func selectTabFromMenu(_ sender: NSMenuItem) {
         // ⌘9 always means the last tab, as in Safari and Terminal.
+        if let viewed { return viewed.select(at: sender.tag == 9 ? viewed.rows.count - 1 : sender.tag - 1) }
         selectCard(sender.tag == 9 ? sessions.count - 1 : sender.tag - 1)
     }
 
@@ -914,6 +931,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     /// Shows tab `index` and types in its focused pane.
     func select(_ index: Int) {
         guard groups.indices.contains(index) else { return }
+        // A tab that opened or closed here while you look at a PC doesn't take you away from it.
+        if viewed != nil {
+            selected = index
+            return render()
+        }
         let group = groups[index]
         dropPickers(except: group)
         selected = groups.firstIndex { $0 === group } ?? index
@@ -1036,9 +1058,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     func render() {
         dropEndedChats()
         updateCloudButton()
-        let models = sessions.map(tabModel)
+        let models = viewed.map(computerModels) ?? sessions.map(tabModel)
+        updateComputerButton()
         if tabsOnLeft { sidebar.update(models) } else { tabBar.update(models) }
-        if let focused = focusedSession {
+        if let viewed {
+            showComputerTitle(viewed)
+        } else if let focused = focusedSession {
             window?.title = focused.topic
             titleStrip.title = focused.topic
             titleStrip.logo = focused.agentName.flatMap(AgentLogo.image(for:))
@@ -1077,7 +1102,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         container.needsDisplay = true
         commandBar.refreshAppearance()
         commandPalette.refreshAppearance()
-        sessions.forEach { $0.applyAppearance() }
+        (sessions + [viewed?.session].compactMap { $0 }).forEach { $0.applyAppearance() }
         applyChatAppearance()
         // Some logos follow the theme.
         if focusedSession != nil { render() }
@@ -1141,6 +1166,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
         return commandBar.bottomAnchor.constraint(equalTo: container.topAnchor, constant: max(lineTop - 6, 0))
     }
 
+    /// Closes what floats over this Mac's tabs, before a PC's are shown.
+    func cancelLocalOverlays() {
+        cdSuggestions.hide()
+        if commandBar.superview != nil { hideCommandBar(refocus: false) }
+    }
+
     private func hideCommandBar(refocus: Bool = true) {
         commandBar.cancelRun()
         commandBar.removeFromSuperview()
@@ -1156,15 +1187,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     // MARK: TabBarDelegate
 
     func tabBar(_ bar: NSView, didSelect index: Int) {
+        if let viewed { return viewed.select(at: index) }
         // Also when you're already in it: a click on a tab you just marked takes the mark off.
         if sessions.indices.contains(index), sessions[index].markedUnread { sessions[index].setUnread(false) }
         selectCard(index)
     }
     func tabBar(_ bar: NSView, didClose index: Int) {
+        if let viewed { return confirmClose(viewed, viewed.rows.indices.contains(index) ? viewed.rows[index].id : nil) }
         if sessions.indices.contains(index) { confirmClose([sessions[index]]) }
     }
     func tabBarDidRequestNewTab(_ bar: NSView) { newTab() }
+    func tabBarComputerMenu(_ bar: NSView) -> NSMenu { computerMenu() }
     func tabBarAgentMenu(_ bar: NSView) -> NSMenu {
+        if let viewed { return newTabMenu(viewed) }
         let menu = NSMenu()
         let agents = AgentIntegration.installedAgents() ?? [.claude, .codex, .grok]
         AppDelegate.agentItems(agents, target: self).forEach(menu.addItem)
@@ -1172,14 +1207,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     }
     /// Cards move a whole split at a time: the dragged card's split goes where the target card's is.
     func tabBar(_ bar: NSView, didMove from: Int, to: Int) {
+        // The PC keeps its own order.
+        if viewed != nil { return render() }
         guard sessions.indices.contains(from), sessions.indices.contains(to),
               let source = groupIndex(of: sessions[from]), let target = groupIndex(of: sessions[to]) else { return }
         if source == target { return render() }
         moveTab(from: source, to: target)
     }
-    func tabBar(_ bar: NSView, menuFor index: Int) -> NSMenu { menu(for: sessions[index]) }
+    func tabBar(_ bar: NSView, menuFor index: Int) -> NSMenu { viewed.map { tabMenu($0, index) } ?? menu(for: sessions[index]) }
     func tabBar(_ bar: NSView, didClickBrowser index: Int) {
-        guard sessions.indices.contains(index) else { return }
+        guard viewed == nil, sessions.indices.contains(index) else { return }
         PerchLink.shared.focus(tabID: sessions[index].tabID)
     }
 

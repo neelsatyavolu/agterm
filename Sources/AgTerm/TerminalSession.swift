@@ -164,6 +164,21 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         link.onForeground = { [weak self] in self?.received($0) }
     }
 
+    /// A tab on a paired PC, shown here while you look at that PC (`ViewedComputer`). It runs, and is
+    /// saved and followed, there; letting go of this leaves it running.
+    init(showing row: ComputerTabs.Row, link: HelperLink) {
+        tabID = row.id
+        cwd = row.cwd
+        shellPath = ""
+        shellName = row.shell
+        view = Self.makeView()
+        isCloud = true
+        name = row.title
+        super.init()
+        setUpView()
+        view.attach(link)
+    }
+
     private static func makeView() -> AgentTerminalView {
         var options = TerminalOptions.default
         options.scrollback = Scrollback.maxLines

@@ -1,0 +1,33 @@
+# A PC's tabs in the Mac window
+
+The computer's name beside the traffic lights (`ComputerButton`) switches the window between this Mac's
+tabs and those of a paired Windows PC. The PC's shells stay on the PC; the Mac is one more window on them.
+
+## Link
+The same TLS-PSK link as tasks (Settings → Macs & PCs), straight to the PC. No server is involved.
+Frames are `SessionWire`'s (`windows-worker/src/wire.rs`), after the usual `auth`:
+
+| Frame | Use |
+|-------|-----|
+| `hello` (1) | Both ways. agterm-worker.exe and agterm before 1.7 don't answer it, which is how the Mac knows to say "update agterm on the PC" |
+| `call` (21), `reply` (22) | JSON `{id, method, params}` and `{id, result}` or `{id, error}` |
+| `attach` (5), `attached` (6), `output`, `input`, `exited` | One tab, on a connection of its own. The first `output` repaints the screen with its history |
+| `resize` (14) | From the Mac: this window's size. From the PC: another window gave the tab its size |
+
+Methods (`windows/src/mac_view.rs`; the worker refuses any other): `window.tabs {after?, start?}`,
+`window.new {like?, profile?, command?}`, `window.close {tab_id}`, `window.seen {tab_id}`.
+`start: true` opens agterm on the PC if it's closed; only switching to the PC and opening a tab send it.
+
+## What it costs
+- `window.tabs` with `after` is answered when the list differs from that stamp, or after 25 s.
+- Only the tab on screen is attached. Switching tabs or back to This Mac detaches.
+- On This Mac nothing is connected, so the menu shows a PC's tab count only while you're on it.
+
+## Size
+A tab has one size. It takes that of the window typed in last; the others draw it as it is. When the Mac
+lets go, the tab gets the PC window's size back.
+
+## Not here
+The Changes panel, Chat, splits, renaming and moving tabs, and the timeline are off for a PC's tabs: they
+read files and conversations on this Mac. Dropped files and pasted images aren't sent to the PC. A Mac's
+tabs can't be shown on a PC or another Mac: its helper allows one window per tab.

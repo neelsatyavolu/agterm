@@ -49,6 +49,8 @@ protocol TabBarDelegate: AnyObject {
     func tabBarDidRequestNewTab(_ bar: NSView)
     /// Right-click on +: start an agent instead of a plain shell.
     func tabBarAgentMenu(_ bar: NSView) -> NSMenu
+    /// The computer's name beside the traffic lights: this Mac and the PCs paired with it.
+    func tabBarComputerMenu(_ bar: NSView) -> NSMenu
     func tabBar(_ bar: NSView, didMove from: Int, to: Int)
     /// Right-click on a tab: rename it and the like.
     func tabBar(_ bar: NSView, menuFor index: Int) -> NSMenu
@@ -98,6 +100,7 @@ final class TabBarView: NSView {
     private let cloudButton = IconButton(.cloud)
     /// Opens the Session Timeline; at the far right of the bar.
     let timelineButton = IconButton(.timeline)
+    let computerButton = ComputerButton()
     private let leftButton = IconButton(.left)
     private let rightButton = IconButton(.right)
     private var scrollX: CGFloat = 0
@@ -154,6 +157,8 @@ final class TabBarView: NSView {
         }
         cloudButton.isHidden = true
         addSubview(cloudButton)
+        computerButton.menuToShow = { [weak self] in self.flatMap { $0.delegate?.tabBarComputerMenu($0) } }
+        addSubview(computerButton)
         timelineButton.toolTip = "Session timeline (⇧⌘L)"
         addSubview(timelineButton)
         leftButton.onClick = { [weak self] in self?.scroll(by: -1) }
@@ -305,15 +310,21 @@ final class TabBarView: NSView {
         return min(Self.maxTabWidth, max(Self.minTabWidth, floor(fullStripWidth / count)))
     }
 
+    /// Where the tabs start: after the traffic lights and, with a PC paired, the computer's name.
+    private var tabsX: CGFloat {
+        Self.leadingInset + (computerButton.isHidden ? 0 : min(Self.maxComputerWidth, computerButton.fittingWidth) + 8)
+    }
+    private static let maxComputerWidth: CGFloat = 170
+
     /// Room for tabs when they all fit.
     private var fullStripWidth: CGFloat {
-        max(0, bounds.width - Self.leadingInset - Self.plusWidth - (cloud == .hidden ? 0 : Self.cloudWidth) - Self.timelineWidth - trailingReserve)
+        max(0, bounds.width - tabsX - Self.plusWidth - (cloud == .hidden ? 0 : Self.cloudWidth) - Self.timelineWidth - trailingReserve)
     }
     /// Room kept free at the right end for the review toolbar.
     var trailingReserve: CGFloat = 0 { didSet { if trailingReserve != oldValue { needsLayout = true } } }
     private var overflows: Bool { CGFloat(cards.count) * Self.minTabWidth > fullStripWidth }
     /// When tabs overflow, the strip gives up room at each end for the scroll arrows.
-    private var stripX: CGFloat { Self.leadingInset + (overflows ? Self.arrowWidth : 0) }
+    private var stripX: CGFloat { tabsX + (overflows ? Self.arrowWidth : 0) }
     private var stripWidth: CGFloat { max(0, fullStripWidth - (overflows ? Self.arrowWidth * 2 : 0)) }
     private var maxScroll: CGFloat { max(0, CGFloat(cards.count) * tabWidth - stripWidth) }
 
@@ -324,6 +335,7 @@ final class TabBarView: NSView {
         strip.frame = NSRect(x: stripX, y: 0, width: stripWidth, height: bounds.height)
         let width = tabWidth
         layoutCards(animated: false)
+        computerButton.frame = NSRect(x: Self.leadingInset, y: (bounds.height - 26) / 2, width: min(Self.maxComputerWidth, computerButton.fittingWidth), height: 26)
         let contentEnd = overflows ? strip.frame.maxX + Self.arrowWidth : stripX + CGFloat(cards.count) * width
         plusButton.frame = NSRect(x: contentEnd, y: 0, width: Self.plusWidth, height: bounds.height)
         cloudButton.frame = NSRect(x: plusButton.frame.maxX - 6, y: 0, width: Self.cloudWidth, height: bounds.height)

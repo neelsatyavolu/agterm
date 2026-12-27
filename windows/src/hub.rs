@@ -93,6 +93,8 @@ pub struct Hub {
     waker: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     /// Tabs agents opened: the tab, and the tab of the agent that opened it.
     opened: Mutex<HashMap<String, String>>,
+    /// The shells and agents a new tab can start with, for a paired Mac's + menu.
+    pub choices: Mutex<serde_json::Value>,
     /// When each tab is free for the next message, so two never type over each other.
     next_typing: Mutex<HashMap<String, Instant>>,
 }

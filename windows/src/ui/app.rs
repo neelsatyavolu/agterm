@@ -90,6 +90,10 @@ impl App {
         let persist_check = PersistCheck::from_env();
         let selftest = SelfTest::from_env().filter(|_| persist_check.is_none());
         let agents = agents::installed(&services.setup.bin, profiles.iter().any(|p| p.wsl_distro().is_some()));
+        *services.hub.choices.lock().unwrap() = serde_json::json!({
+            "shells": profiles.iter().map(|p| &p.name).collect::<Vec<_>>(),
+            "agents": agents.iter().map(|a| serde_json::json!({"title": a.title, "command": a.commands[0]})).collect::<Vec<_>>(),
+        });
         let mut app = App {
             profiles,
             tabs: Vec::new(),

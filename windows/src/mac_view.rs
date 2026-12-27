@@ -47,7 +47,8 @@ fn changed(hub: &Hub, after: Option<&str>) -> Value {
         let tabs: Vec<Value> = hub.tabs().iter().map(row).collect();
         let stamp: String = Sha256::digest(json!(tabs).to_string()).iter().take(8).map(|b| format!("{b:02x}")).collect();
         if after != Some(stamp.as_str()) || Instant::now() >= deadline {
-            return json!({ "stamp": stamp, "tabs": tabs });
+            let choices = hub.choices.lock().unwrap();
+            return json!({ "stamp": stamp, "tabs": tabs, "shells": choices["shells"], "agents": choices["agents"] });
         }
         std::thread::sleep(LOOK);
     }

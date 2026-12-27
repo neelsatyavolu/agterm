@@ -1,0 +1,108 @@
+#if DEBUG
+import AgTermCore
+import AppKit
+
+extension SelfTest {
+    /// A PC's tabs in this window, against a real agterm for Windows, or its development build on
+    /// this Mac (`scripts/pc-tabs-check.sh` starts one): `AGTERM_PC_CHECK=<pairing code>`. Opens a
+    /// tab there, types in it, closes it, and comes back to this Mac's tabs. Tabs that were there
+    /// before are only looked at. Snapshots in Ink and Paper.
+    static func pcCheck(_ controller: MainWindowController, code: String, outDir: String) {
+        Task { @MainActor in
+            let left = controller.tabsOnLeft, theme = Preferences.shared.appearance.themeID
+            let ok = await pcSteps(controller, code: code, outDir: outDir)
+            if controller.tabsOnLeft != left { controller.toggleTabsOnLeft() }
+            Preferences.shared.update { $0.themeID = theme }
+            print("selftest: pc:", ok ? "all ok" : "FAILED")
+            NSApp.terminate(nil)
+        }
+    }
+
+    @MainActor
+    private static func pcSteps(_ controller: MainWindowController, code: String, outDir: String) async -> Bool {
+        guard let window = controller.window, let pairing = MacPairing(code: code) else { return false }
+        var failed = false
+        func report(_ name: String, _ ok: Bool, _ detail: String = "") {
+            print("selftest: pc: \(name):", ok ? "ok" : "FAIL \(detail)")
+            if !ok { failed = true }
+        }
+        func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
+        func screen() -> String { controller.viewed?.session?.screenText() ?? "" }
+        func wait(_ name: String, seconds: Double = 25, until ready: () -> Bool) async -> Bool {
+            let start = Date()
+            while !ready() {
+                guard Date().timeIntervalSince(start) < seconds else {
+                    report(name, false, controller.viewed?.problem ?? screen())
+                    return false
+                }
+                await pause(0.002)
+            }
+            report("\(name) (\(Int(Date().timeIntervalSince(start) * 1000)) ms)", true)
+            return true
+        }
+        window.setContentSize(NSSize(width: 1100, height: 680))
+        window.contentView?.superview?.wantsLayer = true
+        if !controller.tabsOnLeft { controller.toggleTabsOnLeft() }
+
+        let mine = controller.sessions.map(\.tabID), here = controller.focusedSession?.tabID
+        controller.view(pairing)
+        await pause(0.05)
+        snapshot(window, "\(outDir)/pc-connecting.png")
+        guard await wait("the PC's tab shows", seconds: 40, until: { !screen().isEmpty }), let computer = controller.viewed else { return false }
+        let before = computer.rows.count, first = computer.selectedID
+        controller.newTab()
+        guard await wait("a new tab opens there and is shown", until: {
+            computer.rows.count == before + 1 && computer.selectedID != first && computer.session?.tabID == computer.selectedID
+        }), let opened = computer.selectedID, let session = computer.session else { return false }
+        await pause(3)
+        session.view.send(txt: "echo typed-$(40+2)-$((40+2))\r")
+        guard await wait("typing reaches it", until: { screen().contains("typed-42") || screen().contains("-42\n") }) else { return false }
+        await pause(0.5)
+        var echoes: [Int] = []
+        for key in ["q", "w", "e", "r", "t", "y"] {
+            let start = Date(), was = screen()
+            session.view.send(txt: key)
+            while screen() == was, Date().timeIntervalSince(start) < 2 { await pause(0.001) }
+            echoes.append(Int(Date().timeIntervalSince(start) * 1000))
+            await pause(0.1)
+        }
+        report("keys echo in \(echoes) ms", echoes.max()! < 500)
+        session.view.send(txt: "\u{3}")
+        let columns = session.view.getTerminal().cols
+        if !screen().contains("PS ") {
+            session.view.send(txt: "stty size\r")
+            _ = await wait("it has this window's size", seconds: 5, until: { screen().contains(" \(columns)") })
+        }
+        await pause(1)
+        snapshot(window, "\(outDir)/pc-side.png")
+        Preferences.shared.update { $0.themeID = "paper" }
+        await pause(0.5)
+        snapshot(window, "\(outDir)/pc-side-paper.png")
+        controller.toggleTabsOnLeft()
+        await pause(0.7)
+        snapshot(window, "\(outDir)/pc-top-paper.png")
+        controller.toggleTabsOnLeft()
+        // Only the stand-in: its worker is stopped for a few seconds, then started again.
+        if FileManager.default.fileExists(atPath: "\(outDir)/worker.log") {
+            FileManager.default.createFile(atPath: "\(outDir)/drop", contents: nil)
+            guard await wait("a lost connection is noticed", until: { computer.reconnecting }) else { return false }
+            await pause(0.5)
+            snapshot(window, "\(outDir)/pc-reconnecting.png")
+            guard await wait("it comes back by itself", until: { computer.connected }) else { return false }
+            await pause(2)
+            computer.session?.view.send(txt: "echo again-$((50+5))\r")
+            guard await wait("typing works again", until: { screen().contains("again-55") }) else { return false }
+        }
+        controller.previousTab()
+        guard await wait("switching tabs", until: { computer.selectedID != opened && computer.session?.tabID == computer.selectedID }) else { return false }
+        computer.close(opened)
+        guard await wait("closing it there", until: { computer.rows.count == before }) else { return false }
+        controller.leaveComputer()
+        report("this Mac's tabs are as they were", controller.sessions.map(\.tabID) == mine && controller.focusedSession?.tabID == here)
+        report("its terminal is back", controller.focusedSession.map { !$0.view.isHidden && window.firstResponder === $0.view } == true)
+        await pause(0.5)
+        snapshot(window, "\(outDir)/pc-back.png")
+        return !failed
+    }
+}
+#endif

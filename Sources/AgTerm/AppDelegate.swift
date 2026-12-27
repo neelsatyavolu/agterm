@@ -265,6 +265,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .separator(),
             item("Session Timeline", #selector(MainWindowController.toggleSessionTimeline), "l", [.command, .shift]),
             item("Tabs on the Left", #selector(MainWindowController.toggleTabsOnLeft), "s", [.command, .control]),
+            item("Switch Computer", #selector(MainWindowController.toggleComputer), "m", [.command, .control]),
             .separator(),
             item("Chat", #selector(MainWindowController.toggleChat), "`", [.control]),
         ]))

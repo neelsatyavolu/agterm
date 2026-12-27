@@ -134,6 +134,9 @@ public enum WireMessage: Equatable {
     /// Signals the attached session's foreground job (an agent), leaving the shell, for a client
     /// that has no pty descriptor to find the job with.
     case signalForeground(Int32)
+    /// A question to a paired PC about its tabs, and its answer, as JSON (`ComputerTabs`).
+    case call(Data)
+    case reply(Data)
 }
 
 public enum WireFrameError: Error, Equatable {
@@ -147,6 +150,7 @@ public enum WireFrame {
         case hello = 1, list = 2, sessions = 3, spawn = 4, attach = 5, attached = 6
         case replay = 7, output = 8, exited = 9, kill = 10, shutdownIfIdle = 11, error = 12
         case input = 13, resize = 14, auth = 15, inspect = 16, foreground = 17, exec = 18, stderr = 19, signalForeground = 20
+        case call = 21, reply = 22
     }
 
     private struct Hello: Codable { var version: Int; var build: String }
@@ -215,6 +219,8 @@ public enum WireFrame {
         case .exec(let argv): return (.exec, json(argv))
         case .stderr(let bytes): return (.stderr, bytes)
         case .signalForeground(let signal): return (.signalForeground, json(Signal(signal: signal)))
+        case .call(let bytes): return (.call, bytes)
+        case .reply(let bytes): return (.reply, bytes)
         }
     }
 
@@ -240,6 +246,8 @@ public enum WireFrame {
         case .exec: return .exec(argv: try object(payload))
         case .stderr: return .stderr(payload)
         case .signalForeground: return .signalForeground(try object(payload, as: Signal.self).signal)
+        case .call: return .call(payload)
+        case .reply: return .reply(payload)
         }
     }
 
