@@ -37,9 +37,20 @@ describe("my machines", () => {
     const upgraded = new DatabaseSync(":memory:"), fresh = new DatabaseSync(":memory:");
     try {
       upgraded.exec(schema.slice(0, schema.indexOf("-- My machines:")));
+      upgraded.exec("DROP INDEX idx_identities_email; ALTER TABLE identities DROP COLUMN email");
       upgraded.exec(migration);
       fresh.exec(schema);
-      for (const table of ["my_live_sessions", "my_session_requests"]) {
+      upgraded.exec("INSERT INTO users (id, display_name, email, avatar_color, created_at) VALUES ('u', 'U', 'u@example.test', '#fff', '2026')");
+      upgraded.exec("INSERT INTO identities VALUES ('github', '1', 'u', '2026')");
+      upgraded.exec(`INSERT INTO my_session_requests (id, user_id, from_device_id, from_machine, to_device_id, session_key, kind, body, status, created_at)
+        VALUES ('r', 'u', 'a', 'A', 'b', 's', 'ask', 'hi', 'pending', 1)`);
+      upgraded.exec(readFileSync(new URL("../migrations/021_xanom_and_my_computers.sql", import.meta.url), "utf8"));
+      expect(upgraded.prepare("SELECT user_id, email FROM identities").all()).toEqual([{ user_id: "u", email: "u@example.test" }]);
+      expect(upgraded.prepare("SELECT body FROM my_session_requests").get()).toMatchObject({ body: "hi" });
+      upgraded.exec("INSERT INTO identities VALUES ('xanom', 'xa_1', 'u', '2026', NULL)");
+      const indexes = (db: DatabaseSync) => db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%' ORDER BY name").all();
+      expect(indexes(upgraded)).toEqual(indexes(fresh));
+      for (const table of ["my_live_sessions", "my_session_requests", "identities", "my_computers"]) {
         expect(upgraded.prepare(`PRAGMA table_info(${table})`).all()).toEqual(fresh.prepare(`PRAGMA table_info(${table})`).all());
       }
     } finally { upgraded.close(); fresh.close(); }
@@ -118,5 +129,75 @@ describe("my machines", () => {
     vi.useFakeTimers();
     vi.setSystemTime(Date.now() + (PENDING_TTL + 5) * 1000);
     expect((await call("mac", "GET", `/session-requests/${ids[0]}`)).data.status).toBe("failed");
+  });
+
+  const key = "k".repeat(43);
+  const online = (call: Awaited<ReturnType<typeof fixture>>["call"], who: string, system: string) =>
+    call(who, "PUT", "/live-sessions", { sessions: [], computer: { system } });
+
+  it("lists the user's other computers that can be asked to connect, even with no agents open", async () => {
+    const { call, report } = await fixture();
+    await online(call, "pc", "windows");
+    await online(call, "stranger", "mac");
+    // An older app doesn't say it can be asked.
+    await report("mac", []);
+    const { computers } = (await call("mac", "GET", "/computers")).data;
+    expect(computers).toEqual([{ id: expect.stringMatching(/^mm-/), name: "INTELGAMER", system: "windows" }]);
+    expect((await call("pc", "GET", "/computers")).data.computers).toEqual([]);
+    expect((await call("web", "GET", "/computers")).status).toBe(403);
+  });
+
+  it("writes a computer's row at most once a minute, and drops it once it stops reporting", async () => {
+    const { env, call } = await fixture();
+    vi.useFakeTimers();
+    const start = Date.now();
+    const reported = async () => (await env.DB.prepare("SELECT reported_at FROM my_computers").first<{ reported_at: number }>())!.reported_at;
+    await online(call, "pc", "windows");
+    const first = await reported();
+    vi.setSystemTime(start + 31_000);
+    await online(call, "pc", "windows");
+    expect(await reported()).toBe(first);
+    vi.setSystemTime(start + 62_000);
+    await online(call, "pc", "windows");
+    expect(await reported()).toBeGreaterThan(first);
+    vi.setSystemTime(start + 62_000 + 185_000);
+    expect((await call("mac", "GET", "/computers")).data.computers).toEqual([]);
+  });
+
+  it("carries a link request and its sealed answer between two of the user's computers", async () => {
+    const { call } = await fixture();
+    await online(call, "pc", "windows");
+    const [pc] = (await call("mac", "GET", "/computers")).data.computers;
+    expect((await call("mac", "POST", `/computers/${pc.id}/link`, { key: "short" })).status).toBe(400);
+    expect((await call("stranger", "POST", `/computers/${pc.id}/link`, { key })).status).toBe(404);
+    expect((await call("pc", "POST", `/computers/${pc.id}/link`, { key })).status).toBe(400);
+    const asked = await call("mac", "POST", `/computers/${pc.id}/link`, { key });
+    expect(asked.status).toBe(201);
+    const [request] = (await call("pc", "POST", "/session-inbox", {})).data.requests;
+    expect(request).toMatchObject({ kind: "link", body: key, from: "Neel's MacBook Pro" });
+    await call("pc", "POST", `/session-requests/${request.id}/answer`, { answer: "sealed" });
+    expect((await call("mac", "GET", `/session-requests/${asked.data.id}`)).data).toMatchObject({ status: "answered", answer: "sealed" });
+  });
+
+  it("gives up on a link nobody allows after five minutes, but not on a long ask", async () => {
+    const { call, report, session } = await fixture();
+    await online(call, "pc", "windows");
+    await report("pc", [session]);
+    const [pc] = (await call("mac", "GET", "/computers")).data.computers;
+    const [target] = (await call("mac", "GET", "/live-sessions")).data.sessions;
+    const link = await call("mac", "POST", `/computers/${pc.id}/link`, { key });
+    const ask = await call("mac", "POST", `/live-sessions/${target.session_id}/requests`, { kind: "ask", body: "?" });
+    await call("pc", "POST", "/session-inbox", {});
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.now() + 301_000);
+    expect((await call("mac", "GET", `/session-requests/${link.data.id}`)).data.status).toBe("failed");
+    expect((await call("mac", "GET", `/session-requests/${ask.data.id}`)).data.status).toBe("claimed");
+  });
+
+  it("doesn't take a link through the session route", async () => {
+    const { call, report, session } = await fixture();
+    await report("pc", [session]);
+    const [target] = (await call("mac", "GET", "/live-sessions")).data.sessions;
+    expect((await call("mac", "POST", `/live-sessions/${target.session_id}/requests`, { kind: "link", body: key })).status).toBe(400);
   });
 });

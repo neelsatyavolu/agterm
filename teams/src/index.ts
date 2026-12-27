@@ -519,6 +519,12 @@ const ROUTES: Route[] = [
   // ── my machines: one user's own desktops (docs/my-machines.md) ────────────
   { method: "GET", pattern: /^\/api\/me\/live-sessions$/, handler: (_r, env, _p, pr) => myMachines.listLive(env, pr) },
   { method: "PUT", pattern: /^\/api\/me\/live-sessions$/, handler: (req, env, _p, pr) => myMachines.putLive(req, env, pr) },
+  { method: "GET", pattern: /^\/api\/me\/computers$/, handler: (_r, env, _p, pr) => myMachines.listComputers(env, pr) },
+  {
+    method: "POST",
+    pattern: new RegExp(`^/api/me/computers/${seg}/link$`),
+    handler: (req, env, p, pr) => myMachines.createLink(req, env, pr, p[0]!),
+  },
   {
     method: "POST",
     pattern: new RegExp(`^/api/me/live-sessions/${seg}/requests$`),

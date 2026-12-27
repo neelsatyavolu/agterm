@@ -21,6 +21,8 @@ public final class SessionGateway {
     private let requestedPort: UInt16
     private let token: [UInt8]
     private let account: RemoteSpawn.Account
+    /// On a Mac's worker: how to reach the app's window, whose tabs a paired Mac may show.
+    public var window: WindowSocket?
     private let queue = DispatchQueue(label: "agterm.gateway")
     private var listener: FDSource.Source?
     private var bridges: [ObjectIdentifier: Bridge] = [:]
@@ -99,6 +101,14 @@ public final class SessionGateway {
         try WireConnection.connect(path: socketPath)
     }
 
+    /// Connects to the app's window; `opening` starts agterm if it's closed. Answers on the queue.
+    fileprivate func openWindow(opening: Bool, done: @escaping (Result<WireConnection, Error>) -> Void) {
+        guard let window else { return done(.failure(WindowSocket.Closed())) }
+        window.connect(opening: opening) { [queue] result in queue.async { done(result) } }
+    }
+
+    fileprivate var showsTabs: Bool { window != nil }
+
     fileprivate func localize(_ request: SpawnRequest) -> SpawnRequest {
         RemoteSpawn.localize(request, for: account)
     }
@@ -120,6 +130,10 @@ private final class Bridge {
     private var closed = false
     /// The connection runs a command instead of talking to the helper.
     private var exec: ExecSession?
+    /// The connection shows the window's tabs instead: nil until its first such message, and what
+    /// arrives while the window is being reached waits here.
+    private var forWindow: [WireMessage]?
+    private var reachedWindow = false
 
     init(remote: WireConnection, gateway: SessionGateway) {
         self.remote = remote
@@ -151,7 +165,14 @@ private final class Bridge {
             if case .input(let bytes) = message { exec.write(bytes) }
             return
         }
+        if forWindow != nil {
+            if reachedWindow { send(message, to: local) } else { forWindow?.append(message) }
+            return
+        }
         switch message {
+        case .call, .attach:
+            guard gateway?.showsTabs == true else { return send(message, to: local) }
+            showWindow(message, queue: queue)
         case .exec(let argv):
             do {
                 exec = try gateway?.exec(argv, for: remote)
@@ -169,6 +190,32 @@ private final class Bridge {
         }
     }
 
+    /// The helper's connection gives way to one to the app's window, which answers from here on.
+    private func showWindow(_ first: WireMessage, queue: DispatchQueue) {
+        forWindow = [first]
+        gateway?.openWindow(opening: WindowSocket.asksToOpen(first)) { [weak self] result in
+            guard let self, !self.closed else {
+                if case .success(let window) = result { window.close() }
+                return
+            }
+            switch result {
+            case .success(let window):
+                self.local?.onClose = nil
+                self.local?.close()
+                self.local = window
+                self.listen(to: window, queue: queue)
+                self.reachedWindow = true
+                let waiting = self.forWindow ?? []
+                self.forWindow = []
+                waiting.forEach { self.send($0, to: window) }
+            case .failure(let error):
+                self.send(WindowSocket.refusal(of: first, "\(error)"), to: self.remote)
+                // The next message tries again.
+                self.forWindow = nil
+            }
+        }
+    }
+
     private func authenticate(_ message: WireMessage, queue: DispatchQueue) {
         guard case .auth(let token) = message, gateway?.accepts(token) == true,
               let helper = try? gateway?.openHelper() else {
@@ -177,9 +224,13 @@ private final class Bridge {
             return
         }
         local = helper
-        helper.onMessage = { [weak self] message in self?.fromHelper(message) }
-        helper.onClose = { [weak self] in self?.close() }
-        helper.startReading(queue: queue)
+        listen(to: helper, queue: queue)
+    }
+
+    private func listen(to connection: WireConnection, queue: DispatchQueue) {
+        connection.onMessage = { [weak self] message in self?.fromHelper(message) }
+        connection.onClose = { [weak self] in self?.close() }
+        connection.startReading(queue: queue)
     }
 
     private func fromHelper(_ message: WireMessage) {

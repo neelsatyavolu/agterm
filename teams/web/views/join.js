@@ -3,9 +3,8 @@
    the checkbox is ticked — there is no path into a team that skips it. */
 
 import { fmtDate, html, raw } from "../dom.js";
-import { signInUrl } from "../api.js";
 import { disclosureBlock } from "../disclosure.js";
-import { avatar, brandMark, emptyState } from "../components.js";
+import { avatar, brandMark, emptyState, signInButtons } from "../components.js";
 
 const shell = (step, body) => html`
   <section class="center">
@@ -98,13 +97,8 @@ export function joinSignIn(preview, token) {
           Sign in to continue. Next you'll see exactly what your agent usage shares with this team —
           you must accept it to join.
         </p>
-        <div style="display:flex;gap:9px">
-          <a class="btn lg primary" href="${signInUrl("github", `/join/${token}`)}"
-            ><i data-lucide="github"></i>Continue with GitHub</a
-          >
-          <a class="btn lg" href="${signInUrl("google", `/join/${token}`)}"
-            ><i data-lucide="chrome"></i>Continue with Google</a
-          >
+        <div class="signin-list">
+          ${raw(signInButtons(`/join/${token}`))}
         </div>
       </div>
     </div>`,

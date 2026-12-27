@@ -7,7 +7,7 @@ import { $, $$, esc, html, icons, initials, onClick, raw, toast } from "./dom.js
 import { api, ApiError, exportCsvUrl, linkProviderUrl } from "./api.js";
 import * as charts from "./charts.js";
 import { auditList, avatar, brandMark, skeletonDashboard } from "./components.js";
-import { landing, noTeams, createTeam, bindCreateTeam } from "./views/landing.js";
+import { landing, signInForApp, noTeams, createTeam, bindCreateTeam } from "./views/landing.js";
 import { teamHome } from "./views/team.js";
 import { memberDetail } from "./views/member.js";
 import { membersDirectory, sortMembers } from "./views/members.js";
@@ -45,6 +45,8 @@ const state = {
   teams: [],
   team: null,
   hasGithub: false,
+  /** How the account can be signed in to: xanom, github, google. */
+  providers: [],
   leaderboardEnabled: false,
   /** Server features.knowledge after migration; hide nav on older backends. */
   knowledgeAvailable: false,
@@ -246,13 +248,16 @@ function renderChrome(route) {
         : ""}
       <div class="sp"></div>
       <button class="btn" id="signOut">Sign out</button>
-      ${raw(avatar(state.user.display_name, state.user.avatar_color, null, state.user.avatar_url))}
+      <button class="acct" id="account" aria-label="Your account">
+        ${raw(avatar(state.user.display_name, state.user.avatar_color, null, state.user.avatar_url))}
+      </button>
     </div>
   `;
   icons();
 
   const sw = $("#teamSwitch", chrome);
   if (sw) sw.addEventListener("click", () => openTeamSwitcher(sw));
+  $("#account", chrome)?.addEventListener("click", (e) => openAccountMenu(e.currentTarget));
   $("#signOut", chrome)?.addEventListener("click", async () => {
     await api.logout().catch(() => {});
     state.user = null;
@@ -279,14 +284,41 @@ function openTeamSwitcher(anchor) {
   `;
   const r = anchor.getBoundingClientRect();
   menu.style.left = `${r.left}px`;
-  menu.style.top = `${r.bottom + 6}px`;
-  document.body.appendChild(menu);
-  icons();
+  showMenu(menu, r);
 
   onClick(menu, "data-goto", (slug) => {
     menu.remove();
     navigate(slug === "__new" ? "#/teams/new" : `#/t/${encodeURIComponent(slug)}`);
   });
+}
+
+/** Who you are, and the other ways to sign in you can add to this account. */
+function openAccountMenu(anchor) {
+  $(".tswmenu")?.remove();
+  const names = { xanom: "Xanom", github: "GitHub", google: "Google" };
+  const linked = Object.keys(names).filter((p) => state.providers.includes(p));
+  const menu = document.createElement("div");
+  menu.className = "tswmenu";
+  menu.innerHTML = html`
+    <div class="who">${state.user.display_name}<small>Signs in with ${linked.map((p) => names[p]).join(", ")}</small></div>
+    ${linked.length < 3 ? raw('<hr class="hr" />') : ""}
+    ${Object.keys(names)
+      .filter((p) => !linked.includes(p))
+      .map((p) => html`<button data-link="${p}">Add ${names[p]} sign-in</button>`)}
+  `;
+  const r = anchor.getBoundingClientRect();
+  menu.style.right = `${document.documentElement.clientWidth - r.right}px`;
+  showMenu(menu, r);
+  onClick(menu, "data-link", (provider) => {
+    location.href = linkProviderUrl(provider, "/#/teams");
+  });
+}
+
+/** Puts `menu` under its button until you click elsewhere. */
+function showMenu(menu, r) {
+  menu.style.top = `${r.bottom + 6}px`;
+  document.body.appendChild(menu);
+  icons();
   setTimeout(() => {
     const close = (e) => {
       if (!menu.contains(e.target)) {
@@ -467,9 +499,11 @@ async function loadSession() {
     const me = await api.me();
     state.user = me.user;
     state.hasGithub = Boolean(me.hasGithub);
+    state.providers = me.providers ?? [];
   } catch {
     state.user = null;
     state.hasGithub = false;
+    state.providers = [];
   }
   if (state.user) {
     try {
@@ -1133,7 +1167,7 @@ async function viewLink() {
     if (code) qs.set("code", code);
     if (label) qs.set("label", label);
     const next = `/link${qs.toString() ? `?${qs}` : ""}`;
-    app.innerHTML = landing({ next });
+    app.innerHTML = signInForApp({ next });
     icons();
     return;
   }
@@ -1183,7 +1217,7 @@ async function viewLink() {
     try {
       await api.attachDevice(code);
     } catch (err) {
-      app.innerHTML = linkPanel({ ok: false, title: "Couldn't link this Mac", body: err.message });
+      app.innerHTML = linkPanel({ ok: false, title: "Couldn't link this computer", body: err.message });
       icons();
       return;
     }
@@ -1482,8 +1516,13 @@ function prevIsoWeek(weekId) {
 window.addEventListener("hashchange", render);
 window.addEventListener("popstate", render);
 
+// Back from adding a sign-in that didn't work: say why, on the ordinary teams page.
+const linkError = /^#\/teams\?link_error=(.*)$/.exec(location.hash)?.[1];
+if (linkError) history.replaceState({}, "", "/#/teams");
+
 await loadSession();
 await render();
+if (linkError) toast(decodeURIComponent(linkError), "error");
 
 // Local dev toolbar. `mountDevBar` returns immediately unless the Worker
 // reports dev mode, so this costs one 404-ish fetch in production.

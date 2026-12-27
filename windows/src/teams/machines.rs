@@ -109,7 +109,8 @@ pub fn request_body(kind: &str, body: &str, effort: Option<&str>) -> Result<Valu
 pub struct Machines {
     http: Client,
     account: Arc<Account>,
-    hub: Arc<Hub>,
+    pub(super) hub: Arc<Hub>,
+    pub links: super::links::Links,
     pub enabled: AtomicBool,
     node: Option<PathBuf>,
     pub wsl_node: Mutex<HashMap<String, bool>>,
@@ -122,6 +123,7 @@ impl Machines {
             http: Client::default(),
             account,
             hub,
+            links: Default::default(),
             enabled: AtomicBool::new(enabled),
             node,
             wsl_node: Mutex::new(HashMap::new()),
@@ -142,12 +144,12 @@ impl Machines {
 
     fn token(&self) -> Result<String, String> {
         if !self.account.signed_in() {
-            return Err("Sign in to agterm Teams in agterm Settings first.".into());
+            return Err("Sign in to agterm in its Settings first.".into());
         }
-        account::token().ok_or_else(|| "Sign in to agterm Teams in agterm Settings first.".into())
+        account::token().ok_or_else(|| "Sign in to agterm in its Settings first.".into())
     }
 
-    fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
+    pub(super) fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
         self.live_token()?;
         self.send(method, path, body)
     }
@@ -189,7 +191,8 @@ impl Machines {
     }
 
     pub fn report(&self) {
-        let body = self.report_body();
+        let mut body = self.report_body();
+        body["computer"] = super::links::describe();
         if let Err(e) = self.call("PUT", "/api/me/live-sessions", Some(&body)) {
             eprintln!("agterm: my machines report: {e}");
         }
@@ -212,6 +215,9 @@ impl Machines {
     }
 
     fn take(&self, request: &InboxRequest) -> Result<String, String> {
+        if request.kind == "link" {
+            return self.allow_link(&request.from, &request.body);
+        }
         let tab = self.hub.tab(&request.session_key).ok_or("That tab was closed.")?;
         match request.kind.as_str() {
             "message" => {

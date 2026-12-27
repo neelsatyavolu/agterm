@@ -36,6 +36,11 @@ pub fn token() -> Option<String> {
     if crate::ui::selftest_teams::STAND_IN.get().is_some() {
         return Some("selftest".into());
     }
+    // scripts/link-check.sh signs in to a local server this way.
+    #[cfg(debug_assertions)]
+    if let Ok(token) = std::env::var("AGTERM_TEAMS_TOKEN") {
+        return Some(token);
+    }
     keyring_entry()?.get_password().ok().filter(|t| !t.is_empty())
 }
 

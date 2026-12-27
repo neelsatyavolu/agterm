@@ -1,34 +1,39 @@
 import AgTermCore
 import AppKit
 
-/// Looking at a paired PC: the sidebar lists its tabs and the pane shows the one you pick, live,
+/// Looking at a paired PC or Mac: the sidebar lists its tabs and the pane shows the one you pick, live,
 /// while this Mac's tabs wait underneath as they were (docs/pc-tabs.md).
 extension MainWindowController {
     // MARK: Switching
 
-    /// PCs only: a Mac's tab can be open in just one window.
-    private var pairedPCs: [String] { MacPairings.computers.filter(\.isWindows).map(\.name) }
-
-    func updateComputerButton() {
+    @MainActor func updateComputerButton() {
         for button in [sidebar.computerButton, tabBar.computerButton] {
             button.name = viewed.map { $0.reconnecting ? "Reconnecting…" : $0.name } ?? "This Mac"
-            button.isHidden = viewed == nil && pairedPCs.isEmpty
+            button.isHidden = viewed == nil && MacPairings.names.isEmpty && ComputerLinks.shared.unpaired.isEmpty
         }
     }
 
-    func computerMenu() -> NSMenu {
+    @MainActor func computerMenu() -> NSMenu {
         let menu = NSMenu()
-        for name in [nil] + pairedPCs.map(Optional.some) {
+        for name in [nil] + MacPairings.names.map(Optional.some) {
             let item = NSMenuItem(title: name ?? "This Mac", action: #selector(switchComputer(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = name
             item.state = viewed?.name == name ? .on : .off
-            // Only what's known without asking a PC nobody is looking at.
+            // Only what's known without asking a computer nobody is looking at.
             if name == nil {
                 item.badge = tabCount(sessions.map(\.status))
             } else if let viewed, viewed.name == name, viewed.connected {
                 item.badge = tabCount(viewed.rows.map(\.tabStatus))
             }
+            menu.addItem(item)
+        }
+        let others = ComputerLinks.shared.unpaired
+        if !others.isEmpty { menu.addItem(.separator()) }
+        for computer in others {
+            let item = NSMenuItem(title: "Connect to \(computer.name)…", action: #selector(runMenuAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = MenuAction { MainActor.assumeIsolated { ComputerLinks.shared.connect(to: computer) } }
             menu.addItem(item)
         }
         return menu
@@ -40,7 +45,7 @@ extension MainWindowController {
         return NSMenuItemBadge(string: waiting == 0 ? tabs : "\(tabs) · \(waiting) \(waiting == 1 ? "needs" : "need") you")
     }
 
-    /// The window's title and the strip above the terminal, for the PC's tab.
+    /// The window's title and the strip above the terminal, for the other computer's tab.
     func showComputerTitle(_ computer: ViewedComputer) {
         let row = computer.rows.first { $0.id == computer.selectedID }
         window?.title = row?.title ?? computer.name
@@ -56,10 +61,10 @@ extension MainWindowController {
         view(pairing)
     }
 
-    /// ⌃⌘M: the first paired PC, or back to this Mac.
+    /// ⌃⌘M: the first paired computer, or back to this Mac.
     @objc func toggleComputer() {
         if viewed != nil { return leaveComputer() }
-        guard let name = pairedPCs.first, let pairing = MacPairings.find(name) else {
+        guard let pairing = MacPairings.find(nil) else {
             return SettingsWindowController.shared.show(pane: "Macs & PCs")
         }
         view(pairing)
@@ -91,7 +96,7 @@ extension MainWindowController {
 
     // MARK: Showing
 
-    /// Puts the PC's tab in the pane, over this Mac's hidden ones.
+    /// Puts its tab in the pane, over this Mac's hidden ones.
     private func showComputerTab() {
         guard let viewed else { return }
         let now = Date()
@@ -191,7 +196,7 @@ extension MainWindowController {
 
     @objc func runMenuAction(_ sender: NSMenuItem) { (sender.representedObject as? MenuAction)?.run() }
 
-    /// Closing a PC's tab ends it there, so it asks first when something is running.
+    /// Closing another computer's tab ends it there, so it asks first when something is running.
     func confirmClose(_ computer: ViewedComputer, _ id: String?) {
         guard let row = computer.rows.first(where: { $0.id == id }), let window, window.attachedSheet == nil else { return }
         computer.close(row.id) { [weak self, weak computer] in

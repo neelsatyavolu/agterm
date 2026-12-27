@@ -17,6 +17,15 @@ final class AgentTerminalView: TerminalView, TerminalViewDelegate {
     /// Bytes sent to the program: your keystrokes, pastes, and replies from the phone.
     var onInput: (([UInt8]) -> Void)?
     var onBell: (() -> Void)?
+    /// Other computers showing this terminal (`SharedTabs`): what reached the screen, a new grid, and the end.
+    struct Observer {
+        var output: (ArraySlice<UInt8>) -> Void
+        var grid: () -> Void
+        var ended: (Int32?) -> Void
+    }
+    var observers: [ObjectIdentifier: Observer] = [:]
+    /// What is being sent was typed on another computer.
+    private var fromElsewhere = false
     weak var processDelegate: AgentTerminalViewDelegate?
     /// The shell shown here; set once with `attach`.
     private(set) var link: PtyLink!
@@ -46,6 +55,7 @@ final class AgentTerminalView: TerminalView, TerminalViewDelegate {
         link.onData = { [weak self] bytes in self?.dataReceived(slice: bytes[...]) }
         link.onExit = { [weak self] status in
             guard let self else { return }
+            self.observers.values.forEach { $0.ended(status) }
             self.processDelegate?.processTerminated(source: self, exitCode: status)
         }
     }
@@ -64,7 +74,22 @@ final class AgentTerminalView: TerminalView, TerminalViewDelegate {
             return
         }
         feed(byteArray: slice)
+        observers.values.forEach { $0.output(slice) }
         onOutput?()
+    }
+
+    /// Keys typed on another computer that shows this tab: as yours, but its size stays.
+    func sendFromElsewhere(_ bytes: [UInt8]) {
+        fromElsewhere = true
+        send(source: self, data: bytes[...])
+        fromElsewhere = false
+    }
+
+    /// Back to this window's size.
+    func releaseGrid() {
+        guard fixedGrid != nil else { return }
+        fixedGrid = nil
+        observers.values.forEach { $0.grid() }
     }
 
     /// Keeps the program's output off the screen until `releaseOutput()` (What's New plays first).
@@ -121,6 +146,7 @@ final class AgentTerminalView: TerminalView, TerminalViewDelegate {
             // In the alternate screen SwiftTerm can translate a wheel event into arrow keys.
             if !allowMouseReporting, NSApp.currentEvent?.type == .scrollWheel { return }
         }
+        if fixedGrid != nil, !fromElsewhere, !StatusRules.isReply(Array(data)) { releaseGrid() }
         onInput?(Array(data))
         noteReturn(data)
         link?.write(data)
@@ -128,6 +154,7 @@ final class AgentTerminalView: TerminalView, TerminalViewDelegate {
 
     func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
         link?.resize(windowSize())
+        observers.values.forEach { $0.grid() }
         processDelegate?.sizeChanged(source: self, newCols: newCols, newRows: newRows)
     }
 

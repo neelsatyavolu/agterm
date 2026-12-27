@@ -1,7 +1,7 @@
-# A PC's tabs in the Mac window
+# Another computer's tabs in the Mac window
 
 The computer's name beside the traffic lights (`ComputerButton`) switches the window between this Mac's
-tabs and those of a paired Windows PC. The PC's shells stay on the PC; the Mac is one more window on them.
+tabs and those of a paired Windows PC or Mac. The PC's shells stay on the PC; the Mac is one more window on them.
 
 ## Link
 The same TLS-PSK link as tasks (Settings → Macs & PCs), straight to the PC. No server is involved.
@@ -40,5 +40,18 @@ can copy to the Mac's clipboard (OSC 52), as over ssh, but not read it.
 
 ## Not here
 The Changes panel, Chat, splits, renaming and moving tabs, and the timeline are off for a PC's tabs: they
-read files and conversations on this Mac. Dropped files and pasted images aren't sent to the PC. A Mac's
-tabs can't be shown on a PC or another Mac: its helper allows one window per tab.
+read files and conversations on this Mac. Dropped files and pasted images aren't sent to the PC. On a PC, agterm
+doesn't show other computers' tabs yet.
+
+## A Mac's tabs
+Another Mac's tabs work the same way, with the same frames and methods. The Mac that shares them has one
+difference: its worker (`SessionGateway`, a launchd job) can't attach to a tab, because the sessions helper
+allows one window per tab. So it hands the connection to the app's window over a private socket
+(`WindowSocket`, `SharedTabs`), and the window passes on what the tab prints and takes what's typed. With
+`start: true` the worker opens agterm first.
+
+While the other Mac's typing sets a tab's size, `TerminalView.fixedGrid` draws that size scaled to fit here;
+typing here takes the size back. The list is only looked at while a Mac is watching. Macs before 1.9 answer
+tasks but not `hello`, so the other Mac says to update agterm there.
+
+`scripts/mac-tabs-check.sh <folder>` runs this check with two copies of the debug app.

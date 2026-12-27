@@ -17,7 +17,8 @@ struct MyMachinesSection: View {
                     Agents on this Mac and on your other Macs and Windows PCs signed in to this account see each \
                     other's agent tabs (title, folder name, branch, status) in consult's list_sessions. They can ask \
                     a read-only copy of one a question, which runs on the computer that has the tab, and send it a \
-                    message, typed into the agent as its next prompt. No team is needed.
+                    message, typed into the agent as its next prompt. The computers also appear in the menu at the \
+                    top left, to open their tabs once you click Allow on them. No team is needed.
                     """)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.leading)

@@ -1,6 +1,7 @@
 //! Settings → Computers: the computers this PC sends tasks to (`agterm-remote`).
 
 use crate::remote::computers;
+use crate::teams::links::Computer;
 use crate::theme::Palette;
 use agterm_worker::config::Pairing;
 use eframe::egui::{self, RichText, Ui};
@@ -40,8 +41,18 @@ impl Computers {
         self.apply(computers::add(&self.file, code));
     }
 
-    /// The list and the row to add one; what went wrong, if anything did.
-    pub fn show(&mut self, ui: &mut Ui, p: &Palette) -> Option<String> {
+    /// Whether a computer of that name is here with another code.
+    pub fn is_known_differently(&self, new: &Pairing) -> bool {
+        self.list.iter().any(|c| c.name.eq_ignore_ascii_case(&new.name) && c.secret != new.secret)
+    }
+
+    pub fn names(&self) -> Vec<String> {
+        self.list.iter().map(|c| c.name.clone()).collect()
+    }
+
+    /// The list, your signed-in computers that could join it (`connect` is the one clicked) and the
+    /// row to add one; what went wrong, if anything did.
+    pub fn show(&mut self, ui: &mut Ui, p: &Palette, others: &[Computer], connect: &mut Option<Computer>) -> Option<String> {
         let mut removed = None;
         for (i, computer) in self.list.iter().enumerate() {
             ui.horizontal(|ui| {
@@ -50,6 +61,16 @@ impl Computers {
                 ui.label(RichText::new(if i == 0 && self.list.len() > 1 { format!("{kind}, used by default") } else { kind.into() }).color(p.fg2()));
                 if ui.button("Remove").clicked() {
                     removed = Some(computer.name.clone());
+                }
+            });
+        }
+        for computer in others {
+            ui.horizontal(|ui| {
+                ui.label(&computer.name);
+                let kind = if computer.system == "windows" { "Windows PC" } else { "Mac" };
+                ui.label(RichText::new(format!("{kind}, signed in to your account")).color(p.fg2()));
+                if ui.button("Connect…").clicked() {
+                    *connect = Some(computer.clone());
                 }
             });
         }

@@ -33,6 +33,26 @@ poll the inbox every 4 s, poll an answer every 2 s, a claimed ask fails after 20
 questions ≤ 8000 chars, messages ≤ 4000. `status` is `working`, `needs_you`, `idle` or `done`.
 `project` is a folder name only, never a path.
 
+## Connecting without a code
+
+Tabs and tasks go straight between computers and need a pairing (docs/pc-tabs.md). Computers signed in to one
+account can swap that pairing by asking:
+
+| Call | Body | Answer |
+|------|------|--------|
+| `PUT /api/me/live-sessions` | also `computer: {system: "mac" \| "windows"}`, sent by apps that can be asked | |
+| `GET /api/me/computers` | | `{computers: [{id: "mm-…", name, system}]}`, the others active now |
+| `POST /api/me/computers/{id}/link` | `{key}` | `201 {id, expiresInSeconds}`; the other computer's inbox gets `kind: "link"` with `key` as its body |
+
+1. The asker makes a one-time X25519 key and shows a code derived from it (`LinkSeal.matchCode`).
+2. The other computer shows who asks and the same code, and waits for a click on Allow.
+3. It turns its worker on and answers with its pairing code sealed to that key (`LinkSeal`,
+   `windows-worker/src/link_seal.rs`). The server carries the answer but can't read it. A server that swapped
+   the key would make the two codes differ, which is why both show it.
+4. The asker saves the pairing, as if the code had been pasted. New Code still unpairs everyone.
+
+`scripts/link-check.sh <folder>` runs all of it against a local server: Mac to Mac, Mac to PC, PC to Mac.
+
 ## Local socket (app ↔ MCP server)
 
 The app serves newline-delimited JSON (`{id, method, params}` → `{id, result}` or `{id, error}`) on

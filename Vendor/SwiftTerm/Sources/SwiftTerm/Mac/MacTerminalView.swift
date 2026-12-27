@@ -1269,8 +1269,39 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         window?.makeFirstResponder (self)
     }
 
+    // agterm: a grid set by another computer showing this terminal. While set, the view keeps its
+    // frame and scales what it draws down to fit, instead of giving the terminal its own size.
+    public var fixedGrid: (cols: Int, rows: Int)? {
+        didSet {
+            guard cellDimension != nil else { return }
+            fitFixedGrid()
+            _ = processSizeChange(newSize: frame.size)
+            updateScrollerFrame()
+            updateProgressBarFrame()
+            updateCursorPosition()
+            needsDisplay = true
+        }
+    }
+    private var scaled = false
+
+    // agterm: a view whose bounds were ever set keeps them when its frame changes, so they are set
+    // each time from then on.
+    func fitFixedGrid() {
+        guard fixedGrid != nil || scaled, frame.width > 0, frame.height > 0 else { return }
+        scaled = true
+        var factor: CGFloat = 1
+        if let fixedGrid {
+            factor = max(1, (cellDimension.width * CGFloat(fixedGrid.cols) + reservedScrollerWidth) / frame.width,
+                         cellDimension.height * CGFloat(fixedGrid.rows) / frame.height)
+        }
+        setBoundsSize(NSSize(width: frame.width * factor, height: frame.height * factor))
+        // Its layout constraints don't follow the scale.
+        scroller?.isHidden = factor > 1
+    }
+
     open override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
+        if cellDimension != nil { fitFixedGrid() }
         updateScrollerFrame()
         updateProgressBarFrame()
         guard cellDimension != nil else { return }
@@ -2780,7 +2811,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         }
         let displayBuffer = terminal.displayBuffer
         let col = Int (point.x / cellDimension.width)
-        let row = Int ((frame.height-point.y) / cellDimension.height)
+        let row = Int ((bounds.height-point.y) / cellDimension.height)
         var colValue = min (max (0, col), terminal.cols-1)
         let bufferRow = row + displayBuffer.yDisp
         let maxRow = max (0, displayBuffer.lines.count - 1)

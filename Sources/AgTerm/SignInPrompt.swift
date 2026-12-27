@@ -2,7 +2,7 @@ import AgTermCore
 import AppKit
 import SwiftUI
 
-/// "Connect your computers": shown once to someone who isn't signed in to agterm Teams, with what
+/// "Connect your computers": shown once to someone who isn't signed in, with what
 /// signing in adds and what it shares. Also in the agterm menu.
 final class SignInPrompt: NSWindowController {
     static let shared = SignInPrompt()
@@ -15,7 +15,7 @@ final class SignInPrompt: NSWindowController {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isReleasedWhenClosed = false
-        window.title = "Sign in to agterm Teams"
+        window.title = "Sign in to agterm"
         super.init(window: window)
     }
 
@@ -85,8 +85,8 @@ struct SignInPromptView: View {
                     "An agent here can see, ask and message the agents on your other Macs and PCs.")
                 row("person.2", "Work with a team",
                     "See what teammates' agents are doing, and the team's usage and cost. You can sign in without a team.")
-                row("desktopcomputer", "Use a PC's tabs from this Mac",
-                    "Pair the PC once with a code. This one doesn't need an account.") {
+                row("desktopcomputer", "Use another computer's tabs from this Mac",
+                    "Open a PC's or another Mac's tabs here. Click Allow on it once, or pair with a code if you don't want an account.") {
                     Button("Pair…") {
                         close()
                         SettingsWindowController.shared.show(pane: "Macs & PCs")
@@ -112,9 +112,9 @@ struct SignInPromptView: View {
 
     private var subtitle: String {
         switch state {
-        case .signedOut: "Sign in with your agterm Teams account here and on each of your other computers."
+        case .signedOut: "Sign in with Xanom, GitHub or Google here and on each of your other computers."
         case .linking(let code, _): "Finish signing in in your browser. Code: \(code)"
-        case .signedIn(let name, _): "This Mac is linked to \(name == "Signed in" ? "your account" : name). Sign in on your other computers too, and their agents show up here."
+        case .signedIn(let name, _): "This Mac is linked to \(name == "Signed in" ? "your account" : name). Sign in on your other computers too, and they show up in the menu at the top left."
         }
     }
 

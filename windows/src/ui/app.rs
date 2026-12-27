@@ -47,6 +47,10 @@ pub struct App {
     awake: bool,
     /// The "Connect your computers" window is open.
     pub(crate) sign_in: bool,
+    /// A sheet about pairing with another computer is up (`link_sheets`).
+    pub(crate) linking: bool,
+    /// You were told about the request on screen.
+    pub(crate) link_told: bool,
     pub(crate) memory: Option<super::memory_view::MemoryView>,
     pub(crate) usage: Option<super::usage_view::UsageView>,
     pub(crate) scanner: Arc<super::usage_view::Scanner>,
@@ -111,6 +115,8 @@ impl App {
             closing: None,
             awake: false,
             sign_in: false,
+            linking: false,
+            link_told: false,
             memory: None,
             usage: None,
             scanner: Default::default(),
@@ -311,7 +317,11 @@ impl App {
             update: self.services.updater.state(),
             tasks: &self.services.tasks,
             computers: &self.computers,
+            signed_in: self.services.machines.links.computers(),
         };
+        if self.settings_page == settings::Page::Computers && self.selftest.is_none() {
+            self.services.machines.refresh_computers(self.repaint.clone());
+        }
         let mut actions = Vec::new();
         let skipped = self.settings.skip_permissions.clone();
         self.settings_open = settings::show(ctx, &mut self.settings_page, &mut self.settings, p, facts, &mut actions);
@@ -355,6 +365,7 @@ impl App {
                 self.settings.run_tasks = on;
                 self.services.tasks.turn(on);
             }
+            Action::Connect(computer) => self.services.machines.ask_to_link(computer, self.repaint.clone()),
             Action::NewPairingCode => self.services.tasks.new_code(),
             Action::Copy(text) => ctx.copy_text(text),
         }
@@ -673,7 +684,7 @@ impl App {
     }
 
     fn typing_in_terminal(&self) -> bool {
-        self.renaming.is_none() && self.finder.is_none() && self.command_bar.is_none() && self.commit.is_none() && self.worktree.is_none() && self.closing.is_none() && !self.settings_open && self.memory.is_none() && !self.sign_in && self.usage.is_none() && !self.search.as_ref().is_some_and(|s| s.focused)
+        self.renaming.is_none() && self.finder.is_none() && self.command_bar.is_none() && self.commit.is_none() && self.worktree.is_none() && self.closing.is_none() && !self.settings_open && self.memory.is_none() && !self.sign_in && !self.linking && self.usage.is_none() && !self.search.as_ref().is_some_and(|s| s.focused)
     }
 
     /// Enter keeps the new name (empty clears it), Escape cancels.

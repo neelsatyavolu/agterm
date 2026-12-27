@@ -88,6 +88,8 @@ enum SelfTest {
         if ProcessInfo.processInfo.environment["AGTERM_USAGE_CHECK"] == "time" { return usageTiming() }
         if ProcessInfo.processInfo.environment["AGTERM_MACS_CHECK"] == "1" { return macsCheck(outDir: outDir) }
         if let code = ProcessInfo.processInfo.environment["AGTERM_PC_CHECK"] { return pcCheck(controller, code: code, outDir: outDir) }
+        if let names = ProcessInfo.processInfo.environment["AGTERM_LINK_CHECK"] { return linkCheck(controller, names: names.components(separatedBy: ","), outDir: outDir) }
+        if ProcessInfo.processInfo.environment["AGTERM_SHARE_HOST"] == "1" { return shareHost(controller, outDir: outDir) }
         if ProcessInfo.processInfo.environment["AGTERM_SIGNIN_CHECK"] == "1" { return signInCheck(controller, outDir: outDir) }
         if ProcessInfo.processInfo.environment["AGTERM_WELCOME_CHECK"] == "1" { return welcomeCheck(controller, outDir: outDir) }
         if let minutes = ProcessInfo.processInfo.environment["AGTERM_LOAD_CHECK"].flatMap(Int.init) { return loadCheck(controller, minutes: minutes) }

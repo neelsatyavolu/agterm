@@ -68,14 +68,12 @@ final class MacHost: ExecHost, CustomStringConvertible {
         return info
     }
 
-    /// Authenticated, ready for `exec`. A PC isn't on Bonjour: its name, then its addresses.
+    /// Authenticated, ready for `exec`. A PC isn't on Bonjour: its name and its addresses.
     func connect() throws -> WireConnection {
         var endpoints = MacLink.endpoints(name: pairing.name, host: pairing.host, port: pairing.port)
-        if pairing.isWindows {
-            endpoints.removeFirst()
-            endpoints += (pairing.addresses ?? []).compactMap { address in
-                NWEndpoint.Port(rawValue: pairing.port).map { NWEndpoint.hostPort(host: NWEndpoint.Host(address), port: $0) }
-            }
+        if pairing.isWindows { endpoints.removeFirst() }
+        endpoints += (pairing.addresses ?? []).compactMap { address in
+            NWEndpoint.Port(rawValue: pairing.port).map { NWEndpoint.hostPort(host: NWEndpoint.Host(address), port: $0) }
         }
         let connection = WireConnection(fd: try MacLink.connect(endpoints, secret: pairing.secret, timeout: Self.timeout))
         do {

@@ -57,6 +57,7 @@ STRIPE_PRICE_ANNUAL = "price_1U2xkVBPM9ZAoURpRcR1HJfP"
 # Secrets — set with `wrangler secret put <NAME>`, never committed:
 #   GITHUB_CLIENT_ID     GITHUB_CLIENT_SECRET   (user OAuth sign-in)
 #   GOOGLE_CLIENT_ID     GOOGLE_CLIENT_SECRET
+#   XANOM_CLIENT_ID      XANOM_CLIENT_SECRET    (Xanom Accounts sign-in)
 #   GITHUB_APP_ID        GITHUB_APP_PRIVATE_KEY  (org App for leaderboard PRs)
 #   GITHUB_APP_SLUG      (optional as var; app slug for install URL)
 #   STRIPE_SECRET_KEY    (sk_live_… / sk_test_…)
