@@ -109,10 +109,28 @@ extension SelfTest {
         await cpu("showing the PC, quiet")
         controller.previousTab()
         guard await wait("switching tabs", until: { computer.selectedID != opened && computer.session?.tabID == computer.selectedID }) else { return false }
-        computer.close(opened)
+        report("a program there can't read this Mac's clipboard", computer.session?.view.clipboardRead(source: computer.session!.view) == nil)
+        computer.loseSessionForTest()
+        await pause(0.3)
+        computer.select(at: computer.rows.firstIndex { $0.id == computer.selectedID } ?? 0)
+        guard await wait("clicking a blank tab brings it back", until: { computer.session != nil && !screen().isEmpty }) else { return false }
+        let agents = controller.openAgentTab(cwd: NSHomeDirectory(), command: nil, forward: false)
+        report("an agent's new tab here leaves the PC on screen", controller.viewed === computer && agents != nil)
+
+        computer.select(at: computer.rows.firstIndex { $0.id == opened } ?? 0)
+        guard await wait("back in the new tab", until: { computer.session?.tabID == opened }) else { return false }
+        await pause(2)
+        computer.session?.view.send(txt: screen().contains("PS ") ? "ping -n 60 127.0.0.1\r" : "sleep 60\r")
+        await pause(3)
+        var asked = false
+        computer.close(opened) { asked = true }
+        guard await wait("a tab with a program running asks first", until: { asked }) else { return false }
+        await pause(0.7)
+        report("and stays open", computer.rows.count == before + 1)
+        computer.close(opened, force: true)
         guard await wait("closing it there", until: { computer.rows.count == before }) else { return false }
         controller.leaveComputer()
-        report("this Mac's tabs are as they were", controller.sessions.map(\.tabID) == mine && controller.focusedSession?.tabID == here)
+        report("this Mac's tabs are as they were", controller.sessions.map(\.tabID) == mine + [agents!.tabID] && controller.focusedSession?.tabID == here)
         report("its terminal is back", controller.focusedSession.map { !$0.view.isHidden && window.firstResponder === $0.view } == true)
         await pause(0.5)
         snapshot(window, "\(outDir)/pc-back.png")

@@ -176,6 +176,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         name = row.title
         super.init()
         setUpView()
+        view.isRemoteView = true
         view.attach(link)
     }
 

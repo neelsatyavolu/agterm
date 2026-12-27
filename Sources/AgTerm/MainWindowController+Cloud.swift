@@ -31,7 +31,7 @@ final class CloudState {
 extension MainWindowController {
     /// The cloud button beside +: up while any tab is here, down once they're all in the cloud.
     func updateCloudButton() {
-        guard CloudAccount.isEnabled else { return setCloudButton(.hidden) }
+        guard CloudAccount.isEnabled, viewed == nil else { return setCloudButton(.hidden) }
         if cloudState.busy { return setCloudButton(.busy) }
         let here = sessions.contains { !$0.isCloud && !$0.signals.exited }
         let there = sessions.contains { $0.isCloud && !$0.signals.exited }

@@ -123,6 +123,7 @@ extension MainWindowController {
         let text: String? = if let problem = viewed.problem { "\(viewed.name) can't show its tabs right now: \(problem)" }
             else if !viewed.connected { "Connecting to \(viewed.name)…" }
             else if viewed.rows.isEmpty { "No tabs are open on \(viewed.name). Press ⌘T to open one." }
+            else if viewed.session == nil { "Opening the tab…" }
             else { nil }
         // A break in the connection leaves the last screen up; the sidebar says so.
         guard let text, viewed.session == nil || viewed.session?.signals.exited == true else { return computerNotice.removeFromSuperview() }
@@ -192,17 +193,25 @@ extension MainWindowController {
 
     @objc func runMenuAction(_ sender: NSMenuItem) { (sender.representedObject as? MenuAction)?.run() }
 
-    /// Closing a PC's tab ends it there, so an agent's tab asks first.
+    /// Closing a PC's tab ends it there, so it asks first when something is running.
     func confirmClose(_ computer: ViewedComputer, _ id: String?) {
         guard let row = computer.rows.first(where: { $0.id == id }), let window, window.attachedSheet == nil else { return }
-        guard let agent = row.agent else { return computer.close(row.id) }
+        computer.close(row.id) { [weak self, weak computer] in
+            guard let self, let computer, self.viewed === computer else { return }
+            self.askToEnd(row, on: computer, in: window)
+        }
+    }
+
+    private func askToEnd(_ row: ComputerTabs.Row, on computer: ViewedComputer, in window: NSWindow) {
+        guard window.attachedSheet == nil else { return }
+        let what = row.agent.map { AgentKind.named($0)?.title ?? $0 } ?? "A program"
         let alert = NSAlert()
         alert.messageText = "Close this tab on \(computer.name)?"
-        alert.informativeText = "\(AgentKind.named(agent)?.title ?? agent) is still running in \(row.folder). Closing the tab ends it."
+        alert.informativeText = "\(what) is still running in \(row.folder). Closing the tab ends it."
         alert.addButton(withTitle: "Close")
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { response in
-            if response == .alertFirstButtonReturn { computer.close(row.id) }
+            if response == .alertFirstButtonReturn { computer.close(row.id, force: true) }
         }
     }
 

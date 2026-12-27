@@ -34,10 +34,20 @@ pub fn serve(hub: &Hub, method: &str, p: &Params) -> Option<Result<Value, String
     Some(match method {
         "window.tabs" => Ok(changed(hub, p.get("after").and_then(Value::as_str))),
         "window.new" => asked(Ok(UiRequest::New { like: text("like"), profile: text("profile"), command: text("command") })),
-        "window.close" => asked(tab().map(|tab_id| UiRequest::Close { tab_id })),
+        "window.close" => tab().and_then(|tab_id| close(hub, tab_id, p.get("force") == Some(&json!(true)))),
         "window.seen" => asked(tab().map(|tab_id| UiRequest::Seen { tab_id })),
         _ => return None,
     })
+}
+
+/// Closes a tab, or says a program is running in it, so the Mac asks you first. As when you close it
+/// here, programs in WSL are only known when they're agents.
+fn close(hub: &Hub, tab_id: String, force: bool) -> Result<Value, String> {
+    let running = hub.tab(&tab_id).is_some_and(|t| t.agent.is_some() || t.pids.first().is_some_and(|shell| crate::procs::has_children(*shell)));
+    if running && !force {
+        return Ok(json!({ "tab_id": tab_id, "running": true }));
+    }
+    hub.ask_ui(UiRequest::Close { tab_id }).map(|id| json!({ "tab_id": id }))
 }
 
 /// The tabs, once they differ from the ones stamped `after`; or as they are after a while.
@@ -272,6 +282,18 @@ mod tests {
                 _ => panic!("no size came"),
             }
         }
+    }
+
+    #[test]
+    fn a_tab_with_a_program_running_stays_until_forced() {
+        let hub = Hub::default();
+        let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        hub.update(vec![TabInfo { tab_id: "a".into(), pids: vec![std::process::id()], ..Default::default() }], Default::default());
+        let p = json!({"tab_id": "a"});
+        let answer = serve(&hub, "window.close", p.as_object().unwrap()).unwrap().unwrap();
+        assert_eq!(answer, json!({"tab_id": "a", "running": true}));
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     #[test]

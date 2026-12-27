@@ -48,7 +48,6 @@ final class ViewedComputer {
     private func update(_ result: Result<ComputerTabs.List, Error>) {
         switch result {
         case .success(let list):
-            let back = !connected
             connected = true
             problem = nil
             let index = rows.firstIndex { $0.id == selectedID } ?? 0
@@ -58,7 +57,7 @@ final class ViewedComputer {
                 show(awaited)
             } else if !rows.contains(where: { $0.id == selectedID }) {
                 show(rows.isEmpty ? nil : rows[min(index, rows.count - 1)].id)
-            } else if back, session?.signals.exited != false, let selectedID {
+            } else if needsSession, let selectedID {
                 show(selectedID)
             }
             markSeen()
@@ -69,11 +68,23 @@ final class ViewedComputer {
         onChange?()
     }
 
+    /// The tab you're in has no live terminal and none is on its way: connecting to it failed, or
+    /// its link gave up. Tried again when the list next answers (25 s at most) or you click it.
+    private var needsSession: Bool { attaching == nil && session?.signals.exited != false }
+
+    #if DEBUG
+    func loseSessionForTest() {
+        session?.detach()
+        session = nil
+        onShow?()
+    }
+    #endif
+
     // MARK: What you do
 
     func select(at index: Int) {
         guard rows.indices.contains(index) else { return }
-        if rows[index].id != selectedID { show(rows[index].id) }
+        if rows[index].id != selectedID || needsSession { show(rows[index].id) }
         markSeen()
         onChange?()
     }
@@ -93,7 +104,8 @@ final class ViewedComputer {
         link.call("window.new", params) { [weak self] result in
             guard let self else { return }
             switch result {
-            case .success(let id):
+            case .success(let answer):
+                let id = answer.tab_id
                 if self.rows.contains(where: { $0.id == id }) { self.show(id) } else { self.awaited = id }
             case .failure(let error): self.problem = MacHost.explain(error)
             }
@@ -101,8 +113,11 @@ final class ViewedComputer {
         }
     }
 
-    func close(_ id: String) {
-        link.call("window.close", ["tab_id": id])
+    /// Closes a tab there. If something is running in it, it stays and `busy` is called, unless `force`.
+    func close(_ id: String, force: Bool = false, busy: @escaping () -> Void = {}) {
+        link.call("window.close", ["tab_id": id, "force": force]) { result in
+            if case .success(let answer) = result, answer.running == true { busy() }
+        }
     }
 
     /// The PC marks a tab you're looking at here as read, as if you were at it.

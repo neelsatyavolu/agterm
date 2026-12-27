@@ -530,6 +530,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
     /// A tab an agent opened (open_tab). You stay on the tab you're in unless it asked to bring this one forward.
     func openAgentTab(cwd: String, command: String?, forward: Bool) -> TerminalSession? {
         guard !sessions.isEmpty else { return nil }
+        if viewed != nil {
+            // Behind the PC's tabs, so only which tab you come back to is at stake.
+            let kept = groups.indices.contains(selected) ? groups[selected] : nil
+            let session = addTab(cwd: cwd, restoring: nil, command: command)
+            if !forward, let index = groups.firstIndex(where: { $0 === kept }) { selected = index }
+            return session
+        }
         let current = focusedSession?.tabID
         let session = addTab(cwd: cwd, restoring: nil, command: command)
         if !forward, let current { focus(current) }

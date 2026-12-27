@@ -15,7 +15,7 @@ Frames are `SessionWire`'s (`windows-worker/src/wire.rs`), after the usual `auth
 | `resize` (14) | From the Mac: this window's size. From the PC: another window gave the tab its size |
 
 Methods (`windows/src/mac_view.rs`; the worker refuses any other): `window.tabs {after?, start?}`,
-`window.new {like?, profile?, command?}`, `window.close {tab_id}`, `window.seen {tab_id}`.
+`window.new {like?, profile?, command?}`, `window.close {tab_id, force?}` (without `force`, a tab with a program running answers `running: true` and stays), `window.seen {tab_id}`.
 `start: true` opens agterm on the PC if it's closed; only switching to the PC and opening a tab send it.
 
 ## What it costs
@@ -26,6 +26,10 @@ Methods (`windows/src/mac_view.rs`; the worker refuses any other): `window.tabs 
 ## Size
 A tab has one size. It takes that of the window typed in last; the others draw it as it is. When the Mac
 lets go, the tab gets the PC window's size back.
+
+## Terminal answers and the clipboard
+The PC answers what programs ask their terminal, so the Mac's view drops its own answers. A program there
+can copy to the Mac's clipboard (OSC 52), as over ssh, but not read it.
 
 ## Not here
 The Changes panel, Chat, splits, renaming and moving tabs, and the timeline are off for a PC's tabs: they

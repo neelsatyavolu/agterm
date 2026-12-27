@@ -104,16 +104,21 @@ final class PcLink: SessionEndpoint {
 
     // MARK: One tab
 
+    struct Answer: Decodable {
+        var tab_id: String
+        /// `window.close` left the tab open: something is running in it.
+        var running: Bool?
+    }
+
     /// Asks the PC to do something with its tabs; the answer comes on the main queue.
-    func call(_ method: String, _ params: [String: Any], done: ((Result<String, Error>) -> Void)? = nil) {
-        struct Tab: Decodable { var tab_id: String }
+    func call(_ method: String, _ params: [String: Any], done: ((Result<Answer, Error>) -> Void)? = nil) {
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result<String, Error> {
+            let result = Result<Answer, Error> {
                 let connection = try self.greeted()
                 defer { connection.close() }
                 try connection.send(.call(ComputerTabs.call(id: 1, method, params)))
                 while true {
-                    if case .reply(let data) = try connection.receive(timeout: 20) { return try ComputerTabs.result(data, as: Tab.self).tab_id }
+                    if case .reply(let data) = try connection.receive(timeout: 20) { return try ComputerTabs.result(data, as: Answer.self) }
                 }
             }
             DispatchQueue.main.async { done?(result) }
