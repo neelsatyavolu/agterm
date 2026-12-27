@@ -110,6 +110,16 @@ extension SelfTest {
         controller.previousTab()
         guard await wait("switching tabs", until: { computer.selectedID != opened && computer.session?.tabID == computer.selectedID }) else { return false }
         report("a program there can't read this Mac's clipboard", computer.session?.view.clipboardRead(source: computer.session!.view) == nil)
+        var switches: [Int] = []
+        for _ in 0..<12 {
+            let start = Date()
+            controller.nextTab()
+            while computer.session?.tabID != computer.selectedID || screen().isEmpty, Date().timeIntervalSince(start) < 6 { await pause(0.002) }
+            switches.append(Int(Date().timeIntervalSince(start) * 1000))
+        }
+        report("switching back and forth in \(switches) ms", switches.max()! < 2000)
+        if computer.selectedID == opened { controller.previousTab() }
+        await pause(0.5)
         computer.loseSessionForTest()
         await pause(0.3)
         computer.select(at: computer.rows.firstIndex { $0.id == computer.selectedID } ?? 0)
