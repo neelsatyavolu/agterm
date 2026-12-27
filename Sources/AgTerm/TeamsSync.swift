@@ -78,7 +78,7 @@ final class TeamsSync {
     private nonisolated static func collectBuckets(claims: [TeamsClaims.Agent: [String: Date]], spans: [LoginSpan], memory: Memory)
         -> (buckets: [HourlyBucket], accounts: [AccountBucket], memory: Memory) {
         let cutoff = Date().addingTimeInterval(-windowDays * 86400)
-        let claudeSessions = Set((claims[.claude] ?? [:]).keys)
+        let claude = claims[.claude] ?? [:]
         // Costs are set per event when a line is first read, as agmux does.
         let prices = PriceList.current()
         var next = Memory(claudeFiles: memory.claudeFiles, codexStarted: memory.codexStarted, codexOwners: memory.codexOwners,
@@ -112,7 +112,7 @@ final class TeamsSync {
 
         let home = URL(fileURLWithPath: NSHomeDirectory())
         // Claude: ~/.claude/projects/<encoded cwd>/<session id>.jsonl, only for sessions seen in agterm.
-        let unfound = claudeSessions.filter { next.claudeFiles[$0] == nil }
+        let unfound = claude.keys.filter { next.claudeFiles[$0] == nil }
         if !unfound.isEmpty {
             let projects = home.appendingPathComponent(".claude/projects")
             for dir in (try? FileManager.default.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil)) ?? [] {
@@ -123,7 +123,8 @@ final class TeamsSync {
             }
         }
         // Sorted, so an unchanged hour's costs add up in the same order, to the same last digit, every time.
-        for id in claudeSessions.sorted() {
+        for (id, since) in claude.sorted(by: { $0.key < $1.key }) {
+            let first = events.count
             for file in next.claudeFiles[id] ?? [] {
                 let dir = file.deletingLastPathComponent().lastPathComponent
                 use(file) { ClaudeTranscript.Parser(sessionID: id, fallbackDir: dir, prices: prices) }
@@ -132,6 +133,7 @@ final class TeamsSync {
                     use(child) { ClaudeTranscript.Parser(sessionID: id, fallbackDir: dir + "/" + id + "/subagents", prices: prices) }
                 }
             }
+            events.replaceSubrange(first..., with: events[first...].filter { $0.at >= since })
         }
         // Codex: rollouts whose header says they were started in agterm. A header never changes.
         let codexHome = ProcessInfo.processInfo.environment["CODEX_HOME"].map(URL.init(fileURLWithPath:))

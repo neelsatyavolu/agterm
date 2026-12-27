@@ -477,7 +477,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         let claudeID = agentName == "claude" ? info.claudeSessionID : nil
         if let claudeID {
             claudeSessionID = claudeID
-            TeamsClaims.shared.record(.claude, claudeID)
+            TeamsClaims.shared.record(.claude, claudeID, since: agentRunningSince ?? Date())
             recordLogin(.claude, pid: fg, sessionID: claudeID)
         } else if agentName == "codex", !isCloud {
             recordCodexLogin(pid: fg)

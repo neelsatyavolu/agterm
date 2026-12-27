@@ -17,9 +17,9 @@ final class TeamsClaims {
         claims = saved
     }
 
-    /// `since`: when the agent started in the tab. Grok and Antigravity usage from before it isn't
-    /// reported: it's from a resumed conversation that started elsewhere.
-    func record(_ agent: Agent, _ sessionID: String, since: Date = Date()) {
+    /// `since`: when the agent started in the tab. Usage from before it isn't reported: it's from a
+    /// resumed conversation that started elsewhere.
+    func record(_ agent: Agent, _ sessionID: String, since: Date) {
         guard claims[agent.rawValue]?[sessionID] == nil else { return }
         claims[agent.rawValue, default: [:]][sessionID] = since
         save()
