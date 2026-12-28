@@ -1,6 +1,6 @@
 # agterm
 
-A small macOS terminal for running AI coding agents. It works like Terminal.app, but each tab shows what the agent in it is doing.
+A small macOS terminal for running AI coding agents. It works like Terminal.app, but each tab shows what the agent in it is doing. This page covers the Mac app; there is also [agterm for Windows](windows/README.md).
 
 Each tab has two lines:
 
