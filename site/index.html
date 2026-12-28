@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>agterm · A terminal for coding agents on Mac and Windows</title>
-  <meta name="description" content="Run Claude Code, Codex, Pi and other agents in one terminal. See which tab needs you, review diffs, and follow your agents from your iPhone. Free and open source.">
+  <meta name="description" content="Run Claude Code, Codex, Pi and other agents in one terminal. See which tab needs you, review diffs and open pull requests, send builds to your other computers, and share usage with your team.">
   <meta name="theme-color" content="#0E0E0D" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#F7F5EF" media="(prefers-color-scheme: light)">
   <link rel="canonical" href="https://agterm.dev/">
@@ -33,6 +33,7 @@
         <a href="#tabs">Features</a>
         <a href="#agents">Agents</a>
         <a href="#remote">Remote</a>
+        <a href="#teams">Teams</a>
         <a href="/changelog">Changelog</a>
         <a class="mobile-install" href="#install">Install</a>
       </nav>
@@ -65,7 +66,7 @@
           Download for Windows
         </a>
       </div>
-      <div class="release"><span>Free and open source</span><span aria-hidden="true">·</span><a href="/changelog#v1.8.1">What’s new in 1.8.1 ↗</a></div>
+      <div class="release"><span>Free, open source app</span><span aria-hidden="true">·</span><a href="/changelog#v1.8.1">What’s new in 1.8.1 ↗</a></div>
     </div>
 
     <section class="preview" aria-label="Explore agterm">
@@ -110,15 +111,65 @@
         </div>
         <div class="rows">
           <article id="chat"><h3>Switch views mid-task</h3><p>Read messages and tool calls in Chat, then switch back to the terminal to use the CLI directly. Both views share the same session.</p></article>
-          <article id="review"><h3>Review one agent’s diff</h3><p>See the files that changed since the agent started. Use a separate Git worktree for each task to keep changes apart.</p></article>
-          <article id="together"><h3>Pick up on another machine</h3><p>Open a paired Windows PC’s live tabs on your Mac. Watching leaves the PC’s terminal size alone. Start typing to give your window control.</p></article>
+          <article><h3>Quit without losing work</h3><p>Shells run outside the app, so agents keep going while agterm quits or updates. Your tabs reconnect the next time you open it.</p></article>
+          <article id="usage"><h3>See what each task costs</h3><p>Tabs show an agent’s model, tokens and estimated cost. The Usage window adds up Claude Code and Codex by day, model and project.</p></article>
+        </div>
+      </section>
+
+      <section class="section" id="together">
+        <div class="split">
+          <div>
+            <h2>Let your agents talk to each other.</h2>
+            <p class="lead">agterm gives supported agents a set of tools for working alongside the others. They can ask what another tab is doing before they change the same code.</p>
+            <a class="more" href="https://github.com/neelsatyavolu/agterm/blob/main/docs/agterm-mcp.md">See all the tools ↗</a>
+          </div>
+          <figure class="well">
+            <pre tabindex="0" aria-label="Example of Claude Code asking a Codex tab a question"><b>&gt; rename the session cookie to sid</b>
+
+<i>●</i> agterm · list_sessions
+  codex  api   env-rename  working
+  pi     docs  main        idle
+
+<i>●</i> agterm · ask_session  codex
+  Does anything in api read the old
+  cookie name?
+
+  <b>Yes. workers/auth.ts checks it on
+  every request. Change both together.</b>
+
+<i>●</i> agterm · broadcast  claim
+  Renaming the session cookie in web
+  and api/workers/auth.ts</pre>
+            <figcaption>Example: Claude Code checks with a Codex tab first.</figcaption>
+          </figure>
+        </div>
+        <div class="rows">
+          <article id="how"><h3>Shared project memory</h3><p>Agents working in the same repo can save decisions and leave handoffs. The next one starts with those notes, even if it’s a different CLI.</p></article>
+          <article><h3>Second opinions</h3><p>An agent can ask another CLI on your computer to check its plan or review its diff before it tells you the work is done.</p></article>
+          <article><h3>Tabs they can open</h3><p>Agents can start a dev server or another agent in a tab you can see. They can read any tab, but only type in ones they opened.</p></article>
+        </div>
+      </section>
+
+      <section class="section" id="review">
+        <div class="split">
+          <div>
+            <h2>Go from diff to pull request.</h2>
+            <p class="lead">Read what one agent changed since it started, or everything on the branch. agterm drafts the commit message for you to edit, then commits, pushes and opens the pull request.</p>
+            <p class="note">Opening pull requests needs the GitHub CLI.</p>
+          </div>
+          <figure class="sheet"><img src="/img/commit-1012.webp" loading="lazy" width="1012" height="526" alt="Commit sheet with a drafted message and buttons to commit, push or open a pull request"></figure>
+        </div>
+        <div class="rows">
+          <article><h3>One worktree per task</h3><p>Start an agent on a new branch in its own folder, with your <code>.env</code> files copied in. Its changes stay apart from everyone else’s.</p></article>
+          <article><h3>Hand off to another agent</h3><p>Continue a conversation in a different CLI. agterm saves what’s been said so far and opens a new tab that picks up from there.</p></article>
+          <article id="prompt"><h3>Describe a command</h3><p>Press <kbd>⌘K</kbd> on Mac or <kbd>Ctrl+Shift+K</kbd> on Windows and say what you need. The command appears at your prompt to check before it runs.</p></article>
         </div>
       </section>
 
       <section class="section" id="agents">
         <div class="split">
           <h2>Use the agents you already have.</h2>
-          <p class="lead">Start your usual CLI with the logins and settings you already use. On Mac, you can also run local models with the included agl agent.</p>
+          <p class="lead">Start your usual CLI with the logins and settings you already use. agterm doesn’t change your agents’ config files.</p>
         </div>
         <ul class="agents" aria-label="Supported agents">
           <li><img src="/assets/icons/claude-code.svg" alt="">Claude Code</li>
@@ -130,10 +181,34 @@
           <li><img src="/assets/icons/cursor.svg" alt="">Cursor</li>
         </ul>
         <p class="other">Also supports Antigravity, Kimi Code, Aider, Amp, Qwen Code, Crush, GitHub Copilot CLI, Factory Droid, Kilo Code, Cline, Goose, Auggie, Qodo, Kiro CLI and Continue.</p>
+        <div class="rows two">
+          <article id="accounts"><h3>Switch accounts at a limit <span class="tag">Mac</span></h3><p>Add more Claude Code, Codex or Grok logins in Settings. When one runs out, agterm resumes the same conversation on a login that still has room.</p></article>
+          <article><h3>Run local models <span class="tag">Mac</span></h3><p>agterm includes agl, a coding agent for models on your own machine. It works with Ollama, LM Studio or models it downloads itself.</p></article>
+        </div>
+      </section>
+
+      <section class="section" id="computers">
+        <div class="split">
+          <div>
+            <h2>Use your other computers too.</h2>
+            <p class="lead">Agents can send a build or test run to another Mac or Windows PC and keep working on this one. The output comes back as it runs.</p>
+          </div>
+          <figure class="well">
+            <pre tabindex="0" aria-label="Example of running tests on another Mac"><b>$ agterm-remote run -- "npm test"</b>
+agterm-remote: copying web to Studio Mac…
+agterm-remote: running on Studio Mac
+
+ <i>✓</i> redirect after sign-in (12 ms)
+ <i>✓</i> keeps ?to= for other pages (3 ms)
+
+ Tests  14 passed (14)</pre>
+            <figcaption>Example: tests running on a second Mac.</figcaption>
+          </figure>
+        </div>
         <div class="rows">
-          <article id="how"><h3>Shared project memory</h3><p>Agents with agterm’s MCP tools can search earlier decisions, leave handoffs and ask another tab for help. <a href="https://github.com/neelsatyavolu/agterm/blob/main/docs/agterm-mcp.md">See the tools ↗</a></p></article>
-          <article id="accounts"><h3>Account switching</h3><p>On Mac, add Claude Code, Codex or Grok logins in Settings. When one reaches its limit, agterm can resume the conversation on another.</p></article>
-          <article id="prompt"><h3>Command help</h3><p>Press <kbd>⌘K</kbd> on Mac and describe the command you need. Your agent drafts it at the prompt so you can check it before running it.</p></article>
+          <article><h3>Connect with one click</h3><p>Sign in on both computers, choose the other one and click Allow on it. You can also pair with a code and no account.</p></article>
+          <article><h3>Open their tabs <span class="tag">Mac</span></h3><p>Show the live tabs of a paired Mac or PC in your window. Read along, or start typing to take over.</p></article>
+          <article><h3>Ask an agent over there</h3><p>With both computers signed in, agents can see each other’s tabs, ask questions and leave messages.</p></article>
         </div>
       </section>
 
@@ -147,11 +222,53 @@
         <img src="/img/remote-tabs.webp" loading="lazy" width="660" height="1435" alt="agterm Remote on iPhone with a pending checkout approval, a working tab and a completed task">
       </section>
 
+      <section class="section" id="teams">
+        <div class="split">
+          <div>
+            <h2>See how your team uses agents.</h2>
+            <p class="lead">agterm Teams shows tokens, estimated cost and active time across everyone’s Claude Code, Codex, Grok and Antigravity sessions in agterm.</p>
+            <a class="more" href="https://teams.agterm.dev">Open agterm Teams ↗</a>
+          </div>
+          <dl class="facts">
+            <div><dt>Price</dt><dd>The first three members are free. After that it’s $12 per seat a month, or $120 a year.</dd></div>
+            <div><dt>Shared</dt><dd>Usage totals, models, project folder names and counts of tool calls and lines changed.</dd></div>
+            <div><dt>Not shared</dt><dd>Usage reports never include prompts, replies, code, diffs or file paths.</dd></div>
+          </dl>
+        </div>
+        <figure class="wide">
+          <a href="/img/teams-2360.webp" aria-label="Enlarge agterm Teams preview"><img src="/img/teams-1180.webp" srcset="/img/teams-620.webp 620w, /img/teams-1180.webp 1180w, /img/teams-2360.webp 2360w" sizes="(max-width: 1168px) 94vw, 1120px" loading="lazy" width="2360" height="1696" alt="agterm Teams overview with tokens, estimated cost, active hours, sessions and a daily trend for a demo team"></a>
+          <figcaption>Team overview with demo data.</figcaption>
+        </figure>
+        <div class="rows">
+          <article><h3>Set a monthly budget</h3><p>See where spending will land by the end of the month and get an alert before the team goes over.</p></article>
+          <article><h3>Share logins <span class="tag">Mac</span></h3><p>Add Codex or Grok logins for the team. When someone’s own run out, agterm borrows one nobody is using and returns it afterward.</p></article>
+          <article><h3>Ask a teammate’s agent</h3><p>If you both turn it on, your agents can see each other’s tabs, ask about the work and post to one board for the repo.</p></article>
+        </div>
+      </section>
+
+      <section class="section" id="more">
+        <h2>Everything else</h2>
+        <dl class="more-list">
+          <div><dt>Command palette</dt><dd>Find any command or open tab by typing a few letters.</dd></div>
+          <div><dt>Split panes</dt><dd>Put tabs side by side or stacked, and drag to resize.</dd></div>
+          <div><dt>Tab sidebar</dt><dd>Move tabs to the left to see each agent’s model and cost.</dd></div>
+          <div><dt>Reopen closed tabs</dt><dd>Bring back the last tab you closed.</dd></div>
+          <div><dt>Notifications</dt><dd>Hear when an agent finishes or needs an answer.</dd></div>
+          <div><dt>Unread tabs</dt><dd>Mark a finished tab to come back to it later.</dd></div>
+          <div><dt>Keep awake</dt><dd>Stop your computer sleeping while agents work.</dd></div>
+          <div><dt>Permission settings</dt><dd>Choose which agents start without asking for permission. Off by default.</dd></div>
+          <div><dt>Folder suggestions</dt><dd>Pick from matching folders as you type <code>cd</code>.</dd></div>
+          <div><dt>Conversation search <span class="tag">Mac</span></dt><dd>Find an old session by what was said in it, then resume it.</dd></div>
+          <div><dt>Session timeline <span class="tag">Mac</span></dt><dd>List every prompt you sent in a tab and jump back to one.</dd></div>
+          <div><dt>Browser for agents <span class="tag">Mac</span></dt><dd>With Perch installed, agents can use sites you’re signed in to.</dd></div>
+        </dl>
+      </section>
+
       <section id="install" class="section">
         <div class="split">
           <div>
             <h2>Install agterm.</h2>
-            <p class="lead">Free and open source under the MIT license. Your agents’ own plans and model costs still apply.</p>
+            <p class="lead">The app is free and open source under the MIT license. Your agents’ own plans and model costs still apply.</p>
             <a class="more" href="https://github.com/neelsatyavolu/agterm/releases">All releases ↗</a>
           </div>
           <div class="platforms">
@@ -173,6 +290,7 @@
         <div class="faq">
           <details><summary>What happens if I quit or update?</summary><p>Shells run in a separate helper. Quit normally and your tabs keep running. Closing a tab or choosing to end sessions stops them.</p></details>
           <details><summary>What do I need for agent tools?</summary><p>Install Node.js 22 or later. Interactive Claude Code, Codex, Pi, OpenCode, Kilo Code, Amp and Cursor Agent can use agterm’s tools. Other CLIs still run as terminal programs.</p></details>
+          <details><summary>Do I need an account?</summary><p>No. Tabs, Chat, changes and agent tools all work without one. Sign in with Xanom, GitHub or Google to connect your computers with a click or join a team.</p></details>
           <details><summary>Why does macOS ask for Full Disk Access?</summary><p>Commands and agents inherit the terminal’s file access. Without it, macOS may block access to folders such as Desktop, Documents and Downloads.</p></details>
           <details><summary>How do updates work?</summary><p>The Mac app is signed and notarized and updates through Sparkle. The Windows app checks a signed update feed. You can also download a release directly from GitHub.</p></details>
           <details><summary>Can I build it from source?</summary><p>Yes. The <a href="https://github.com/neelsatyavolu/agterm#readme">project README</a> covers the Mac build, and the <a href="https://github.com/neelsatyavolu/agterm/tree/main/windows">Windows guide</a> covers the PC build.</p></details>

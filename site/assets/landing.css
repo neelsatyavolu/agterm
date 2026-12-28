@@ -97,6 +97,22 @@ code, kbd { font-family: var(--mono); font-size: .9em; }
 .agents img { filter: grayscale(1) invert(.93); }
 [data-theme=light] .agents img { filter: grayscale(1); }
 .other { font-size: 15px; }
+.rows.two { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 64px; }
+.tag { display: inline-block; margin-left: 4px; padding: 0 6px; border: 1px solid var(--line); border-radius: 4px; color: var(--mute); font: 400 12px/20px var(--mono); vertical-align: 1px; }
+.note { margin-top: 16px; color: var(--mute); font-size: 15px; }
+.well, .sheet, .wide { width: 100%; text-align: left; }
+.well pre { margin: 0; padding: 20px 24px; overflow-x: auto; background: #141413; color: #b3b2ac; border-radius: 6px; font: 400 13px/1.65 var(--mono); }
+.well b { color: #f2f0ea; font-weight: 400; }
+.well i { color: #4fbf85; font-style: normal; }
+.well figcaption, .wide figcaption { padding-top: 12px; }
+.wide { margin-top: 48px; }
+.facts div { display: grid; grid-template-columns: 112px 1fr; gap: 12px; padding: 16px 0; }
+.facts div:first-child { padding-top: 0; }
+.facts div + div { border-top: 1px solid var(--line); }
+.more-list { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 0 40px; margin-top: 32px; }
+.more-list div { border-top: 1px solid var(--line); padding: 16px 0 24px; }
+.more-list dt { font: 500 16px/24px Geist, system-ui, sans-serif; }
+.more-list dd { margin-top: 4px; font-size: 15px; }
 .remote { align-items: center; }
 .remote img { width: min(272px, 100%); justify-self: center; border: 1px solid var(--line); border-radius: 6px; }
 .platforms article + article { margin-top: 24px; padding-top: 24px; }
@@ -123,7 +139,8 @@ footer .brand { margin-right: auto; color: var(--ink); }
   nav { gap: 16px; }
   .tools { gap: 8px; }
   h1 { font-size: 60px; }
-  .split, .remote { gap: 32px; }
+  .split, .remote, .rows.two { gap: 32px; }
+  .well pre { padding: 16px; font-size: 12px; }
   .states div { grid-template-columns: 112px 1fr; }
   .intro { padding-top: 64px; }
 }
@@ -141,7 +158,9 @@ footer .brand { margin-right: auto; color: var(--ink); }
   h1 { font-size: 52px; }
   h2 { font-size: 40px; }
   .intro p, .lead { font-size: 17px; }
-  .split, .rows, .remote { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .split, .rows, .rows.two, .remote { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .more-list { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 0 24px; }
+  .wide { margin-top: 32px; }
   .rows, .agents { margin-top: 32px; }
   .section, footer { margin-top: 64px; }
   .section { padding-top: 32px; }
@@ -155,10 +174,12 @@ footer .brand { margin-right: auto; color: var(--ink); }
   footer .brand { width: 100%; }
 }
 @media (max-width: 520px) {
+  .more-list { grid-template-columns: minmax(0, 1fr); }
+  .more-list div { padding-bottom: 16px; }
   h1 { font-size: 46px; }
   .downloads { flex-direction: column; gap: 8px; }
   .download { width: min(100%, 300px); }
-  .release { flex-wrap: wrap; font-size: 11px; gap: 4px; }
+  .release { flex-wrap: wrap; gap: 4px; }
   .switch button { font-size: 13px; gap: 4px; padding-inline: 8px; }
   .switch svg { width: 16px; }
 }

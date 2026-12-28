@@ -5,7 +5,8 @@ import AppKit
 extension SelfTest {
     /// The website's feature shots, taken after the showcase (`scripts/site-shots.sh`): the tabs on
     /// the left (`showcase-side.png`), the Chat view on the first tab (`showcase-chat.png`, and
-    /// `showcase-chat-paper.png`) and the changes panel beside its terminal (`showcase-changes.png`).
+    /// `showcase-chat-paper.png`), the changes panel beside its terminal (`showcase-changes.png`) and
+    /// the commit sheet with a message (`showcase-commit.png`).
     static func siteShots(_ controller: MainWindowController, outDir: String, done: @escaping () -> Void) {
         guard let window = controller.window else { return done() }
         let theme = Preferences.shared.appearance.themeID
@@ -29,10 +30,33 @@ extension SelfTest {
                         snapshot(window, "\(outDir)/showcase-changes.png")
                         controller.toggleChanges()
                         if !wasLeft { controller.toggleTabsOnLeft() }
-                        done()
+                        commitShot(controller, repo: web.cwd, outDir: outDir, done: done)
                     }
                 }
             }
+        }
+    }
+}
+
+extension SelfTest {
+    private static func commitShot(_ controller: MainWindowController, repo: String, outDir: String, done: @escaping () -> Void) {
+        guard let window = controller.window, case let .success(context) = GitActions.context(cwd: repo) else { return done() }
+        let theme = Preferences.shared.appearance.themeID
+        Preferences.shared.update { $0.themeID = "ink" }
+        window.appearance = Theme.appearance
+        CommitSheet.draftsMessages = false
+        let sheet = CommitSheet(context: context)
+        sheet.begin(for: window)
+        (sheet.window?.firstResponder as? NSTextView)?.insertText("""
+            fix: stop the login page sending people back to itself
+
+            afterSignIn trusted ?to= even when it pointed at /login. Those requests now go to the home page.
+            """, replacementRange: NSRange(location: 0, length: 0))
+        after(0.8) {
+            if let panel = sheet.window { snapshot(panel, "\(outDir)/showcase-commit.png") }
+            sheet.close()
+            Preferences.shared.update { $0.themeID = theme }
+            done()
         }
     }
 }
