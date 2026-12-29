@@ -129,6 +129,7 @@ final class TranscriptDiff {
             result.tokens = read.usage.tokens
             (result.costUSD, result.costIncomplete) = (cost.usd, cost.incomplete)
             result.conversation = file.deletingPathExtension().lastPathComponent
+            result.transcriptTitle = AgyConversations.title(file)
             return (result, read.usage.firstPrompt)
         }
     }

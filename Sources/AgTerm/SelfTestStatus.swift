@@ -1,6 +1,7 @@
 #if DEBUG
 import AgTermCore
 import AppKit
+import SQLite3
 
 extension SelfTest {
     /// Agents reporting their own state (OSC 7501): `AGTERM_STATUS_CHECK=1`. A stand-in `agy` asks
@@ -13,6 +14,14 @@ extension SelfTest {
         if let source = ProcessInfo.processInfo.environment["AGTERM_STATUS_AGY_DB"] {
             try? FileManager.default.removeItem(atPath: database)
             try? FileManager.default.copyItem(atPath: source, toPath: database)
+            // The name Antigravity gave it, read through agterm's own read-only connection.
+            if let name = AgyConversations.title(URL(fileURLWithPath: source)) {
+                var db: OpaquePointer?
+                sqlite3_open(outDir + "/status/antigravity-cli/conversation_summaries.db", &db)
+                sqlite3_exec(db, "CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT)", nil, nil, nil)
+                sqlite3_exec(db, "INSERT OR REPLACE INTO conversation_summaries VALUES ('check', '\(name.replacingOccurrences(of: "'", with: "''"))')", nil, nil, nil)
+                sqlite3_close(db)
+            }
         }
         let source = outDir + "/status/agy.c", fake = outDir + "/status/agy"
         try? standIn.write(toFile: source, atomically: true, encoding: .utf8)
@@ -53,6 +62,8 @@ extension SelfTest {
             check("done, with a plan to review", await until(6) { tab.status == .done })
             if FileManager.default.fileExists(atPath: database) {
                 check("model and tokens", await until(8) { tab.agentUsage?.model != nil && tab.agentUsage?.tokens ?? 0 > 0 })
+                check("the conversation's name, not what it reports", await until(3) { tab.agentUsage?.transcriptTitle.map { $0 == tab.topic } ?? false })
+                print("status: title", tab.topic)
                 print("status: read", tab.agentUsage.map { "\($0)" } ?? "nothing")
                 try? await Task.sleep(for: .seconds(1))
                 snapshot(window, outDir + "/status-done-paper.png")

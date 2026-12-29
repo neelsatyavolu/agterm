@@ -132,6 +132,9 @@ impl Tab {
         if let Some(name) = &self.name {
             return name.clone();
         }
+        if let Some(title) = self.facts.usage.as_ref().filter(|_| self.agent == Some("agy")).and_then(|u| u.title.clone()) {
+            return title;
+        }
         // Antigravity names its conversation this way and sets no window title.
         if let Some(title) = self.term.program.lock().unwrap().title().map(String::from) {
             return title;

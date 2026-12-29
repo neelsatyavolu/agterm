@@ -269,7 +269,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
                 transcripts.agy(group: group) { [weak session] read in
                     guard let read, let session, session.agentName == "agy", session.foregroundGroup == group else { return }
                     session.updateAgentUsage(read.usage)
-                    session.updateTranscriptTitle(read.title)
+                    session.updateTranscriptTitle(read.usage.transcriptTitle ?? read.title, isName: read.usage.transcriptTitle != nil)
                     if let id = read.usage.conversation, let since = session.agentRunningSince { TeamsClaims.shared.record(.agy, id, since: since) }
                 }
                 if session.agentUsage != nil { continue }

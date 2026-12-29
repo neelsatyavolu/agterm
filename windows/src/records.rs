@@ -138,6 +138,14 @@ pub fn antigravity(home: &Path, running: &Running, taken: &HashSet<String>) -> O
     files.into_iter().find(|(_, _, path)| about(path).is_some_and(|(_, blob)| is_in(&blob, &running.cwd))).map(|(_, id, path)| Conversation { id, path })
 }
 
+/// The name Antigravity gave a conversation, once it has. What it reports to the terminal can be
+/// your last message instead.
+pub fn antigravity_title(database: &Path) -> Option<String> {
+    let db = open(&database.parent()?.parent()?.join("conversation_summaries.db"))?;
+    let id = database.file_stem()?.to_str()?;
+    rows(&db, "SELECT title FROM conversation_summaries WHERE conversation_id = ?1 AND title <> ''", [id], |r| r.get(0))?.into_iter().next()
+}
+
 /// When a conversation started and what it says about its folder. Neither changes, so it's read once.
 fn about(database: &Path) -> Option<About> {
     if let Some(known) = ABOUT.with_borrow(|all| all.get(database).cloned()) {
@@ -382,6 +390,12 @@ mod tests {
         assert_eq!(antigravity(home.path(), &running(&["agy"], "/w/repo", now - 5), &none).unwrap().id, "c1");
         assert_eq!(antigravity(home.path(), &running(&["agy"], "/w", now - 5), &none), None);
         assert_eq!(antigravity(home.path(), &running(&["agy"], "/w/repo", now + 60), &none), None);
+        assert_eq!(antigravity_title(&path), None);
+        let summaries = Connection::open(home.path().join(".gemini/antigravity-cli/conversation_summaries.db")).unwrap();
+        summaries.execute_batch("CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT); INSERT INTO conversation_summaries VALUES ('c1', '')").unwrap();
+        assert_eq!(antigravity_title(&path), None);
+        summaries.execute("UPDATE conversation_summaries SET title = 'Fix login'", []).unwrap();
+        assert_eq!(antigravity_title(&path).as_deref(), Some("Fix login"));
         let turns = antigravity_turns(&path).unwrap();
         assert_eq!((turns.len(), turns[0].model.as_str(), turns[0].counts), (1, "gemini-4-neon", [1000, 5, 7, 0, 0]));
         assert_eq!(antigravity_edits(&path, 0).unwrap(), [(0, false, (2, 1)), (1, false, (0, 0)), (2, false, (3, 0)), (3, true, (0, 0)), (4, false, (2, 1))]);

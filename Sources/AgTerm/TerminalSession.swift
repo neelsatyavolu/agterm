@@ -36,6 +36,8 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
     private var codexTurn: (path: String, size: UInt64, busy: Bool?)?
     /// Claude's session name from its transcript, shown when its terminal title is generic.
     private var transcriptTitle: String?
+    /// Whether `transcriptTitle` is the conversation's name, which beats what its agent reports.
+    private var transcriptTitleIsName = false
     /// The conversation's name as its agent reports it (Antigravity, which sets no terminal title).
     private var reportedTitle: String?
     /// The screen changed since it was last read for a permission prompt.
@@ -390,6 +392,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
 
     var topic: String {
         if let name { return name }
+        if transcriptTitleIsName, let transcriptTitle { return transcriptTitle }
         if let reportedTitle { return reportedTitle }
         if needsTranscriptTitle, let transcriptTitle { return transcriptTitle }
         let said = switch agentName {
@@ -680,7 +683,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         codexRolloutPath = nil
         codexRolloutMisses = 0
         codexTurn = nil
-        transcriptTitle = nil
+        (transcriptTitle, transcriptTitleIsName) = (nil, false)
         agentRecordID = nil
         agentRecordFile = nil
         piRecord = nil
@@ -775,9 +778,9 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         }
     }
 
-    func updateTranscriptTitle(_ title: String?) {
-        guard title != transcriptTitle else { return }
-        transcriptTitle = title
+    func updateTranscriptTitle(_ title: String?, isName: Bool = false) {
+        guard title != transcriptTitle || isName != transcriptTitleIsName else { return }
+        (transcriptTitle, transcriptTitleIsName) = (title, isName)
         onChange?()
     }
 

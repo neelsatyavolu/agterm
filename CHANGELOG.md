@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.6 — 2026-12-29
+
+- Added: Antigravity tabs show its logo on Mac.
+- Fixed: Antigravity tabs show the conversation's name again. Some showed the last message you sent instead.
+
 ## 1.8.5 — 2026-12-29
 
 - Added: Chat for Oh My Pi in agterm Remote 1.2.1. Version 1.2.0 showed only the terminal for omp tabs.

@@ -72,6 +72,16 @@ enum AgyConversations {
         }
     }
 
+    /// The name Antigravity gave a conversation, once it has. What it reports to the terminal can be
+    /// your last message instead.
+    static func title(_ url: URL) -> String? {
+        let summaries = url.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("conversation_summaries.db")
+        return query(summaries, "SELECT title FROM conversation_summaries WHERE conversation_id = ? AND title <> ''",
+                     bind: [url.deletingPathExtension().lastPathComponent]) { row in
+            sqlite3_column_text(row, 0).map { String(cString: $0) }
+        }?.first ?? nil
+    }
+
     static func metadata(_ url: URL) -> Data? {
         query(url, "SELECT data FROM trajectory_metadata_blob LIMIT 1") { blob($0, 0) }?.first
     }

@@ -85,7 +85,7 @@ extension SelfTest {
                     agent.usage = "$1.24 · 38k tokens"
                     agent.agentSince = Date().addingTimeInterval(-14 * 60)
                     agent.logo = AgentLogo.image(for: "claude")
-                    report("agent logos load", ["claude", "codex", "grok", "gemini", "kimi", "droid", "cline", "pi"]
+                    report("agent logos load", ["claude", "codex", "grok", "gemini", "kimi", "droid", "cline", "pi", "agy"]
                         .allSatisfy { AgentLogo.image(for: $0) != nil })
                     snapshotCard(agent, "\(outDir)/panes-card-ink.png")
                     let theme = Preferences.shared.appearance.themeID

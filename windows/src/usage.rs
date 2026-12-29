@@ -421,6 +421,9 @@ impl Meter {
         let turns = &stored.turns;
         let mut usage = Usage { model: turns.iter().rev().map(|t| t.model.clone()).find(|m| !m.is_empty()), ..Usage::default() };
         turns.iter().for_each(|t| usage.add(t));
+        if agent == "agy" {
+            usage.title = records::antigravity_title(path);
+        }
         usage.lines = (!stored.unread || !stored.edits.is_empty()).then(|| lines::sum(stored.edits.values().copied()));
         Some(usage)
     }
