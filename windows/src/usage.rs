@@ -198,7 +198,7 @@ impl Reader {
     fn describe_pi(&mut self, line: &Value) {
         let text = |value: &Value| value.as_str().filter(|t| !t.trim().is_empty()).map(String::from);
         match line["type"].as_str() {
-            Some("title" | "title_change") => self.usage.title = text(&line["title"]).or(self.usage.title.take()),
+            Some("title" | "title_change") => self.usage.title = text(&line["title"]).map(|t| crate::ui::tab::without_label(&t).into()).or(self.usage.title.take()),
             Some("session_info") => self.usage.title = text(&line["name"]),
             _ if self.first_prompt.is_none() && line["message"]["role"] == "user" => {
                 let said = crate::chat::tools::text(&line["message"]["content"]);
@@ -536,7 +536,7 @@ mod tests {
         let mut meter = Meter::default();
         let usage = meter.read("omp", &path).unwrap();
         assert_eq!((usage.tokens, usage.cost, usage.model.as_deref(), usage.title.as_deref()), (30, 1.0, Some("big"), Some("Fix the login")));
-        std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(format!("{}\n", json!({"type": "title_change", "title": "Login fix"})).as_bytes()).unwrap();
+        std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(format!("{}\n", json!({"type": "title_change", "title": "🌐 AGENT: Login fix"})).as_bytes()).unwrap();
         assert_eq!(meter.read("omp", &path).unwrap().title.as_deref(), Some("Login fix"));
     }
 

@@ -97,7 +97,7 @@ public struct AgentTally: Equatable, Sendable {
         switch v["type"]?.string {
         case "model_change": model = PiTimeline.model(v) ?? model
         case "title", "title_change":
-            if let title = v["title"]?.string, !title.isBlank { name = title }
+            if let title = v["title"]?.string, !title.isBlank { name = PiTitle.withoutLabel(title) }
         case "session_info": name = v["name"]?.string.flatMap { $0.isBlank ? nil : $0 }
         case "message":
             guard firstPrompt == nil, let message = v["message"], message["role"]?.string == "user" else { return }

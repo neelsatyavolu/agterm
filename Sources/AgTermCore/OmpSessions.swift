@@ -34,6 +34,16 @@ public enum PiTitle {
         let folder = (cwd as NSString).lastPathComponent
         if parsed == folder { return "" }
         let suffix = " - " + folder
-        return parsed.hasSuffix(suffix) ? String(parsed.dropLast(suffix.count)) : parsed
+        return withoutLabel(parsed.hasSuffix(suffix) ? String(parsed.dropLast(suffix.count)) : parsed)
+    }
+
+    /// omp's own titles start with an emoji and a label: "🌐 AGENT: Make the release".
+    public static func withoutLabel(_ title: String) -> String {
+        guard let space = title.firstIndex(of: " "), let colon = title.range(of: ": "), space < colon.lowerBound else { return title }
+        let label = title[title.index(after: space)..<colon.lowerBound]
+        let rest = title[colon.upperBound...].trimmingCharacters(in: .whitespaces)
+        let isEmoji = title[..<space].allSatisfy { !$0.isASCII && !$0.isLetter && !$0.isNumber }
+        guard isEmoji, label.contains(where: \.isLetter), label == label.uppercased(), !rest.isEmpty else { return title }
+        return rest
     }
 }

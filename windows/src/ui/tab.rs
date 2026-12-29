@@ -366,7 +366,8 @@ fn agent_title(title: &str, folder: Option<&str>) -> String {
     if let Some(rest) = title.strip_prefix('π').map(str::trim_start).filter(|r| r.is_empty() || r.starts_with([':', '>', '-'])) {
         let topic = rest.trim_start_matches([':', '>', '-']).trim();
         let folder = folder.unwrap_or_default();
-        return if topic == folder { String::new() } else { topic.strip_suffix(folder).and_then(|t| t.strip_suffix(" - ")).unwrap_or(topic).into() };
+        let topic = if topic == folder { "" } else { topic.strip_suffix(folder).and_then(|t| t.strip_suffix(" - ")).unwrap_or(topic) };
+        return without_label(topic).into();
     }
     let spinner = |c: char| "✳✶✻✽✢·∗".contains(c) || ('\u{2800}'..='\u{28ff}').contains(&c) || ('\u{25d0}'..='\u{25d3}').contains(&c);
     // Codex blinks this in front while it waits for an answer; OpenCode always starts with its initials.
@@ -380,6 +381,14 @@ fn agent_title(title: &str, folder: Option<&str>) -> String {
     if topic.is_empty() { title.into() } else { topic.into() }
 }
 
+/// omp's own titles start with an emoji and a label: "🌐 AGENT: Make the release".
+pub fn without_label(title: &str) -> &str {
+    let Some((emoji, (label, rest))) = title.split_once(' ').and_then(|(e, r)| Some((e, r.split_once(": ")?))) else { return title };
+    let is_emoji = !emoji.is_empty() && emoji.chars().all(|c| !c.is_ascii() && !c.is_alphanumeric());
+    let is_label = label.contains(char::is_alphabetic) && !label.contains(char::is_lowercase);
+    if is_emoji && is_label && !rest.trim().is_empty() { rest.trim() } else { title }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -391,8 +400,11 @@ mod tests {
         assert_eq!(agent_title("[ . ] Action Required | Fix login | shop", Some("shop")), "Fix login");
         assert_eq!(agent_title("OC | Fix login", Some("shop")), "Fix login");
         assert_eq!(agent_title("OC | New session - 2026-12-29T06:50:57.392Z", None), "OpenCode");
-        for (title, topic) in [("π - shop", ""), ("π - My chat - shop", "My chat"), ("π: shop", ""), ("π > shop", ""), ("π >", ""), ("π: 📝 NOTES: Edit a", "📝 NOTES: Edit a")] {
+        for (title, topic) in [("π - shop", ""), ("π - My chat - shop", "My chat"), ("π: shop", ""), ("π > shop", ""), ("π >", ""), ("π: 📝 NOTES: Edit a", "Edit a"), ("π: 🛠️ CI FIXES: Build: retry - shop", "Build: retry")] {
             assert_eq!(agent_title(title, Some("shop")), topic);
+        }
+        for kept in ["API: Fix login", "🌐 Agent: Fix login", "🌐 Fix login", "修 API: x", "🌐 AGENT: "] {
+            assert_eq!(without_label(kept), kept);
         }
         assert_eq!(agent_title("a | b", Some("shop")), "a | b");
         assert_eq!(agent_title("shop", Some("shop")), "shop");

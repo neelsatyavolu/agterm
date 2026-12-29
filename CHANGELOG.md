@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.5 — 2026-12-29
+
+- Added: Chat for Oh My Pi in agterm Remote 1.2.1. Version 1.2.0 showed only the terminal for omp tabs.
+- Changed: Oh My Pi tabs leave out the emoji and label omp puts in front of its titles, so "🌐 AGENT: Make the release" shows as "Make the release".
+
 ## 1.8.4 — 2026-12-28
 
 - Added: Oh My Pi (omp) works like the other agents on Mac and Windows. Its tabs show its logo (on Mac), status, title, model, tokens, cost and lines changed, and ask for you when it has a question. Chat works on Mac, Windows and in agterm Remote. omp gets agterm's tools and shared memory, and its conversation comes back when agterm reopens your tabs.

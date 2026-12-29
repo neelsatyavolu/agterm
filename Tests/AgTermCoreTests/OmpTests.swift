@@ -55,7 +55,7 @@ final class OmpTests: XCTestCase {
         var tally = AgentTally()
         lines.forEach { tally.feed($0, agent: "omp") }
         XCTAssertEqual(tally.model, "gemini-4-neon")
-        XCTAssertEqual(tally.title, "📝 NOTES: Edit a.txt")
+        XCTAssertEqual(tally.title, "Edit a.txt")
         XCTAssertEqual(tally.lines, LineChange(added: 1, removed: 1))
         tally.feed(#"{"type":"title","title":"Helper"}"#, agent: "omp", subagent: "Helper.jsonl")
         tally.feed(#"{"type":"message","id":"a","message":{"role":"assistant","model":"small","usage":{"input":1,"output":1,"cost":{"total":0.25}}}}"#,
@@ -65,6 +65,7 @@ final class OmpTests: XCTestCase {
         XCTAssertEqual(tally.model, "gemini-4-neon")
         tally.feed(#"{"type":"title_change","title":"Notes, renamed"}"#, agent: "omp")
         XCTAssertEqual(tally.title, "Notes, renamed")
+        XCTAssertTrue(AgTermWire.hasChat(agent: "omp") && AgTermWire.hasChat(agent: "opencode"), "on the phone")
     }
 
     func testPiIsTitledByItsNameElseItsFirstMessage() {
@@ -91,7 +92,12 @@ final class OmpTests: XCTestCase {
     func testTerminalTitles() {
         func topic(_ raw: String, cwd: String = "/r/perch") -> String { PiTitle.topic(TitleParser.parse(raw).topic, cwd: cwd) }
         for raw in ["π >", "π > perch", "π: perch", "π - perch", "π"] { XCTAssertEqual(topic(raw), "", raw) }
-        XCTAssertEqual(topic("π: 📝 NOTES: Edit a.txt"), "📝 NOTES: Edit a.txt")
+        XCTAssertEqual(topic("π: 📝 NOTES: Edit a.txt"), "Edit a.txt")
+        XCTAssertEqual(topic("π: 🌐 AGENT: Make the 0.3 release"), "Make the 0.3 release")
+        XCTAssertEqual(topic("π: 🛠️ CI FIXES: Build: retry"), "Build: retry")
+        for kept in ["API: Fix login", "🌐 Agent: Fix login", "🌐 Fix login", "修 API: x", "🌐 AGENT: "] {
+            XCTAssertEqual(PiTitle.withoutLabel(kept), kept)
+        }
         XCTAssertEqual(topic("π - My chat - perch"), "My chat")
         XCTAssertEqual(topic("⠋ π: Fix login"), "Fix login")
         XCTAssertEqual(topic("πthon notes"), "πthon notes")
