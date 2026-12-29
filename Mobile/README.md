@@ -1,6 +1,6 @@
 # agterm Remote
 
-The iPhone app for agterm. It shows the Mac's tabs as agterm draws them, each tab's live screen in the Mac's colors, and the prompts agents are waiting on as buttons. You can type replies, press keys a phone keyboard lacks (Esc, arrows, Tab, ⇧Tab, ^C) and stop an agent. Claude Code, Codex and Pi tabs also have a Chat view built from their transcripts.
+The iPhone app for agterm. It shows the Mac's tabs as agterm draws them, each tab's live screen in the Mac's colors, and the prompts agents are waiting on as buttons. You can type replies, press keys a phone keyboard lacks (Esc, arrows, Tab, ⇧Tab, ^C) and stop an agent. Claude Code, Codex, Grok, agl, Antigravity, Pi, OpenCode, Kilo Code, Gemini CLI, Kimi Code, Droid, Cursor Agent, Cline, Auggie and Aider tabs also have a Chat view built from their transcripts.
 
 Search the tab list by title, agent, folder or branch, or tap a status to narrow the list. The phone follows the system appearance and the terminal keeps the Mac's colors. Each tab keeps its own reply draft in memory until you send it, switch Macs or quit the app. If a connection drops before the Mac confirms a reply, check the tab before restoring and sending the reply again. Remote never resends it automatically.
 
@@ -81,6 +81,8 @@ xcodebuild test -project AgTermRemote.xcodeproj -scheme AgTermRemote \
 | Kilo Code, Cline | Crashed or were killed by macOS at launch, before any input |
 
 First-run screens: Claude Code and Codex folder trust (Codex's shows as a prompt card), Codex's security notice (`esc`), Kimi's trust dialog (`up enter`), Aider's `.gitignore` question (`--no-gitignore`), Auggie's onboarding and indexing screens (`esc esc`).
+
+The Mac's side of Chat can be checked with real agents and no phone: `scripts/phone-chat-check.sh agy,opencode [folder]` (see its first lines).
 
 ## Release to TestFlight
 

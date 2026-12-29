@@ -407,7 +407,7 @@ final class RemoteClient: ObservableObject {
     /// Finds the tab's transcript and reads what's new in the background.
     private func refreshTranscript(_ s: TerminalSession) {
         let id = s.tabID
-        guard ["claude", "codex", "pi"].contains(s.agentName ?? ""), let target = TranscriptFollower.Target(s), !refreshing.contains(id) else {
+        guard AgTermWire.hasChat(agent: s.agentName), let target = TranscriptFollower.Target(s), !refreshing.contains(id) else {
             if s.agentName == nil { transcripts[id] = nil; followers[id] = nil }
             return
         }
@@ -428,10 +428,9 @@ final class RemoteClient: ObservableObject {
                 let old = self.transcripts[id]
                 let changed = result?.path != old?.path || result?.version != old?.version || result?.model != old?.model
                 self.transcripts[id] = result
-                if changed {
-                    self.lastThreads = ""
-                    if self.isWatched(id) { self.sendTimeline(id) }
-                }
+                if changed { self.lastThreads = "" }
+                // Also without a conversation yet, or the phone would keep waiting for one.
+                if changed || result == nil, self.isWatched(id) { self.sendTimeline(id) }
             }
         }
     }

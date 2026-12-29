@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.2 — 2026-12-28
+
+- Added: Chat in agterm Remote for Antigravity, Grok, agl, OpenCode, Kilo Code, Gemini CLI, Kimi Code, Droid, Cursor Agent, Cline, Auggie and Aider: replies, and for most of them thinking, commands and edits. The Mac and the iPhone app both need this version.
+- Added: The Mac's Chat view works for OpenCode, Kilo Code, Gemini CLI, Kimi Code, Droid, Cursor Agent, Cline, Auggie and Aider too.
+- Fixed: Opening Chat in agterm Remote before a tab's first message says there's no conversation yet, instead of loading forever.
+
 ## 1.8.1 — 2026-12-27
 
 - Added: Sign in with your Xanom account. It works on Mac and Windows without a team. If its email matches your GitHub or Google sign-in, you keep the same account.

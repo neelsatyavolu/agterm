@@ -26,6 +26,9 @@ final class TranscriptFollower: @unchecked Sendable {
         var typing: [Date] = []
         /// Pi's extension and the sidebar both identify the exact session file.
         var piFile: String?
+        /// Agents found by `AgentRecords`: the conversation this tab is in, and its file.
+        var recordID: String?
+        var recordFile: URL?
         /// A file to read instead of looking (self-tests).
         var fixed: URL?
 
@@ -41,6 +44,7 @@ final class TranscriptFollower: @unchecked Sendable {
                       grokSession: agent == .grok ? launched : nil, codexSession: agent == .codex ? launched : nil,
                       typing: agent == .grok ? session.typingStops.filter { stop in since.map { stop >= $0 } ?? false } : [])
             if agent == .pi { piFile = session.piSessionFile ?? session.agentRecordID }
+            if agent.isFoundByRecord { (recordID, recordFile) = (session.agentRecordID, session.agentRecordFile) }
         }
 
         init(agent: TimelineFeed.Agent, claudeSession: String? = nil, cwd: String, since: Date? = nil, group: pid_t? = nil,
@@ -69,6 +73,8 @@ final class TranscriptFollower: @unchecked Sendable {
     /// Antigravity: the steps read so far, and the database's size and date when they were read.
     private var agySteps: [AgyStep] = []
     private var agyStamp: String?
+    /// OpenCode, Kilo, Cline and Auggie: their file's size and date when it was read.
+    private var documentStamp: String?
     /// Bumped whenever `feed` changes, so readers can tell an update from a repeat.
     private(set) var version = 0
     private var size: UInt64 = 0
@@ -97,16 +103,19 @@ final class TranscriptFollower: @unchecked Sendable {
         let due = now.timeIntervalSince(locatedAt) >= Self.relocateInterval && (path == nil || target.agent != .claude)
         if target != self.target || due {
             let sameRun = self.target.map { $0.agent == target.agent && $0.since == target.since && $0.cwd == target.cwd } ?? false
+            // OpenCode keeps every conversation in one file.
+            let moved = target.recordID != nil && target.recordID != self.target?.recordID
             self.target = target
             locatedAt = now
             let found = Self.locate(target, following: sameRun ? path : nil)
             // A lookup that finds nothing for the same run (Codex closed its rollout) keeps the file.
-            if found != path, found != nil || !sameRun || target.agent == .pi {
+            if moved || found != path, found != nil || !sameRun || target.agent == .pi {
                 path = found
                 return restart()
             }
         }
         if target.agent == .agy { return refreshAgy() }
+        if target.agent.keepsDocument { return refreshDocument(target) }
         guard let path, let attributes = TranscriptFile.attributes(path.path),
               let fileSize = attributes[.size] as? UInt64 else { return false }
         let fileDate = attributes[.modificationDate] as? Date
@@ -190,10 +199,31 @@ final class TranscriptFollower: @unchecked Sendable {
         return bump(true)
     }
 
+    /// Reads the whole conversation again when its file changed; another conversation in the same
+    /// database also changes it, and then the rows stay as they are.
+    private func refreshDocument(_ target: Target) -> Bool {
+        guard let path else { return false }
+        let stamp = AgyConversations.stamp(path)
+        guard stamp != documentStamp else { return false }
+        var current = feed ?? TimelineFeed(agent: target.agent)
+        if [.opencode, .kilo].contains(target.agent) {
+            guard let id = target.recordID, let parts = AgentRecords.parts(path, session: id) else { return false }
+            current.load(openCode: parts)
+        } else {
+            guard let data = try? Data(contentsOf: path) else { return false }
+            current.load(document: data)
+        }
+        documentStamp = stamp
+        let changed = current.entries != feed?.entries || current.model != feed?.model
+        feed = current
+        return bump(changed)
+    }
+
     private func restart() -> Bool {
         lastBytes = nil
         agySteps = []
         agyStamp = nil
+        documentStamp = nil
         feed = nil
         size = 0
         modified = nil
@@ -224,6 +254,8 @@ final class TranscriptFollower: @unchecked Sendable {
                 ?? target.codexSession.flatMap(codexRollout(sessionID:))
         case .pi:
             return target.piFile.map(URL.init(fileURLWithPath:))
+        case .opencode, .kilo, .gemini, .kimi, .droid, .cline, .auggie, .aider, .cursor:
+            return target.recordFile
         case .grok:
             return locateGrok(target, following: following)
         case .agl:

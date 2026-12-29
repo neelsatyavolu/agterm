@@ -32,6 +32,11 @@ public enum AgTermWire {
         screenThread.hasPrefix(screenPrefix) ? String(screenThread.dropFirst(screenPrefix.count)) : nil
     }
 
+    /// Whether the phone offers Chat for `agent`'s tabs: the Mac reads its conversation and sends it.
+    public static func hasChat(agent: String?) -> Bool {
+        agent.flatMap(TimelineFeed.Agent.init(rawValue:)) != nil
+    }
+
     /// The thread's provider as agmux names it, for the agent in a tab (nil: a plain terminal).
     public static func provider(agent: String?) -> String {
         switch agent {

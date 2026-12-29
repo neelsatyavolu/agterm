@@ -3,11 +3,14 @@ import Foundation
 import SQLite3
 
 /// Finds and reads the conversation of a tab whose agent doesn't say which one it's in: OpenCode,
-/// Kilo Code, Pi, Gemini CLI, Kimi Code and Droid. It's the one named on the command line, or the
-/// newest this run started in its folder. Rather nothing than another tab's figures.
+/// Kilo Code, Pi, Gemini CLI, Kimi Code and Droid, and, for the Chat view only, Cursor Agent, Cline,
+/// Auggie and Aider. It's the one named on the command line, or the newest this run started in its
+/// folder. Rather nothing than another tab's figures.
 /// Used from one queue at a time.
 final class AgentRecords {
-    static let agents: Set<String> = ["opencode", "kilo", "pi", "gemini", "kimi", "droid"]
+    static let agents: Set<String> = chatOnly.union(["opencode", "kilo", "pi", "gemini", "kimi", "droid"])
+    /// These don't record tokens agterm can count.
+    static let chatOnly: Set<String> = ["cursor-agent", "cline", "auggie", "aider"]
 
     private let home: URL
     private let pi: PiSessions
@@ -20,9 +23,12 @@ final class AgentRecords {
         pi = PiSessions(home: home)
     }
 
-    func read(_ target: AgentConversation.Target) -> (id: String, tally: AgentTally)? {
+    func read(_ target: AgentConversation.Target) -> (id: String, file: URL?, tally: AgentTally)? {
         let selected = target.agent == "pi" ? pi.conversation(for: target) : AgentConversation.pick(from: conversations(target), for: target)
         guard let conversation = selected else { return nil }
+        // Kimi's subagents' files are beside its own.
+        let file = conversation.files.first { $0.path.hasSuffix("/main/wire.jsonl") } ?? conversation.files.first
+        if Self.chatOnly.contains(target.agent) { return (conversation.id, file, AgentTally()) }
         let key = target.agent + ":" + conversation.id
         var read = reads[key] ?? (AgentTally(), [:], 0, 0)
         switch target.agent {
@@ -52,7 +58,7 @@ final class AgentRecords {
             }
         }
         reads[key] = read
-        return (conversation.id, read.tally)
+        return (conversation.id, file, read.tally)
     }
 
     // MARK: Which conversation
@@ -79,9 +85,51 @@ final class AgentRecords {
                 let wires = Self.list(agents).map { $0.appendingPathComponent("wire.jsonl") }.filter { FileManager.default.fileExists(atPath: $0.path) }
                 return Self.conversation(id: id, files: wires.sorted { $0.path < $1.path })
             }
+        case "cursor-agent":
+            // Long paths get a shortened folder name ending in a hash, which can't be told from a sibling's.
+            let project = cwd.split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }.joined(separator: "-")
+            let folder = home.appendingPathComponent(".cursor/projects/\(project)/agent-transcripts")
+            return Self.list(folder).compactMap { dir in
+                Self.conversation(id: dir.lastPathComponent, files: [dir.appendingPathComponent(dir.lastPathComponent + ".jsonl")])
+            }
+        case "cline":
+            return Self.list(home.appendingPathComponent(".cline/data/sessions")).compactMap { dir in
+                let base = dir.appendingPathComponent(dir.lastPathComponent)
+                guard changed(base.appendingPathExtension("messages.json"), since: target.since),
+                      Self.json(base.appendingPathExtension("json"))?["cwd"] as? String == cwd else { return nil }
+                return Self.conversation(id: dir.lastPathComponent, files: [base.appendingPathExtension("messages.json")])
+            }
+        case "auggie":
+            return Self.list(home.appendingPathComponent(".augment/sessions")).compactMap { file in
+                guard file.pathExtension == "json", changed(file, since: target.since), auggieFolder(file) == cwd else { return nil }
+                return Self.conversation(id: file.deletingPathExtension().lastPathComponent, files: [file])
+            }
+        case "aider":
+            // One file for the whole repo; the chat shows its latest run.
+            var dir = URL(fileURLWithPath: cwd)
+            while dir.path != "/", !FileManager.default.fileExists(atPath: dir.appendingPathComponent(".git").path) { dir.deleteLastPathComponent() }
+            let file = (dir.path == "/" ? URL(fileURLWithPath: cwd) : dir).appendingPathComponent(".aider.chat.history.md")
+            guard changed(file, since: target.since) else { return [] }
+            return [AgentConversation(id: file.path, created: target.since, changed: Date(), files: [file])]
         default:
             return []
         }
+    }
+
+    /// Whether `file` was written since the run began, before reading any of it.
+    private func changed(_ file: URL, since: Date) -> Bool {
+        (TranscriptFile.attributes(file.path)?[.modificationDate] as? Date).map { $0 >= since.addingTimeInterval(-2) } ?? false
+    }
+
+    /// The folder an Auggie conversation started in, which its first message carries.
+    private func auggieFolder(_ file: URL) -> String? {
+        if let known = folders[file] { return known }
+        let first = (Self.json(file)?["chatHistory"] as? [[String: Any]])?.first?["exchange"] as? [String: Any]
+        let found = (first?["request_nodes"] as? [[String: Any]])?.lazy.compactMap { node in
+            ((node["ide_state_node"] as? [String: Any])?["current_terminal"] as? [String: Any])?["current_working_directory"] as? String
+        }.first
+        if let found { folders[file] = found }
+        return found
     }
 
     /// Whether its first line names `cwd`, or no folder at all.
@@ -153,6 +201,20 @@ final class AgentRecords {
             func int(_ column: Int32) -> Int { Int(sqlite3_column_int64(row, column)) }
             return (text(row, 0), int(1), int(2), int(3), sqlite3_column_type(row, 4) == SQLITE_NULL ? nil : text(row, 4))
         }
+    }
+
+    /// The newest parts of one conversation (not its subagents'), oldest first, for the Chat view.
+    static func parts(_ database: URL, session: String, limit: Int = 3_000) -> [OpenCodePart]? {
+        let sql = """
+            SELECT m.id, json_extract(m.data, '$.role'), m.time_created, json_extract(m.data, '$.modelID'),
+                COALESCE(json_extract(m.data, '$.error.data.message'), json_extract(m.data, '$.error.name')), p.id, p.data
+            FROM message m LEFT JOIN part p ON p.message_id = m.id WHERE m.session_id = ?
+            ORDER BY m.time_created DESC, m.id DESC, p.id DESC LIMIT ?
+            """
+        return AgyConversations.query(database, sql, bind: [session, limit]) { row in
+            OpenCodePart(message: text(row, 0), role: text(row, 1), created: Int(sqlite3_column_int64(row, 2)), model: text(row, 3),
+                         error: text(row, 4), id: text(row, 5), data: text(row, 6))
+        }?.reversed()
     }
 
     private static func text(_ row: OpaquePointer?, _ column: Int32) -> String {

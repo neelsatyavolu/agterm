@@ -60,6 +60,7 @@ enum SelfTest {
         if ProcessInfo.processInfo.environment["AGTERM_PERCH_CHECK"] == "1" { return perchCheck(controller, outDir: outDir) }
         if ProcessInfo.processInfo.environment["AGTERM_PANES_CHECK"] == "1" { return panesCheck(controller, outDir: outDir) }
         if ProcessInfo.processInfo.environment["AGTERM_CHAT_CHECK"] == "1" { return chatCheck(controller, outDir: outDir) }
+        if ProcessInfo.processInfo.environment["AGTERM_PHONE_CHECK"] == "1" { return MainActor.assumeIsolated { phoneCheck(controller) } }
         if let agents = ProcessInfo.processInfo.environment["AGTERM_DELIVER_LIVE_CHECK"] {
             return deliverLiveCheck(controller, agents: agents)
         }

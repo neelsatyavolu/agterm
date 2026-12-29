@@ -134,16 +134,17 @@ final class TranscriptDiff {
     }
 
     /// OpenCode, Kilo, Pi, Gemini, Kimi and Droid: the conversation this run is in, and its ID.
-    func other(tabID: String, _ target: AgentConversation.Target, completion: @escaping ((id: String, usage: AgentUsage)?) -> Void) {
+    func other(tabID: String, _ target: AgentConversation.Target, completion: @escaping ((id: String, file: URL?, usage: AgentUsage?)?) -> Void) {
         run(key: "other:" + tabID, completion: completion) {
-            guard let (id, tally) = self.records.read(target) else { return nil }
+            guard let (id, file, tally) = self.records.read(target) else { return nil }
+            if AgentRecords.chatOnly.contains(target.agent) { return (id, file, nil) }
             let cost = tally.cost(PriceList.current())
             var result = AgentUsage(added: tally.lines.added, removed: tally.lines.removed)
             result.countsLines = tally.recordsLines(target.agent)
             result.model = tally.model
             result.tokens = tally.tokens
             (result.costUSD, result.costIncomplete) = (cost.usd, cost.incomplete)
-            return (id, result)
+            return (id, file, result)
         }
     }
 

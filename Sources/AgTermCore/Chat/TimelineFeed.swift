@@ -5,7 +5,19 @@ import Foundation
 /// poll; a file that got shorter or was replaced needs a new feed.
 public struct TimelineFeed {
     public enum Agent: String, Sendable {
-        case claude, codex, grok, agl, agy, pi
+        case claude, codex, grok, agl, agy, pi, opencode, kilo, gemini, kimi, droid, cline, auggie, aider
+        case cursor = "cursor-agent"
+
+        /// Its conversation is found by `AgentRecords`, which matches a tab to what the agent saved.
+        public var isFoundByRecord: Bool {
+            switch self {
+            case .claude, .codex, .grok, .agl, .agy, .pi: false
+            case .opencode, .kilo, .gemini, .kimi, .droid, .cline, .auggie, .aider, .cursor: true
+            }
+        }
+
+        /// It keeps a database or one JSON document, read whole when it changed, not a file it adds lines to.
+        public var keepsDocument: Bool { [.agy, .opencode, .kilo, .cline, .auggie].contains(self) }
     }
 
     public let agent: Agent
@@ -34,6 +46,7 @@ public struct TimelineFeed {
     private var grok = GrokTimeline()
     private var agl = AglTimeline()
     private var pi = PiTimeline()
+    private var records: RecordTimeline
 
     /// The reasoning effort the latest request used, when the transcript records it (Claude, Codex).
     public private(set) var effort: String?
@@ -47,6 +60,7 @@ public struct TimelineFeed {
         self.agent = agent
         self.offset = offset
         startOffset = offset
+        records = RecordTimeline(agent: agent)
     }
 
     /// Where this feed started reading; above 0 when older history was left out.
@@ -84,6 +98,19 @@ public struct TimelineFeed {
     /// Antigravity keeps a database, not a log: its whole conversation, read again whenever it changed.
     public mutating func load(agySteps steps: [AgyStep]) {
         entries = AgyTimeline.entries(steps)
+    }
+
+    /// Cline's or Auggie's conversation. One caught half-written keeps the rows it had.
+    public mutating func load(document: Data) {
+        guard let value = JSONValue.parse(String(decoding: document, as: UTF8.self)) else { return }
+        records.load(document: value)
+        (entries, model) = (records.entries, records.model)
+    }
+
+    /// OpenCode's or Kilo's conversation.
+    public mutating func load(openCode rows: [OpenCodePart]) {
+        records.load(openCode: rows)
+        (entries, model) = (records.entries, records.model)
     }
 
     private mutating func consume(_ line: String, start: Int) {
@@ -132,7 +159,9 @@ public struct TimelineFeed {
         case .agl:
             agl.feed(line)
             model = agl.model
-        case .agy:
+        case .gemini, .kimi, .droid, .cursor, .aider:
+            records.feed(line, start: start)
+        case .agy, .opencode, .kilo, .cline, .auggie:
             break
         }
     }
@@ -179,7 +208,10 @@ public struct TimelineFeed {
             contextUsed = pi.context
         case .agl:
             entries = agl.entries
-        case .agy:
+        case .gemini, .kimi, .droid, .cursor, .aider:
+            records.settle()
+            (entries, model) = (records.entries, records.model)
+        case .agy, .opencode, .kilo, .cline, .auggie:
             break
         }
     }

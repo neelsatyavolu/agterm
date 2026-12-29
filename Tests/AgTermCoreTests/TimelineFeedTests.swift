@@ -104,7 +104,7 @@ final class TimelineFeedTests: XCTestCase {
             case .grok: line = GrokTimelineTests.assistant("partial reply")
             case .agl: line = jsonLine(["type": "assistant", "text": "partial reply", "reasoning": "", "ts": 1])
             case .pi: line = jsonLine(["type": "message", "message": ["role": "assistant", "content": [["type": "text", "text": "partial reply"]]]])
-            case .agy: continue // A database, not lines.
+            default: continue // Databases and documents, or RecordTimelineTests.
             }
             var feed = TimelineFeed(agent: agent)
             let data = Data((line + "\n").utf8)

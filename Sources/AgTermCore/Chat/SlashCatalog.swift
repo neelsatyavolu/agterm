@@ -30,8 +30,8 @@ public enum SlashCatalog {
                     SlashCommand("skill:" + $0.name, $0.about)
                 }
             }
-        case .agl: []
         case .agy: agy(cwd: cwd, homes: homes)
+        default: []
         }
         return unique(SlashBuiltins.list(agent) + found)
     }

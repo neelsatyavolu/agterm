@@ -4,7 +4,8 @@ import Foundation
 
 /// `AGTERM_RECORDS_CHECK=<list>` separated by commas: reads this Mac's own agent records the way a
 /// tab does and prints the figures, to compare with the agent's. `opencode:/some/folder` (or `kilo`,
-/// `pi`, `gemini`, `kimi`, `droid`) reads the newest conversation there, `claude:<session ID>` one of
+/// `pi`, `gemini`, `kimi`, `droid`, `cursor-agent`, `cline`, `auggie`, `aider`) reads the newest
+/// conversation there and counts its Chat rows by kind, `claude:<session ID>` one of
 /// Claude Code's. `=1` instead runs two stand-in Pis in one folder and checks that each tab shows
 /// its own figures in the sidebar; they write to a folder of their own in `~/.pi`, removed after.
 extension SelfTest {
@@ -25,9 +26,28 @@ extension SelfTest {
             if name[0] == "claude" {
                 transcripts.claude(sessionID: name[1]) { show(name, $0) }
             } else {
-                transcripts.other(tabID: name.joined(), .init(agent: name[0], cwd: name[1], since: .distantPast)) { show(name, $0?.usage) }
+                transcripts.other(tabID: name.joined(), .init(agent: name[0], cwd: name[1], since: .distantPast)) { read in
+                    if let read { showChat(name, id: read.id, file: read.file) }
+                    show(name, read?.usage)
+                }
             }
         }
+    }
+
+    /// The Chat view's rows for a conversation: how many of each kind, tools by what they show.
+    private static func showChat(_ name: [String], id: String, file: URL?) {
+        guard let agent = TimelineFeed.Agent(rawValue: name[0]), agent.isFoundByRecord else { return }
+        var target = TranscriptFollower.Target(agent: agent, cwd: name[1])
+        (target.recordID, target.recordFile) = (id, file)
+        let follower = TranscriptFollower()
+        let start = Date()
+        follower.refresh(target)
+        let ms = Int(Date().timeIntervalSince(start) * 1000)
+        let kinds = Dictionary(grouping: follower.entries) { $0.kind == "tool" ? "\($0.lead ?? "?") \($0.status ?? "?")" : $0.kind }.mapValues(\.count)
+        let unique = Set(follower.entries.map(\.id)).count == follower.entries.count
+        let again = follower.refresh(target)
+        print("records: chat", name[0], follower.model ?? "-", "\(ms) ms", unique ? "" : "REPEATED IDS", again ? "CHANGED WHEN READ AGAIN" : "",
+              kinds.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: ", "))
     }
 
     /// AGTERM_RECORDS_CHECK=sidebar compares repeated sidebar polls with a growing rollout.

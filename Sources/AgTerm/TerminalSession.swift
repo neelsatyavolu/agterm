@@ -670,6 +670,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         codexTurn = nil
         transcriptTitle = nil
         agentRecordID = nil
+        agentRecordFile = nil
         piRecord = nil
         agentBaseline = nil
         agentBaselineRequested = false
@@ -681,6 +682,8 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
     private var agentPid: pid_t = 0
     /// The conversation `AgentRecords` found this tab in, so no other tab takes it.
     private(set) var agentRecordID: String?
+    /// The file that conversation is in, for the Chat view.
+    private(set) var agentRecordFile: URL?
 
     /// Written atomically by the Pi extension, including after /new and /resume.
     private struct PiRecord: Decodable {
@@ -724,10 +727,11 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
     /// Return presses in this tab, with the agent's own start: after a relaunch there may be no others.
     func agentReturns(since: Date) -> [Date] { ([since] + view.returns).sorted() }
 
-    func updateAgentRecord(_ read: (id: String, usage: AgentUsage)?) {
+    func updateAgentRecord(_ read: (id: String, file: URL?, usage: AgentUsage?)?) {
         guard let read else { return }
         agentRecordID = read.id
-        updateAgentUsage(read.usage)
+        agentRecordFile = read.file
+        if let usage = read.usage { updateAgentUsage(usage) }
     }
 
     var needsTranscriptTitle: Bool {

@@ -14,6 +14,7 @@ enum SlashBuiltins {
         case .agl: agl
         case .agy: agy
         case .pi: pi
+        default: []
         }
         return pairs.map { SlashCommand($0.0, $0.1) }
     }

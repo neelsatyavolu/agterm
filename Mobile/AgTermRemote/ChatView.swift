@@ -1,7 +1,7 @@
 import AgTermCore
 import SwiftUI
 
-/// The conversation agterm reads from Claude Code's or Codex's transcript: your messages,
+/// The conversation agterm reads from the agent's transcript: your messages,
 /// the agent's replies, its thinking and the tools it ran.
 struct ChatView: View {
     /// Without a transcript the Mac sends its screen as one `screen-` entry; Screen shows that better.

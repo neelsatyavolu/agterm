@@ -34,8 +34,8 @@ final class ChatPerfScenarioTests: XCTestCase {
         case .pi:
             return [jsonLine(["type": "message", "id": "u\(i)", "message": ["role": "user", "content": user]]),
                     jsonLine(["type": "message", "id": "a\(i)", "message": ["role": "assistant", "content": [["type": "text", "text": reply]]]])]
-        case .agy:
-            return [] // A database, not lines: see AgyTimelineTests.
+        default:
+            return [] // See AgyTimelineTests and RecordTimelineTests.
         }
     }
 
@@ -61,7 +61,7 @@ final class ChatPerfScenarioTests: XCTestCase {
             return [jsonLine(["type": "message", "id": "c\(i)", "message": ["role": "assistant", "content": [call]]]),
                     jsonLine(["type": "message", "id": "r\(i)", "message": ["role": "toolResult", "toolCallId": "t\(i)",
                                                                               "content": output, "isError": exit != 0]])]
-        case .agy:
+        default:
             return []
         }
     }

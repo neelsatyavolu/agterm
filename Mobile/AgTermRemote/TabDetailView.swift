@@ -2,7 +2,7 @@ import AgTermCore
 import SwiftUI
 import UIKit
 
-/// One tab: its live screen (or, for Claude Code, Codex and Pi, the conversation), any prompt
+/// One tab: its live screen (or, for agents the Mac can read, the conversation), any prompt
 /// waiting for an answer, keys to press, and a reply box.
 struct TabDetailView: View {
     let tabID: String
@@ -21,7 +21,7 @@ struct TabDetailView: View {
 
     private var tab: RemoteTabRow? { remote.tabs.first { $0.id == tabID } }
     private var status: TabStatus { tab?.displayStatus ?? .idle }
-    private var hasChat: Bool { ["claude", "codex", "pi"].contains(tab?.agterm?.agent ?? "") }
+    private var hasChat: Bool { AgTermWire.hasChat(agent: tab?.agterm?.agent) }
     private var showsChat: Bool { hasChat && mode == .chat }
 
     var body: some View {

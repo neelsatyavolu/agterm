@@ -27,7 +27,7 @@ public enum AgentControls {
         switch agent {
         case .claude: claudeModels
         case .grok: grokModels
-        case .codex, .agy, .agl, .pi: []
+        default: []
         }
     }
 
@@ -36,7 +36,7 @@ public enum AgentControls {
         switch agent {
         case .claude: claudeEfforts
         case .grok: grokEfforts
-        case .codex, .agy, .agl, .pi: []
+        default: []
         }
     }
 
@@ -45,13 +45,15 @@ public enum AgentControls {
     public static func effortCommand(_ level: String) -> String { "/effort " + level }
 
     /// What opens the agent's own model picker (agl's list of local models).
-    public static func modelPicker(_ agent: TimelineFeed.Agent) -> String { agent == .agl ? "/models" : "/model" }
+    public static func modelPicker(_ agent: TimelineFeed.Agent) -> String {
+        [.agl, .opencode, .kilo].contains(agent) ? "/models" : "/model"
+    }
 
     /// What opens the agent's own effort picker, when it has one apart from its model picker.
     public static func effortPicker(_ agent: TimelineFeed.Agent) -> String? {
         switch agent {
         case .claude, .grok, .agy: "/effort"
-        case .codex, .agl, .pi: nil
+        default: nil
         }
     }
 

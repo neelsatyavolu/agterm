@@ -10,8 +10,8 @@ extension MainWindowController {
         setChat(chats[session.tabID] == nil, for: session)
     }
 
-    /// Whether agterm can show this tab as a chat: Claude Code, Codex, Grok or agl, with its
-    /// transcript on this Mac (not a cloud tab).
+    /// Whether agterm can show this tab as a chat: an agent whose conversations it reads
+    /// (`TimelineFeed.Agent`), with its transcript on this Mac (not a cloud tab).
     func canChat(_ session: TerminalSession) -> Bool {
         TranscriptFollower.Target(session) != nil
     }

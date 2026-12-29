@@ -231,3 +231,10 @@ final class NewTabOptionsTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(NewTabOptions.self, from: JSONEncoder().encode(options)), options)
     }
 }
+
+final class PhoneChatTests: XCTestCase {
+    func testAgentsWithChatOnThePhone() {
+        for agent in ["claude", "codex", "pi", "agy", "grok", "agl", "opencode", "kilo", "gemini", "kimi", "droid", "cursor-agent", "cline", "auggie", "aider"] { XCTAssertTrue(AgTermWire.hasChat(agent: agent), agent) }
+        for agent in ["amp", "goose", nil] { XCTAssertFalse(AgTermWire.hasChat(agent: agent), agent ?? "shell") }
+    }
+}
