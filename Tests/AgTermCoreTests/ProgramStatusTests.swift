@@ -35,6 +35,15 @@ final class ProgramStatusTests: XCTestCase {
         XCTAssertEqual(s.waiting(now: now.addingTimeInterval(6))?.message, "Sign in required")
     }
 
+    /// Antigravity 1.6 reports this after its turn, for as long as you haven't reviewed a plan it wrote.
+    func testAnUnreviewedPlanIsNotWaitingButACommandIs() {
+        let plan = status("state=blocked:kind=permission:app=antigravity:msg=" + b64("Approve plan"))
+        XCTAssertNil(plan.waiting(now: now))
+        XCTAssertEqual(plan.busy, false)
+        XCTAssertNotNil(status("state=blocked:kind=permission:app=antigravity:msg=" + b64("Run rm -r build?")).waiting(now: now))
+        XCTAssertNotNil(status("state=blocked:kind=permission:app=codex:msg=" + b64("Approve plan")).waiting(now: now))
+    }
+
     func testAReportReplacesItsRecordAndARepeatKeepsItsStart() {
         var s = status("state=working:app=grok:title=\(b64("Fix login")):msg=\(b64("Thinking…"))")
         s.apply(Array("state=working:app=grok".utf8), now: now.addingTimeInterval(9))

@@ -13,7 +13,8 @@ pub fn parse_session(data: &[u8]) -> Option<(String, Option<bool>)> {
     }
     let busy = match record.get("status").and_then(|s| s.as_str()) {
         Some("busy") => Some(true),
-        Some("idle") => Some(false),
+        // "shell": the turn has ended and only its background shells run.
+        Some("idle" | "shell") => Some(false),
         _ => None,
     };
     Some((id.to_string(), busy))
@@ -49,6 +50,7 @@ mod tests {
     #[test]
     fn parses_session_records() {
         assert_eq!(parse_session(br#"{"sessionId":"0f3c9a1e-aaaa","status":"idle"}"#), Some(("0f3c9a1e-aaaa".into(), Some(false))));
+        assert_eq!(parse_session(br#"{"sessionId":"0f3c9a1e-aaaa","status":"shell"}"#), Some(("0f3c9a1e-aaaa".into(), Some(false))), "a background shell isn't a turn");
         assert_eq!(parse_session(br#"{"sessionId":"short"}"#), None);
         assert_eq!(parse_session(br#"{"sessionId":"../../etc/passwd"}"#), None);
         assert_eq!(parse_session(b""), None);

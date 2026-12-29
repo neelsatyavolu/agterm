@@ -129,7 +129,7 @@ final class CloudMove {
         let state = Self.agentState(session)
         let group = session.foregroundGroup
         let stillThere = { session.foregroundGroup == group }
-        let busy = { session.signals.agentBusy == true || session.status == .working }
+        let busy = { session.signals.hasWorkRunning || session.status == .working }
         Self.wait(upTo: item.agent == nil ? 0 : 20, until: { !stillThere() || !busy() }) { _ in
             guard stillThere() else { return next(Frozen(item: item, resume: plain, state: state)) }
             // Only an agent cut off mid-turn is told to continue.

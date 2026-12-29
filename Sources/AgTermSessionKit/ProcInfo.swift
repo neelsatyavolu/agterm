@@ -125,7 +125,8 @@ public enum ProcInfo {
     public static func claudeSessionID(pid: pid_t) -> String? { claudeSession(pid: pid)?.id }
 
     /// Claude Code's record of a running session: its id, and whether it's busy with a turn
-    /// (`status` "busy"/"idle"; nil on versions that don't write it).
+    /// (`status` "busy", "idle", or "shell" once a turn has ended and only its background shells
+    /// run; nil on versions that don't write it).
     public static func claudeSession(pid: pid_t, home: String = NSHomeDirectory()) -> (id: String, busy: Bool?)? {
         let url = URL(fileURLWithPath: home).appendingPathComponent(".claude/sessions/\(pid).json")
         guard let data = try? Data(contentsOf: url),
@@ -133,7 +134,7 @@ public enum ProcInfo {
               let id = record["sessionId"] as? String,
               id.range(of: #"^[0-9A-Za-z-]{8,64}$"#, options: .regularExpression) != nil else { return nil }
         let status = record["status"] as? String
-        return (id, status == "busy" ? true : status == "idle" ? false : nil)
+        return (id, status == "busy" ? true : status == "idle" || status == "shell" ? false : nil)
     }
 
     public static func loginShell() -> String {

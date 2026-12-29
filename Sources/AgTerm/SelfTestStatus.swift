@@ -50,7 +50,7 @@ extension SelfTest {
                 try? await Task.sleep(for: .milliseconds(500))
                 snapshot(window, outDir + "/status-waiting-\(id).png")
             }
-            check("done", await until(6) { tab.status == .done })
+            check("done, with a plan to review", await until(6) { tab.status == .done })
             if FileManager.default.fileExists(atPath: database) {
                 check("model and tokens", await until(8) { tab.agentUsage?.model != nil && tab.agentUsage?.tokens ?? 0 > 0 })
                 print("status: read", tab.agentUsage.map { "\($0)" } ?? "nothing")
@@ -147,7 +147,8 @@ extension SelfTest {
         sleep(4);
         say("state=working:app=antigravity");
         usleep(200000);
-        say("state=done:app=antigravity:title=UGxhbiB0aGUgY2Fmw6kgdHJpcA==");
+        // What it reports after a turn that wrote a plan: "Approve plan".
+        say("state=blocked:kind=permission:app=antigravity:title=UGxhbiB0aGUgY2Fmw6kgdHJpcA==:msg=QXBwcm92ZSBwbGFu");
         sleep(9);
         tcsetattr(0, TCSANOW, &was);
         return 0;

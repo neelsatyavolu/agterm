@@ -59,12 +59,19 @@ public struct ProgramStatus: Equatable, Sendable {
         }
         if state == .blocked { record.kind = pairs["kind"].flatMap(Kind.init) }
         record.app = pairs["app"].flatMap { Self.isSegment($0) ? $0 : nil }
-        if let before = records[id], before.state == state, before.kind == record.kind { record.since = before.since }
+        if Self.isUnreviewedPlan(record) { (record.state, record.kind) = (.done, nil) }
+        if let before = records[id], before.state == record.state, before.kind == record.kind { record.since = before.since }
         updates += 1
         record.order = updates
         records[id] = record
         if records.count > Self.maxRecords, let oldest = records.min(by: { $0.value.order < $1.value.order })?.key { records[oldest] = nil }
         return true
+    }
+
+    /// Antigravity says it's blocked for as long as a plan it wrote hasn't been reviewed, but its
+    /// turn is over and it takes your next message like any other time.
+    private static func isUnreviewedPlan(_ record: Record) -> Bool {
+        record.app == "antigravity" && record.kind == .permission && record.message == "Approve plan"
     }
 
     /// The shell has the terminal again: whatever was running isn't.

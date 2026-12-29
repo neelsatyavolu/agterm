@@ -58,6 +58,10 @@ public struct StatusSignals: Equatable, Sendable {
 
     public init() {}
 
+    /// It's in a turn, or something it started in the background still runs: a shell Claude Code
+    /// left going isn't the tab working, but it would die with the agent.
+    public var hasWorkRunning: Bool { agentBusy == true || program.busy == true }
+
     /// Its agent can't go on until you answer: it says so, or its question is on screen.
     public func needsAnswer(now: Date) -> Bool {
         promptVisible || titleActivity == .waiting || program.waiting(now: now) != nil

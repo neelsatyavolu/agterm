@@ -46,7 +46,7 @@ final class CloudBringBack {
         let plain = tab.resumeCommand()
         guard let job = tab.foregroundJob else { return next(Frozen(tab: tab, resume: nil, cwd: cwd, hasAgent: false)) }
         let stillThere = { tab.pollProcess(); return tab.foregroundJob == job }
-        let busy = { tab.signals.agentBusy == true || tab.status == .working }
+        let busy = { tab.signals.hasWorkRunning || tab.status == .working }
         CloudMove.wait(upTo: hasAgent ? grace : 0, until: { !stillThere() || !busy() }) { _ in
             guard stillThere() else { return next(Frozen(tab: tab, resume: plain, cwd: cwd, hasAgent: hasAgent)) }
             let resume = hasAgent ? (busy() ? tab.resumeCommand(prompt: CloudMove.continuePrompt) : nil) ?? plain : nil

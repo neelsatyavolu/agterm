@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.3 — 2026-12-28
+
+- Fixed: A Claude Code tab no longer says Working when its turn is over and only a background shell is still running. It shows Done, then nothing once you've looked. Your computer still stays awake while the shell runs, if you have that turned on.
+- Fixed: An Antigravity tab no longer says Needs You because a plan it wrote hasn't been reviewed. It still does when it asks to run a command or asks you a question.
+
 ## 1.8.2 — 2026-12-28
 
 - Added: Chat in agterm Remote for Antigravity, Grok, agl, OpenCode, Kilo Code, Gemini CLI, Kimi Code, Droid, Cursor Agent, Cline, Auggie and Aider: replies, and for most of them thinking, commands and edits. The Mac and the iPhone app both need this version.

@@ -139,7 +139,7 @@ extension MainWindowController {
                 CloudReturn.movedAway = false
                 return
             }
-            let idle = remote.filter { $0.signals.agentBusy != true && $0.status != .working }
+            let idle = remote.filter { !$0.signals.hasWorkRunning && $0.status != .working }
             guard !idle.isEmpty, !cloudState.busy else {
                 return DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: step)
             }

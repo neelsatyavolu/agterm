@@ -27,6 +27,26 @@ final class ProgramStatusRulesTests: XCTestCase {
         XCTAssertEqual(StatusRules.status(s, now: now), .waiting)
     }
 
+    /// Claude 2.1.358 after a turn that left a shell running: its reports say working, its session file doesn't.
+    func testABackgroundShellIsNotWorkingButStillRuns() {
+        var s = signals("state=working:app=claude-code", "state=working:app=claude-code:id=badwp19cc")
+        s.agentBusy = false
+        s.lastWorking = now.addingTimeInterval(-5)
+        XCTAssertEqual(StatusRules.status(s, now: now), .done)
+        s.lastSeen = now
+        XCTAssertEqual(StatusRules.status(s, now: now), .idle)
+        XCTAssertTrue(s.hasWorkRunning)
+        s.program.apply(Array("state=clear:id=badwp19cc".utf8), now: now)
+        s.program.apply(Array("state=done:app=claude-code".utf8), now: now)
+        XCTAssertFalse(s.hasWorkRunning)
+    }
+
+    func testAntigravityWithAnUnreviewedPlanIsDone() {
+        var s = signals("state=working:app=antigravity", "state=blocked:kind=permission:app=antigravity:msg=QXBwcm92ZSBwbGFu")
+        s.lastWorking = now.addingTimeInterval(-5)
+        XCTAssertEqual(StatusRules.status(s, now: now), .done)
+    }
+
     func testABellIsNotAQuestionWhenTheProgramReports() {
         var s = signals("state=idle")
         s.lastBell = now

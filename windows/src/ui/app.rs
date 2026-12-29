@@ -202,7 +202,7 @@ impl App {
                 news.push((tab.id.clone(), tab.title(), tab.folder(), tab.status, tab.need.clone()));
             }
         }
-        let busy = self.settings.keep_awake && self.tabs.iter().any(|t| t.agent.is_some() && t.status == Status::Working);
+        let busy = self.settings.keep_awake && self.tabs.iter().any(|t| t.agent.is_some() && (t.status == Status::Working || t.term.program.lock().unwrap().busy() == Some(true)));
         if busy != self.awake {
             self.awake = busy;
             crate::awake::set(busy);
