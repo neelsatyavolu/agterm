@@ -28,6 +28,16 @@ Use `AGTERM_MCP=0 pi` for an unmodified launch. Print, RPC and restricted-tool i
 also skip the extension. Run `node scripts/pi-check.mjs` with Pi on PATH to check tool calls
 against a loopback model using a disposable memory store.
 
+## Oh My Pi and OpenCode 2
+
+omp has no option for a server, but it loads a Claude Code plugin from `--plugin-dir`, so each tab
+gets a small one with the server in its `.mcp.json`. The instructions go in with
+`--append-system-prompt <file>`, unless you pass your own. Print, RPC and no-tools runs get neither.
+
+OpenCode 2 starts one background server that every later run shares, with the config and tab ID of
+the run that started it. agterm adds `--standalone`, so a tab's tools know which tab they are in.
+It leaves out the flag when you pass `--server` or `--standalone`, and for OpenCode 1.
+
 ## Tools
 
 | Group | Tools |

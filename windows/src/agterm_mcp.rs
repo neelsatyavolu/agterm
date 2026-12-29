@@ -111,7 +111,7 @@ says which and whether each answers.", names.join(", "))
 pub fn prompt_args(agent: &str, prompt: &str) -> Option<Vec<String>> {
     let prompt = prompt.to_string();
     Some(match agent {
-        "claude" | "codex" | "grok" | "cursor-agent" | "agl" | "pi" => vec![prompt],
+        "claude" | "codex" | "grok" | "cursor-agent" | "agl" | "pi" | "omp" => vec![prompt],
         "gemini" | "agy" | "qwen" => vec!["-i".into(), prompt],
         "opencode" => vec!["--prompt".into(), prompt],
         _ => return None,

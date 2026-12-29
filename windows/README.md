@@ -86,7 +86,7 @@ No administrator rights are needed. Settings and tabs are kept in `%APPDATA%\agt
   has one), needs you when a permission prompt is on screen (the Mac app's prompt rules), done
   when it finished while you were in another tab, idle otherwise.
 - **The agterm MCP server.** In every tab, agterm's folder of agent wrappers comes first on PATH.
-  `claude`, `codex`, `opencode`, `kilo` and `amp` run through `agterm-exec.exe`, which starts the
+  `claude`, `codex`, `opencode`, `kilo`, `amp` and `omp` run through `agterm-exec.exe`, which starts the
   real program with agterm's MCP server (with project memory when the folder is a git repo) and the
   tab's id (`AGMUX_THREAD_ID`) and socket (`AGTERM_TEAM_SOCK`), the same arguments the Mac app adds.
   Servers you configured yourself win. `AGTERM_MCP=0` turns it off for one run.

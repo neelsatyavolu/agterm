@@ -36,6 +36,7 @@ pub const ALL: &[AgentKind] = &[
     a("kiro", "Kiro CLI", &["kiro-cli"]),
     a("continue", "Continue", &["cn"]),
     a("pi", "Pi", &["pi"]),
+    a("omp", "Oh My Pi", &["omp"]),
 ];
 
 pub fn named(id: &str) -> Option<&'static AgentKind> {
@@ -85,6 +86,10 @@ fn by_name(name: &str) -> Option<&'static str> {
 /// The agent's short name for a process's argv, or None for anything else.
 pub fn agent_for_argv(argv: &[String]) -> Option<&'static str> {
     let first = argv.first()?;
+    // omp's helpers run in a folder of their own.
+    if argv.iter().any(|a| a.starts_with("__omp_")) {
+        return None;
+    }
     let program = program_stem(first);
     if let Some(id) = by_name(&program) {
         return Some(id);
@@ -94,6 +99,10 @@ pub fn agent_for_argv(argv: &[String]) -> Option<&'static str> {
     }
     // node …\node_modules\@anthropic-ai\claude-code\cli.js, python …\Scripts\aider
     let script = argv[1..].iter().find(|a| !a.starts_with('-'))?;
+    // omp's package has Pi's name: …\node_modules\@oh-my-pi\pi-coding-agent\…
+    if script.split(['/', '\\']).any(|part| part == "@oh-my-pi") {
+        return Some("omp");
+    }
     let parts: Vec<&str> = script.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
     for (i, part) in parts.iter().enumerate().rev() {
         let lower = part.to_ascii_lowercase();
@@ -117,6 +126,9 @@ mod tests {
     fn recognises_pi_from_its_npm_package() {
         assert_eq!(agent_for_argv(&argv(&["node", r"C:\npm\node_modules\@mariozechner\pi-coding-agent\dist\cli.js"])), Some("pi"));
         assert_eq!(agent_for_argv(&argv(&["node", "/usr/lib/node_modules/@earendil-works/pi-coding-agent/dist/cli.js"])), Some("pi"));
+        assert_eq!(agent_for_argv(&argv(&["bun", r"C:\bun\node_modules\@oh-my-pi\pi-coding-agent\dist\cli.js"])), Some("omp"));
+        assert_eq!(agent_for_argv(&argv(&["omp.exe"])), Some("omp"));
+        assert_eq!(agent_for_argv(&argv(&["omp.exe", "__omp_worker_daemon"])), None);
     }
 
     #[test]

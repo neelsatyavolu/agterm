@@ -51,19 +51,24 @@ extension AgentIntegration {
             break
         }
         guard !servers.isEmpty else { return nil }
+        let tab = env["AGTERM_TAB_ID"]
         switch agent {
+        case "omp":
+            guard let dir = writePlugin(AgentMCPLaunch.ompPlugin(servers: servers), in: "omp-plugins", tabID: tab) else { return nil }
+            return AgentMCPLaunch.omp(userArgs: userArgs, pluginDir: dir, instructionsFile: instructions.isEmpty ? nil : instructionsFile(instructions, tabID: tab))
         case "amp":
             return AgentMCPLaunch.amp(userArgs: userArgs, servers: servers)
         case "cursor-agent":
-            guard let dir = writeCursorPlugin(servers: servers, instructions: instructions, tabID: env["AGTERM_TAB_ID"]) else { return nil }
+            guard let dir = writePlugin(AgentMCPLaunch.cursorPlugin(servers: servers, instructions: instructions), in: "cursor-plugins", tabID: tab) else { return nil }
             return AgentMCPLaunch.cursor(userArgs: userArgs, pluginDir: dir)
         default:
             // Keep unrelated inline settings when retiring an old memory registration.
             guard let variable = AgentMCPLaunch.inlineConfigVariable(agent), inline == nil || configured.contains("agmux-memory"),
-                  let config = AgentMCPLaunch.openCodeConfig(servers: servers, instructionsFile: instructions.isEmpty ? nil : instructionsFile(instructions, tabID: env["AGTERM_TAB_ID"]), existing: inline)
+                  let config = AgentMCPLaunch.openCodeConfig(servers: servers, instructionsFile: instructions.isEmpty ? nil : instructionsFile(instructions, tabID: tab), existing: inline)
             else { return nil }
             setenv(variable, config, 1)
-            return nil
+            guard agent == "opencode", let real = findOnPath(agent, excluding: binDir.path) else { return nil }
+            return AgentMCPLaunch.openCode(userArgs: userArgs, majorVersion: majorVersion(real))
         }
     }
 
@@ -79,7 +84,7 @@ extension AgentIntegration {
     /// paired computers, all through the app's socket. Nil without Node.js 22 or later.
     private static func agtermServer(cwd: String, env: [String: String], configured: Set<String>) -> MCPServer? {
         guard wantMemory || wantConsult, let bundle = mcpBundle(), let node = findOnPath("node", excluding: nil),
-              nodeMajorVersion(node) >= 22 else { return nil }
+              majorVersion(node) >= 22 else { return nil }
         var serverEnv = ["PATH": env["PATH"] ?? "", "AGTERM_TEAM_SOCK": TeamSessions.socketPath]
         let tab = env["AGTERM_TAB_ID"]
         serverEnv["AGTERM_TAB_ID"] = tab
@@ -149,16 +154,16 @@ extension AgentIntegration {
         }
     }
 
-    /// Writes agterm's Cursor plugin for one tab (its servers carry the tab's session) and drops
-    /// ones a week old. Returns the plugin folder.
-    private static func writeCursorPlugin(servers: [MCPServer], instructions: String, tabID: String?) -> String? {
-        let root = supportDir.appendingPathComponent("cursor-plugins", isDirectory: true)
+    /// Writes agterm's Cursor or omp plugin for one tab (its servers carry the tab's session) and
+    /// drops ones a week old. Returns the plugin folder.
+    private static func writePlugin(_ plugin: [String: String], in folder: String, tabID: String?) -> String? {
+        let root = supportDir.appendingPathComponent(folder, isDirectory: true)
         let files = FileManager.default
         removeWeekOld(in: root)
         let dir = root.appendingPathComponent(fileName(tabID), isDirectory: true)
         do {
             try? files.removeItem(at: dir)
-            for (path, text) in AgentMCPLaunch.cursorPlugin(servers: servers, instructions: instructions) {
+            for (path, text) in plugin {
                 let url = dir.appendingPathComponent(path)
                 try files.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try text.write(to: url, atomically: true, encoding: .utf8)
@@ -243,16 +248,15 @@ extension AgentIntegration {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
-    private static func nodeMajorVersion(_ node: String) -> Int {
+    private static func majorVersion(_ program: String) -> Int {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: node)
+        process.executableURL = URL(fileURLWithPath: program)
         process.arguments = ["--version"]
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
         guard (try? process.run()) != nil else { return 0 }
         process.waitUntilExit()
-        let version = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        return Int(version.trimmingCharacters(in: .whitespacesAndNewlines).dropFirst().prefix { $0 != "." }) ?? 0
+        return AgentMCPLaunch.majorVersion(String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self))
     }
 }

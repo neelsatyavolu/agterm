@@ -30,6 +30,15 @@ public enum SlashCatalog {
                     SlashCommand("skill:" + $0.name, $0.about)
                 }
             }
+        case .omp:
+            [URL(fileURLWithPath: cwd).appendingPathComponent(".omp"), homes.user.appendingPathComponent(".omp/agent")].flatMap { dir in
+                files(in: dir.appendingPathComponent("commands")) + skills(in: dir.appendingPathComponent("skills")).map {
+                    SlashCommand("skill:" + $0.name, $0.about)
+                }
+            }
+        case .opencode:
+            folders(from: cwd, homes: homes).map { $0.appendingPathComponent(".opencode") }.flatMap(skillsAndCommands)
+                + skillsAndCommands(homes.user.appendingPathComponent(".config/opencode"))
         case .agy: agy(cwd: cwd, homes: homes)
         default: []
         }

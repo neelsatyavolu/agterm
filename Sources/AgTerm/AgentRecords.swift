@@ -3,12 +3,12 @@ import Foundation
 import SQLite3
 
 /// Finds and reads the conversation of a tab whose agent doesn't say which one it's in: OpenCode,
-/// Kilo Code, Pi, Gemini CLI, Kimi Code and Droid, and, for the Chat view only, Cursor Agent, Cline,
+/// Kilo Code, Pi, omp, Gemini CLI, Kimi Code and Droid, and, for the Chat view only, Cursor Agent, Cline,
 /// Auggie and Aider. It's the one named on the command line, or the newest this run started in its
 /// folder. Rather nothing than another tab's figures.
 /// Used from one queue at a time.
 final class AgentRecords {
-    static let agents: Set<String> = chatOnly.union(["opencode", "kilo", "pi", "gemini", "kimi", "droid"])
+    static let agents: Set<String> = chatOnly.union(["opencode", "kilo", "pi", "omp", "gemini", "kimi", "droid"])
     /// These don't record tokens agterm can count.
     static let chatOnly: Set<String> = ["cursor-agent", "cline", "auggie", "aider"]
 
@@ -24,8 +24,12 @@ final class AgentRecords {
     }
 
     func read(_ target: AgentConversation.Target) -> (id: String, file: URL?, tally: AgentTally)? {
-        let selected = target.agent == "pi" ? pi.conversation(for: target) : AgentConversation.pick(from: conversations(target), for: target)
-        guard let conversation = selected else { return nil }
+        // omp's sessions are Pi's kind of file; which one is open it says itself.
+        guard target.agent != "omp" || target.piSessionFile != nil else { return nil }
+        let selected = ["pi", "omp"].contains(target.agent) ? pi.conversation(for: target) : AgentConversation.pick(from: conversations(target), for: target)
+        guard var conversation = selected else { return nil }
+        // Its subagents' are in a folder named like its own.
+        if target.agent == "omp" { conversation.files += Self.list(conversation.files[0].deletingPathExtension()).filter { $0.pathExtension == "jsonl" } }
         // Kimi's subagents' files are beside its own.
         let file = conversation.files.first { $0.path.hasSuffix("/main/wire.jsonl") } ?? conversation.files.first
         if Self.chatOnly.contains(target.agent) { return (conversation.id, file, AgentTally()) }
@@ -49,7 +53,9 @@ final class AgentRecords {
                 let offset = read.offsets[file] ?? 0
                 guard let size, size > offset else { continue }
                 var tally = read.tally
-                guard let end = TranscriptFile.read(file.path, from: offset, line: { tally.feed($0, agent: target.agent) }) else { continue }
+                guard let end = TranscriptFile.read(file.path, from: offset, line: {
+                    tally.feed($0, agent: target.agent, subagent: target.agent == "omp" && file != conversation.files[0] ? file.lastPathComponent : nil)
+                }) else { continue }
                 (read.tally, read.offsets[file]) = (tally, end)
             }
             // Its totals are in a file of their own, which can come later than its first edit.
@@ -162,62 +168,5 @@ final class AgentRecords {
 
     private static func json(_ file: URL) -> [String: Any]? {
         (try? Data(contentsOf: file)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
-    }
-
-    // MARK: OpenCode's database
-
-    private static func sessions(_ database: URL, cwd: String) -> [AgentConversation] {
-        guard FileManager.default.fileExists(atPath: database.path) else { return [] }
-        let sql = "SELECT id, title, time_created, time_updated FROM session WHERE directory = ? AND parent_id IS NULL ORDER BY time_updated DESC LIMIT 50"
-        return AgyConversations.query(database, sql, bind: [cwd]) { row in
-            func date(_ column: Int32) -> Date { Date(timeIntervalSince1970: Double(sqlite3_column_int64(row, column)) / 1000) }
-            return AgentConversation(id: text(row, 0), created: date(2), changed: date(3), files: [database], title: text(row, 1))
-        } ?? []
-    }
-
-    /// The conversation's messages and its subagents', written since `since` (milliseconds).
-    private static func messages(_ database: URL, session: String, since: Int) -> [(id: String, data: String, changed: Int)]? {
-        let sql = """
-            WITH RECURSIVE family(id) AS (SELECT ? UNION SELECT s.id FROM session s JOIN family f ON s.parent_id = f.id)
-            SELECT id, data, time_updated FROM message WHERE session_id IN (SELECT id FROM family) AND time_updated >= ?
-            AND json_extract(data, '$.role') = 'assistant' ORDER BY time_created, id
-            """
-        return AgyConversations.query(database, sql, bind: [session, since]) { (text($0, 0), text($0, 1), Int(sqlite3_column_int64($0, 2))) }
-    }
-
-    /// The edits in the same conversations; a new file's says nothing but its text.
-    private static func edits(_ database: URL, session: String, since: Int) -> [(id: String, changed: Int, added: Int, removed: Int, written: String?)]? {
-        let sql = """
-            WITH RECURSIVE family(id) AS (SELECT ? UNION SELECT s.id FROM session s JOIN family f ON s.parent_id = f.id)
-            SELECT id, time_updated,
-                COALESCE(json_extract(data, '$.state.metadata.filediff.additions'), 0) + COALESCE((SELECT SUM(COALESCE(json_extract(e.value, '$.additions'), json_extract(e.value, '$.filediff.additions'))) FROM json_each(COALESCE(json_extract(data, '$.state.metadata.files'), json_extract(data, '$.state.metadata.results'), '[]')) e), 0),
-                COALESCE(json_extract(data, '$.state.metadata.filediff.deletions'), 0) + COALESCE((SELECT SUM(COALESCE(json_extract(e.value, '$.deletions'), json_extract(e.value, '$.filediff.deletions'))) FROM json_each(COALESCE(json_extract(data, '$.state.metadata.files'), json_extract(data, '$.state.metadata.results'), '[]')) e), 0),
-                CASE WHEN json_extract(data, '$.tool') = 'write' AND json_extract(data, '$.state.metadata.filediff') IS NULL THEN json_extract(data, '$.state.input.content') END
-            FROM part WHERE session_id IN (SELECT id FROM family) AND time_updated >= ?
-            AND json_extract(data, '$.type') = 'tool' AND json_extract(data, '$.state.status') = 'completed'
-            AND json_extract(data, '$.tool') IN ('edit', 'multiedit', 'write', 'apply_patch', 'patch')
-            """
-        return AgyConversations.query(database, sql, bind: [session, since]) { row in
-            func int(_ column: Int32) -> Int { Int(sqlite3_column_int64(row, column)) }
-            return (text(row, 0), int(1), int(2), int(3), sqlite3_column_type(row, 4) == SQLITE_NULL ? nil : text(row, 4))
-        }
-    }
-
-    /// The newest parts of one conversation (not its subagents'), oldest first, for the Chat view.
-    static func parts(_ database: URL, session: String, limit: Int = 3_000) -> [OpenCodePart]? {
-        let sql = """
-            SELECT m.id, json_extract(m.data, '$.role'), m.time_created, json_extract(m.data, '$.modelID'),
-                COALESCE(json_extract(m.data, '$.error.data.message'), json_extract(m.data, '$.error.name')), p.id, p.data
-            FROM message m LEFT JOIN part p ON p.message_id = m.id WHERE m.session_id = ?
-            ORDER BY m.time_created DESC, m.id DESC, p.id DESC LIMIT ?
-            """
-        return AgyConversations.query(database, sql, bind: [session, limit]) { row in
-            OpenCodePart(message: text(row, 0), role: text(row, 1), created: Int(sqlite3_column_int64(row, 2)), model: text(row, 3),
-                         error: text(row, 4), id: text(row, 5), data: text(row, 6))
-        }?.reversed()
-    }
-
-    private static func text(_ row: OpaquePointer?, _ column: Int32) -> String {
-        sqlite3_column_text(row, column).map { String(cString: $0) } ?? ""
     }
 }

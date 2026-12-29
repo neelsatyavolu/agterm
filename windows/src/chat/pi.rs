@@ -14,7 +14,8 @@ fn numbered(diff: &str) -> Vec<Line> {
             _ => Kind::Context,
         };
         let row = line.get(1..)?.trim_start();
-        let (number, text) = row.split_once(' ').unwrap_or(("", row));
+        // omp's reads "+12|text".
+        let (number, text) = row.split_once([' ', '|']).unwrap_or(("", row));
         Some(Line { kind, number: number.parse().ok(), text: text.into() })
     }).collect()
 }
@@ -80,7 +81,14 @@ pub(super) fn line(feed: &mut Feed, entry: &Value) {
         Some("toolResult") => {
             let Some(id) = msg["toolCallId"].as_str() else { return };
             let details = &msg["details"];
+            let cwd = feed.cwd.clone();
             feed.finish(id, &tools::text(content), msg["isError"] == true, |step| {
+                // omp's edits name their files only in the result.
+                let edited = details["editedPaths"].as_array().map_or(&[][..], Vec::as_slice);
+                if let Some(path) = details["path"].as_str().or(edited.first().and_then(Value::as_str)).filter(|_| step.subject.is_empty()) {
+                    let more = if edited.len() > 1 { format!(" and {} more", edited.len() - 1) } else { String::new() };
+                    step.subject = tools::short_path(path, &cwd) + &more;
+                }
                 if let Some(patch) = details["patch"].as_str() {
                     step.diff = tools::patch(patch);
                 } else if let Some(diff) = details["diff"].as_str() {
@@ -102,6 +110,17 @@ pub(super) fn line(feed: &mut Feed, entry: &Value) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_omp_edit_names_its_files_in_the_result() {
+        let mut feed = Feed::default();
+        for (id, details) in [("a", json!({"editedPaths": ["x.rs", "y.rs", "z.rs"], "diff": " 1|one\n-2|two\n+2|TWO"})), ("b", json!({"path": "/w/q.rs", "editedPaths": ["q.rs"]}))] {
+            line(&mut feed, &json!({"message": {"role": "assistant", "content": [{"type": "toolCall", "id": id, "name": "edit", "arguments": {"input": "…"}}]}}));
+            line(&mut feed, &json!({"message": {"role": "toolResult", "toolCallId": id, "content": "", "details": details}}));
+        }
+        assert!(matches!(&feed.entries[0].row, Row::Step(s) if s.subject == "x.rs and 2 more" && s.counts() == (1, 1) && s.diff[2].number == Some(2) && s.diff[2].text == "TWO"));
+        assert!(matches!(&feed.entries[1].row, Row::Step(s) if s.subject == "/w/q.rs"));
+    }
 
     #[test]
     fn follows_the_active_pi_branch() {

@@ -10,6 +10,17 @@ pub fn major_version(output: &str) -> Option<u32> {
     output.trim().strip_prefix('v')?.split('.').next()?.parse().ok()
 }
 
+/// The major version a CLI prints for `--version` ("opencode v2.6.7", "1.19.6"); 0 when it says none.
+pub fn program_version(program: &Path) -> u32 {
+    let out = hidden(&mut Command::new(program)).arg("--version").output();
+    out.map_or(0, |out| any_major(&String::from_utf8_lossy(&out.stdout)))
+}
+
+fn any_major(text: &str) -> u32 {
+    let word = text.split_whitespace().map(|w| w.trim_start_matches('v')).find(|w| w.contains('.') && w.starts_with(|c: char| c.is_ascii_digit()));
+    word.and_then(|w| w.split('.').next()?.parse().ok()).unwrap_or(0)
+}
+
 fn same_dir(a: &Path, b: &Path) -> bool {
     let norm = |p: &Path| p.to_string_lossy().trim_end_matches(['/', '\\']).to_lowercase();
     norm(a) == norm(b)
@@ -69,6 +80,7 @@ mod tests {
 
     #[test]
     fn parses_node_versions() {
+        assert_eq!(["opencode v2.6.7\n", "1.19.6", "nope"].map(any_major), [2, 1, 0]);
         assert_eq!(major_version("v22.11.0\n"), Some(22));
         assert_eq!(major_version("18.0.0"), None);
         assert_eq!(major_version(""), None);

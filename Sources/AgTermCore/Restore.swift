@@ -314,7 +314,7 @@ public enum AgentResume {
         "grok": ["--continue"], "agl": ["--resume"], "gemini": ["--resume", "latest"], "agy": ["--continue"],
         "cursor-agent": ["--continue"], "opencode": ["--continue"], "kimi": ["--continue"],
         "aider": ["--restore-chat-history"], "droid": ["--resume"], "kilo": ["--continue"],
-        "auggie": ["--continue"], "pi": ["--continue"], "copilot": ["--continue"], "goose": ["session", "--resume"],
+        "auggie": ["--continue"], "pi": ["--continue"], "omp": ["--continue"], "copilot": ["--continue"], "goose": ["session", "--resume"],
     ]
 
     /// How each agent is told which conversation to go on with (from each CLI's --help). Gemini
@@ -329,8 +329,9 @@ public enum AgentResume {
     /// for one-shot runs (`-p`), which have nothing to come back to.
     public static func continueCommandLine(agent: String, argv: [String], conversation: String? = nil) -> String? {
         guard let kind = AgentKind.named(agent), var flags = continueLatest[kind.id],
-              !argv.dropFirst().contains(where: { ["-p", "--print", "--prompt"].contains($0) }) else { return nil }
-        if kind.id == "pi" {
+              // OpenCode's is the first message of an ordinary session.
+              kind.id == "opencode" || !argv.dropFirst().contains(where: { ["-p", "--print", "--prompt"].contains($0) }) else { return nil }
+        if kind.id == "pi" || kind.id == "omp" {
             let mode = PiSessions.value("--mode", in: argv)
             guard !argv.contains("--no-session"), mode != "rpc", mode != "json", !argv.contains("--export") else { return nil }
             // Older workspaces used <date>_<uuid>. New records keep the full path, which
@@ -346,7 +347,9 @@ public enum AgentResume {
             } else if argv.contains("--fork") {
                 return nil
             }
-            if let directory = PiSessions.value("--session-dir", in: argv) { flags += ["--session-dir", directory] }
+            for flag in ["--session-dir", "--profile"] {
+                if let value = PiSessions.value(flag, in: argv) { flags += [flag, value] }
+            }
             // This line is typed into a terminal. A path may contain literal control keys.
             guard flags.allSatisfy({ $0.rangeOfCharacter(from: .controlCharacters) == nil }) else { return nil }
         } else if let flag = byID[kind.id], let id = conversation,

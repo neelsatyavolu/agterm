@@ -199,7 +199,7 @@ struct RecordTimeline {
     }
 
     private mutating func add(openCode part: JSONValue, _ row: OpenCodePart) {
-        let ts = part.pointer("/time/start")?.int ?? row.created
+        let ts = part.pointer("/time/start")?.int ?? part.pointer("/time/created")?.int ?? row.created
         switch part["type"]?.string {
         case "text":
             guard part["synthetic"]?.bool != true else { return }
@@ -207,10 +207,15 @@ struct RecordTimeline {
         case "reasoning": say("thinking", part["text"]?.string, id: row.id, ts: ts)
         case "tool":
             guard let state = part["state"] else { return }
-            call(part["tool"]?.string, state["input"], callID: row.id, id: row.id, ts: state.pointer("/time/start")?.int ?? ts)
-            let end = state.pointer("/time/end")?.int ?? ts
-            if state["status"]?.string == "completed" { result(row.id, Self.text(state["output"]), isError: false, ts: end) }
-            if state["status"]?.string == "error" { result(row.id, Self.text(state["error"]), isError: true, ts: end) }
+            // OpenCode 2 has other names for the same things, and runs its MCP tools from code it writes.
+            let code = state.pointer("/input/code").map { JSONValue.object(["description": $0]) }
+            call(code == nil ? (part["tool"] ?? part["name"])?.string : "Code", code ?? state["input"], callID: row.id, id: row.id,
+                 ts: state.pointer("/time/start")?.int ?? ts)
+            let end = state.pointer("/time/end")?.int ?? part.pointer("/time/completed")?.int ?? ts
+            if state["status"]?.string == "completed" { result(row.id, Self.text(state["output"] ?? state["content"]), isError: false, ts: end) }
+            if state["status"]?.string == "error" {
+                result(row.id, Self.text(state.pointer("/error/message") ?? state["error"]), isError: true, ts: end)
+            }
         default: break
         }
     }

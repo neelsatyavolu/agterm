@@ -128,9 +128,10 @@ fn made(path: &Path) -> Option<u64> {
     time.duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs())
 }
 
-/// Pi's and Droid's files start with their ID and folder.
+/// Pi's and Droid's files start with their ID and folder; omp's have a title above that.
 fn headed_meta(path: &Path) -> Option<Meta> {
-    let line = first_line(path)?;
+    let lines = BufReader::new(std::fs::File::open(path).ok()?.take(4_000_000)).lines().take(2);
+    let line = lines.map_while(Result::ok).filter_map(|l| serde_json::from_str::<Value>(&l).ok()).find(|l| l["type"] != "title")?;
     let text = |k: &str| line[k].as_str().map(String::from);
     let created = line["timestamp"].as_str().and_then(crate::iso::parse).map(|t| t as u64);
     Some(Meta { id: text("id")?, cwd: text("cwd")?, created: created.or_else(|| made(path))? })
@@ -201,7 +202,7 @@ impl Finder {
                 let sessions = folders.into_iter().filter(|f| changed_since(f, running.start)).flat_map(|f| children(&f));
                 self.newest(sessions, running, taken, false, grok_meta)
             }
-            "pi" if running.argv.iter().any(|a| a == "--no-session") => None,
+            "pi" | "omp" if running.argv.iter().any(|a| a == "--no-session") => None,
             "pi" => {
                 let root = std::env::var_os("PI_CODING_AGENT_DIR").map(PathBuf::from).filter(|_| home == crate::claude::home())
                     .unwrap_or_else(|| home.join(".pi/agent")).join("sessions");
@@ -213,6 +214,16 @@ impl Finder {
                     files(&root, "jsonl").collect::<Vec<_>>()
                 };
                 self.newest(paths.into_iter(), running, taken, resumed(running), headed_meta)
+            }
+            "omp" => {
+                let root = std::env::var_os("PI_CODING_AGENT_DIR").map(PathBuf::from).filter(|_| home == crate::claude::home());
+                let profile = running.argv.iter().position(|a| a == "--profile").and_then(|at| running.argv.get(at + 1)).map(String::as_str)
+                    .or_else(|| running.argv.iter().find_map(|a| a.strip_prefix("--profile="))).filter(|p| !p.is_empty() && *p != "default");
+                let root = match profile {
+                    Some(name) => home.join(".omp/profiles").join(name).join("agent"),
+                    None => root.unwrap_or_else(|| home.join(".omp/agent")),
+                };
+                self.newest(files(&root.join("sessions"), "jsonl"), running, taken, resumed(running), headed_meta)
             }
             "droid" => self.newest(files(&home.join(".factory").join("sessions"), "jsonl"), running, taken, resumed(running), headed_meta),
             "gemini" => {

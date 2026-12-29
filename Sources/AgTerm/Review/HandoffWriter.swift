@@ -28,11 +28,13 @@ enum HandoffWriter {
         let cwd = session.cwd, branch = session.git?.branch
         let claudeID = session.claudeSessionID, started = session.agentStartedAt
         let piFile = session.piSessionFile ?? session.agentRecordID
+        let recordID = session.agentRecordID, recordFile = session.agentRecordFile
         let screen = session.recentText(rows: 600)
         DispatchQueue.global(qos: .userInitiated).async {
             let result: Result<String, Failure>
             do {
-                let text = brief(agent: agent, cwd: cwd, branch: branch, claudeID: claudeID, started: started, piFile: piFile, screen: screen)
+                let text = brief(agent: agent, cwd: cwd, branch: branch, claudeID: claudeID, started: started, piFile: piFile,
+                                 openCode: agent == "opencode" ? recordID.flatMap { id in recordFile.flatMap { AgentRecords.parts($0, session: id) } } : nil, screen: screen)
                 let path = try write(text, cwd: cwd, from: agent, to: target)
                 result = .success(target.commandLine(prompt: Handoff.prompt(briefPath: path, fromAgent: agent)))
             } catch let failure as Failure {
@@ -44,10 +46,16 @@ enum HandoffWriter {
         }
     }
 
-    private static func brief(agent: String, cwd: String, branch: String?, claudeID: String?, started: Date?, piFile: String?, screen: String) -> String {
+    private static func brief(agent: String, cwd: String, branch: String?, claudeID: String?, started: Date?, piFile: String?,
+                              openCode: [OpenCodePart]?, screen: String) -> String {
         let entries: [MobileTimelineEntry]? = {
-            if agent == "pi", let piFile, let data = try? Data(contentsOf: URL(fileURLWithPath: piFile), options: .mappedIfSafe) {
-                var feed = TimelineFeed(agent: .pi)
+            if let openCode {
+                var feed = TimelineFeed(agent: .opencode)
+                feed.load(openCode: openCode)
+                return feed.entries
+            }
+            if agent == "pi" || agent == "omp", let piFile, let data = try? Data(contentsOf: URL(fileURLWithPath: piFile), options: .mappedIfSafe) {
+                var feed = TimelineFeed(agent: agent == "pi" ? .pi : .omp)
                 _ = feed.feed(chunk: data)
                 return feed.entries
             }

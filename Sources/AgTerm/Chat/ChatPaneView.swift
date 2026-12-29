@@ -162,10 +162,10 @@ final class ChatPaneView: NSView {
         composer.answersPrompt = card.isApproval
         composer.drivesScreen = !card.isHidden && !card.isApproval
         let agent = fixture?.agent ?? session.agentName.flatMap(TimelineFeed.Agent.init(rawValue:))
-        let readsFiles = [.claude, .codex, .grok, .agy, .pi].contains(agent)
+        let readsFiles = [.claude, .codex, .grok, .agy, .pi, .omp].contains(agent)
         if composer.mentionsFiles != readsFiles { composer.mentionsFiles = readsFiles }
         // A cloud tab's agent can't read a file saved on this Mac.
-        composer.attachesImages = [.claude, .codex, .grok, .pi].contains(agent) && !session.isCloud
+        composer.attachesImages = [.claude, .codex, .grok, .pi, .omp].contains(agent) && !session.isCloud
         readTranscript(working: working, live: liveOverride ?? (working || !card.isHidden))
         composer.info = info(session, agent: agent)
     }

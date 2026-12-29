@@ -40,12 +40,15 @@ pub fn run(argv0: &str, mut args: Vec<String>) -> i32 {
         args = permissions::skipping(kind, args);
     }
     let mut command = Command::new(&real);
-    let interactive = kind != "pi" || (std::io::stdin().is_terminal() && std::io::stdout().is_terminal());
+    let interactive = !matches!(kind, "pi" | "omp") || (std::io::stdin().is_terminal() && std::io::stdout().is_terminal());
     if interactive && std::env::var("AGTERM_MCP").as_deref() != Ok("0") {
         let ctx = context(kind, batch);
         let plan = launch::plan(kind, &args, &ctx, |text| instructions_file(&ctx.tab_id, text));
         if let Some(plan) = plan {
             args = plan.args;
+            if kind == "opencode" {
+                args = mcp::opencode_args(args, node::program_version(&real));
+            }
             for (key, value) in plan.env {
                 let value = match std::env::var(&key) {
                     Ok(existing) if !existing.is_empty() && mcp::inline_config_variable(kind) == Some(&key) => merge_inline(&existing, &value),

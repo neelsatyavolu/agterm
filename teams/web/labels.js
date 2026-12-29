@@ -10,6 +10,7 @@ const PROVIDER_LABELS = {
   cursor: "Cursor",
   kimi: "Kimi",
   opencode: "OpenCode",
+  omp: "Oh My Pi",
   mlx: "MLX",
   other: "Other",
   unknown: "Unknown",

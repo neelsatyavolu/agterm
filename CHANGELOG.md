@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.8.4 — 2026-12-28
+
+- Added: Oh My Pi (omp) works like the other agents on Mac and Windows. Its tabs show its logo (on Mac), status, title, model, tokens, cost and lines changed, and ask for you when it has a question. Chat works on Mac, Windows and in agterm Remote. omp gets agterm's tools and shared memory, and its conversation comes back when agterm reopens your tabs.
+- Added: Chat for OpenCode on Windows.
+- Fixed: Pi and Oh My Pi tabs show the conversation's name, or your first message until it has one, instead of "π" and the folder.
+- Fixed: OpenCode 2 tabs show their model, tokens, cost, lines changed and Chat again. OpenCode 2 moved its conversations to a new place.
+- Fixed: Each OpenCode 2 tab gets agterm's tools as itself. Before, tabs shared one OpenCode server and could act as each other.
+- Fixed: A new OpenCode tab no longer shows "New session" and a date as its title.
+
 ## 1.8.3 — 2026-12-28
 
 - Fixed: A Claude Code tab no longer says Working when its turn is over and only a background shell is still running. It shows Done, then nothing once you've looked. Your computer still stays awake while the shell runs, if you have that turned on.

@@ -58,6 +58,8 @@ public enum InputBox: Equatable, Sendable {
             return rows[y].text.allSatisfy { $0 == " " || $0 == "\0" } ? .empty : .draft
         }
         guard rows.indices.contains(y) else { return .unknown }
+        if agent == "omp" { return omp(rows, x: x, y: y) }
+        if agent == "opencode" { return openCode(rows, x: x, y: y) }
         for index in stride(from: y, through: 0, by: -1) {
             let row = rows[index]
             guard let first = row.text.firstIndex(where: { !isBlank($0) }) else { continue }
@@ -77,6 +79,39 @@ public enum InputBox: Equatable, Sendable {
         }
         return .unknown
     }
+
+    /// omp's box, which has a shape you choose; a hint can fill the right half of an empty one:
+    ///
+    ///     ──────────────        ╭── π > model ──╮
+    ///     ❯        ⇧⇥ hint      ╰─     ⇧⇥ hint ─╯
+    ///     ──────────────
+    private static func omp(_ rows: [Row], x: Int, y: Int) -> InputBox {
+        func starts(_ mark: String) -> Bool { rows[y].text.starts(with: mark) }
+        let start = starts("╰─ ") ? 3 : starts("❯") ? 2 : nil
+        // Further down a draft of several lines, or in a list or question of its own.
+        guard let start, y > 0, rows[y - 1].text.first != "│" else { return .cutOff }
+        guard x <= start, rows[y].text.dropFirst(start).prefix(12).allSatisfy(isBlank) else { return .draft }
+        guard y + 1 < rows.count else { return .empty }
+        let below = rows[y + 1]
+        return below.text.allSatisfy(isBlank) || start == 2 && startsWithRule(below) ? .empty : .draft
+    }
+
+    /// OpenCode's box has no prompt mark; its placeholder is only grey:
+    ///
+    ///     ┃  Ask anything... "Fix broken tests"
+    ///     ┃
+    ///     ┃  Build · model
+    ///     ╹▀▀▀▀▀
+    private static func openCode(_ rows: [Row], x: Int, y: Int) -> InputBox {
+        func border(_ row: Row) -> Int? { row.text.firstIndex { $0 != " " && $0 != "\0" }.flatMap { row.text[$0] == "┃" ? $0 : nil } }
+        guard let edge = border(rows[y]), rows[y...].first(where: { border($0) != edge })?.text.dropFirst(edge).first == "╹" else { return .unknown }
+        func text(_ row: Row) -> String { String(row.text.dropFirst(edge + 1).map { $0 == "\0" ? " " : $0 }).trimmingCharacters(in: borderless) }
+        guard x == edge + 3, y > 0, text(rows[y - 1]).isEmpty else { return .draft }
+        let written = text(rows[y])
+        return written.hasPrefix("Ask anything") || written.isEmpty && text(rows[y + 1]).isEmpty ? .empty : .draft
+    }
+
+    private static let borderless = CharacterSet.whitespaces.union(CharacterSet(charactersIn: "┃"))
 
     /// The agent already holds a draft you put away yourself; putting another away could replace it.
     public static func hasStash(_ rows: [Row]) -> Bool {

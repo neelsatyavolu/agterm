@@ -57,7 +57,9 @@ public struct AgentKind: Hashable, Sendable {
                   permission: ["-f", "--yolo"]),
         AgentKind("opencode", "OpenCode", bypass: ["--auto"],
                   utility: ["completion", "acp", "mcp", "attach", "run", "debug", "providers", "auth", "agent", "upgrade",
-                            "uninstall", "serve", "models", "stats", "export", "import", "github", "pr", "session", "web"]),
+                            "uninstall", "serve", "models", "stats", "export", "import", "github", "pr", "session", "web",
+                            // OpenCode 2's.
+                            "api", "plugin", "mini", "service", "reload", "machine", "pair", "update"]),
         AgentKind("kimi", "Kimi Code", bypass: ["--yolo"], permission: ["-y", "--auto"]),
         AgentKind("aider", "Aider", bypass: ["--yes-always"], permission: ["--yes"]),
         AgentKind("amp", "Amp", bypass: ["--dangerously-allow-all"], utility: ["login", "logout", "mcp", "threads", "update"]),
@@ -74,6 +76,14 @@ public struct AgentKind: Hashable, Sendable {
         AgentKind("kiro", "Kiro CLI", commands: ["kiro-cli"]),
         AgentKind("continue", "Continue", commands: ["cn"]),
         AgentKind("pi", "Pi", utility: ["install", "remove", "uninstall", "update", "list", "config"]),
+        AgentKind("omp", "Oh My Pi", bypass: ["--auto-approve"],
+                  utility: ["acp", "agents", "anonymize", "auth", "auth-broker", "auth-gateway", "bash", "bench", "browser-relay",
+                            "cleanse", "clip", "collab", "commit", "completions", "compress", "config", "debug", "dry-balance",
+                            "find", "gallery", "gc", "git", "grep", "grievances", "if-bench", "images", "install", "join",
+                            "login", "models", "mv", "play", "plugin", "predict", "ps", "read", "render", "render-system", "say",
+                            "search", "secrets", "session", "setup", "sh", "share", "shell", "size-bench", "skill", "spot",
+                            "ssh", "stats", "stream", "tiny-models", "token", "toks", "ttsr", "update", "usage", "wm-bench"],
+                  permission: ["--approval-mode"]),
     ]
 
     public static func named(_ id: String) -> AgentKind? { all.first { $0.id == id } }

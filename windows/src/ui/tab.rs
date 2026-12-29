@@ -138,6 +138,10 @@ impl Tab {
         }
         let set = self.term.title.as_deref().map(clean_title).filter(|t| !t.is_empty());
         let set = if self.agent.is_some() { set.map(|t| agent_title(&t, self.folder().as_deref())) } else { set };
+        // Pi and omp only say the folder until the conversation has a name.
+        if let Some(agent) = self.agent.and_then(crate::agents::named).filter(|a| matches!(a.id, "pi" | "omp") && set.as_deref().is_none_or(|t| t.is_empty() || t == a.id)) {
+            return self.facts.usage.as_ref().and_then(|u| u.title.clone()).unwrap_or_else(|| agent.title.into());
+        }
         set.or_else(|| self.restored_title.clone()).unwrap_or_else(|| self.profile.name.clone())
     }
 
@@ -297,7 +301,7 @@ impl Tab {
         let home = if self.home.as_os_str().is_empty() { crate::claude::home() } else { self.home.clone() };
         let subject = Subject {
             home: &home, distro: self.profile.wsl_distro(),
-            tab: &self.id, agent, path: self.facts.path.as_deref(), cwd: self.cwd.as_deref().unwrap_or_default(), status: self.status,
+            tab: &self.id, agent, path: self.facts.path.as_deref(), conversation: self.facts.conversation.as_deref(), cwd: self.cwd.as_deref().unwrap_or_default(), status: self.status,
             usage: self.facts.usage.as_ref(), size, focused: active,
             arrows: if app_cursor { |k| input::key_bytes(k, egui::Modifiers::NONE, true).unwrap_or_default() } else { |k| input::key_bytes(k, egui::Modifiers::NONE, false).unwrap_or_default() },
         };
@@ -338,6 +342,7 @@ pub fn resume_line(saved: &SavedTab) -> Option<String> {
         "opencode" => Some(format!("opencode --session {id}")),
         "kilo" => Some(format!("kilo --session {id}")),
         "pi" => Some(format!("pi --session {id}")),
+        "omp" => Some(format!("omp --session {id}")),
         "kimi" => Some(format!("kimi --session {id}")),
         "droid" => Some(format!("droid --resume {id}")),
         _ => None,
@@ -356,11 +361,20 @@ pub fn clean_title(title: &str) -> String {
 }
 
 /// An agent's title without its spinner, which the tab's status shows, or the folder Codex adds
-/// ("Fix login | folder"), which the second line does.
+/// ("Fix login | folder"), which the second line does. "" when Pi or omp says no more than the folder.
 fn agent_title(title: &str, folder: Option<&str>) -> String {
+    if let Some(rest) = title.strip_prefix('π').map(str::trim_start).filter(|r| r.is_empty() || r.starts_with([':', '>', '-'])) {
+        let topic = rest.trim_start_matches([':', '>', '-']).trim();
+        let folder = folder.unwrap_or_default();
+        return if topic == folder { String::new() } else { topic.strip_suffix(folder).and_then(|t| t.strip_suffix(" - ")).unwrap_or(topic).into() };
+    }
     let spinner = |c: char| "✳✶✻✽✢·∗".contains(c) || ('\u{2800}'..='\u{28ff}').contains(&c) || ('\u{25d0}'..='\u{25d3}').contains(&c);
     // Codex blinks this in front while it waits for an answer; OpenCode always starts with its initials.
     let title = ["[ ! ] Action Required | ", "[ . ] Action Required | ", "OC | "].iter().find_map(|m| title.strip_prefix(m)).unwrap_or(title);
+    // Until its first reply.
+    if title.starts_with("New session - 20") {
+        return "OpenCode".into();
+    }
     let topic = title.trim_start_matches(|c| spinner(c) || c == ' ');
     let topic = folder.and_then(|f| topic.strip_suffix(f)).and_then(|t| t.strip_suffix(" | ")).unwrap_or(topic);
     if topic.is_empty() { title.into() } else { topic.into() }
@@ -376,6 +390,10 @@ mod tests {
         assert_eq!(agent_title("⠋ Fix login | shop", Some("shop")), "Fix login");
         assert_eq!(agent_title("[ . ] Action Required | Fix login | shop", Some("shop")), "Fix login");
         assert_eq!(agent_title("OC | Fix login", Some("shop")), "Fix login");
+        assert_eq!(agent_title("OC | New session - 2026-12-29T06:50:57.392Z", None), "OpenCode");
+        for (title, topic) in [("π - shop", ""), ("π - My chat - shop", "My chat"), ("π: shop", ""), ("π > shop", ""), ("π >", ""), ("π: 📝 NOTES: Edit a", "📝 NOTES: Edit a")] {
+            assert_eq!(agent_title(title, Some("shop")), topic);
+        }
         assert_eq!(agent_title("a | b", Some("shop")), "a | b");
         assert_eq!(agent_title("shop", Some("shop")), "shop");
         assert_eq!(agent_title("◐", None), "◐");

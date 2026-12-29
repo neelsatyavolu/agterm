@@ -91,7 +91,7 @@ pub fn plan(agent: &str, user: &[String], ctx: &Context, instructions_file: impl
     let mut servers = vec![server];
     // The CLI merges servers by name. Cursor prefixes plugin names, so an
     // extra entry there would add a second server instead of replacing one.
-    if agent != "cursor-agent" && ctx.configured.iter().any(|name| name == agterm_mcp::RETIRED_MEMORY) {
+    if !matches!(agent, "cursor-agent" | "omp") && ctx.configured.iter().any(|name| name == agterm_mcp::RETIRED_MEMORY) {
         servers.push(Server {
             name: agterm_mcp::RETIRED_MEMORY.into(),
             command: servers[0].command.clone(),
@@ -104,6 +104,7 @@ pub fn plan(agent: &str, user: &[String], ctx: &Context, instructions_file: impl
         "codex" => mcp::codex_args(user, &servers, &text),
         "amp" => mcp::amp_args(user, &servers),
         "cursor-agent" => mcp::cursor_args(user, &servers, &text, &instructions_file(&text)?.with_extension("cursor")),
+        "omp" => mcp::omp_args(user, &servers, &text, &instructions_file(&text)?.with_extension("omp")),
         _ => {
             let variable = mcp::inline_config_variable(agent)?;
             let file = instructions_file(&text);
@@ -114,11 +115,11 @@ pub fn plan(agent: &str, user: &[String], ctx: &Context, instructions_file: impl
     Some(Plan { args, env: Vec::new() })
 }
 
-/// Cursor's plugin for a WSL wrapper, which writes the files itself when it starts.
-pub fn cursor_files(ctx: &Context) -> Option<[(&'static str, String); 3]> {
+/// Cursor's or omp's plugin for a WSL wrapper, which writes the files itself when it starts.
+pub fn plugin_files(agent: &str, ctx: &Context) -> Option<[(&'static str, String); 3]> {
     let server = server(ctx)?;
     let text = instructions(&server, ctx);
-    Some(mcp::cursor_files(&[server], &text))
+    Some(if agent == "omp" { mcp::omp_files(&[server], &text) } else { mcp::cursor_files(&[server], &text) })
 }
 
 #[cfg(test)]
@@ -171,7 +172,7 @@ mod tests {
             assert!(text.contains("agmux-memory") && text.contains(r#"C:\\Program Files\\agterm\\mcp\\retired-memory.mjs"#), "{agent}");
             assert!(text.contains("agterm-app") && text.contains("agterm-mcp.bundle.mjs"));
         }
-        let plugin = cursor_files(&c).unwrap();
+        let plugin = plugin_files("cursor-agent", &c).unwrap();
         assert!(plugin[1].1.contains("agterm-app") && !plugin[1].1.contains("agmux-memory"));
     }
 

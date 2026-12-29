@@ -64,11 +64,11 @@ struct AgentDelivery {
         }
         guard stillThere() else { return .exited }
         // As one paste where the agent takes them: a long message otherwise reaches it in pieces.
-        let clear = agent == "pi" ? "" : "\u{15}"
+        let clear = ["pi", "omp"].contains(agent) ? "" : "\u{15}"
         tab.view.sendPastHold(clear + DropText.wrap(ChatInput.closingList(text), bracketed: tab.view.getTerminal().bracketedPasteMode))
         await pause(0.3)
         guard stillThere() else {
-            if agent != "pi" { tab.view.sendPastHold("\u{15}") }
+            if !["pi", "omp"].contains(agent) { tab.view.sendPastHold("\u{15}") }
             return .exited
         }
         guard !tab.isAsking else { return .asking }

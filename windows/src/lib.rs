@@ -24,6 +24,7 @@ pub mod quick;
 pub mod records;
 pub mod spending;
 pub mod usage;
+pub mod open_code;
 pub mod paths;
 pub mod pipe;
 pub mod profiles;

@@ -4,7 +4,7 @@
 use crate::changes::{Baseline, Repo};
 use crate::conversations::{same_folder, Finder, PiReport, Running};
 use crate::usage::{Meter, Usage};
-use crate::{claude, prices, records};
+use crate::{claude, open_code, prices, records};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -127,7 +127,7 @@ impl FactFinder {
                     (Some(id), _) if agent == "claude" => claude::transcript(&w.home, id).map(|p| (id.clone(), p)),
                     (_, Some(running)) if DATABASES.contains(&agent) => match agent {
                         "agy" => records::antigravity(&w.home, running, &taken),
-                        _ => records::open_code(agent, &w.home, running, &taken),
+                        _ => open_code::find(agent, &w.home, running, &taken),
                     }.map(|c| (c.id, c.path)),
                     (_, Some(running)) => conversations.find(agent, &w.home, running, &taken).map(|c| (c.id, c.path)),
                     _ => None,

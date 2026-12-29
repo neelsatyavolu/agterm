@@ -290,7 +290,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, TabBarDe
                     .compactMap { other in other.agentRunningSince.map(other.agentReturns) }
                 transcripts.other(tabID: session.tabID, target) { [weak self, weak session] read in
                     guard let self, let session, session.agentName == target.agent, session.agentRunningSince == target.since else { return }
-                    if target.agent == "pi", session.piSessionFile != target.piSessionFile { return }
+                    if ["pi", "omp"].contains(target.agent), session.piSessionFile != target.piSessionFile { return }
                     // Another tab can have claimed it while this was reading.
                     if self.sessions.contains(where: { $0 !== session && $0.agentRecordID != nil && $0.agentRecordID == read?.id }) { return }
                     session.updateAgentRecord(read)

@@ -29,6 +29,14 @@ public enum ProcInfo {
         return Date(timeIntervalSince1970: TimeInterval(info.pbi_start_tvsec) + TimeInterval(info.pbi_start_tvusec) / 1_000_000)
     }
 
+    /// The terminal `pid` runs in, as its device is named ("ttys004").
+    public static func terminal(pid: pid_t) -> String? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard pid > 0, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size, info.e_tdev != UInt32.max else { return nil }
+        return devname(dev_t(bitPattern: info.e_tdev), S_IFCHR).map { String(cString: $0) }
+    }
+
     public static func name(pid: pid_t) -> String? {
         var buffer = [CChar](repeating: 0, count: 256)
         guard proc_name(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }

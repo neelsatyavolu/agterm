@@ -1,6 +1,7 @@
 //! Follows a conversation file as the agent appends to it.
 
-use super::{agy, claude, codex, grok, pi, tools, Entry, Row, Status, Step};
+use super::{agy, claude, codex, grok, open_code, pi, tools, Entry, Row, Status, Step};
+use crate::usage::{stamp, Stamp};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -24,6 +25,9 @@ pub struct Feed {
     /// Tool calls waiting for their results: the call's id and its entries.
     open: HashMap<String, Vec<usize>>,
     steps: agy::Steps,
+    /// OpenCode: the conversation, and its database as last read.
+    conversation: String,
+    stamp: Stamp,
     pi_nodes: HashMap<String, Value>,
     pi_leaf: Option<String>,
 }
@@ -63,12 +67,23 @@ impl Feed {
                 match agent {
                     "claude" => claude::line(self, &value),
                     "codex" => codex::line(self, &value),
-                    "pi" => self.pi_entry(value),
+                    "pi" | "omp" => self.pi_entry(value),
                     _ => grok::line(self, &value),
                 }
             }
         }
         self.version += 1;
+        Some(())
+    }
+
+    /// OpenCode changes a message's parts as they go on, so its latest are read again each time.
+    pub fn read_open_code(&mut self, database: &Path, conversation: &str, cwd: &str) -> Option<()> {
+        let now = stamp(database);
+        if self.path == database && self.conversation == conversation && self.stamp == now {
+            return Some(());
+        }
+        let entries = open_code::entries(&crate::open_code::parts(database, conversation)?, cwd);
+        *self = Feed { path: database.into(), conversation: conversation.into(), stamp: now, version: self.version + 1, entries, ..Feed::default() };
         Some(())
     }
 

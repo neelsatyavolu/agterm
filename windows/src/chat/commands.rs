@@ -65,6 +65,16 @@ pub fn list(agent: &str, cwd: &Path, home: &Path, open: &dyn Fn(&str) -> PathBuf
                 }
             }
         }
+        "omp" => {
+            for root in [cwd.join(".omp"), home.join(".omp/agent")] {
+                all.extend(files(&root.join("commands"), ""));
+                all.extend(skills(&root.join("skills")).into_iter().map(|s| Command { name: format!("skill:{}", s.name), ..s }));
+            }
+        }
+        "opencode" => {
+            all.extend(above.iter().flat_map(|d| skills_and_commands(&d.join(".opencode"))));
+            all.extend(skills_and_commands(&home.join(".config").join("opencode")));
+        }
         "grok" => {
             all.extend(above.iter().flat_map(|d| [".grok", ".agents", ".claude"].map(|n| skills_and_commands(&d.join(n)))).flatten());
             all.extend(skills_and_commands(&home.join(".grok")));

@@ -54,6 +54,57 @@ impl Screen {
         if self.x != 0 || row.iter().any(|(c, _)| !matches!(c, ' ' | '\0')) { InputBox::Draft } else { InputBox::Empty }
     }
 
+    /// What's in `agent`'s box.
+    pub fn read(&self, agent: &str) -> InputBox {
+        match agent {
+            "omp" => self.omp_box(),
+            "opencode" => self.open_code_box(),
+            _ => self.input_box(),
+        }
+    }
+
+    // omp's box, which has a shape you choose; a hint can fill the right half of an empty one:
+    //
+    //     ──────────────        ╭── π > model ──╮
+    //     ❯        ⇧⇥ hint      ╰─     ⇧⇥ hint ─╯
+    //     ──────────────
+    fn omp_box(&self) -> InputBox {
+        let Some(row) = self.rows.get(self.y) else { return InputBox::Unknown };
+        let starts = |mark: &str| mark.chars().zip(row.iter()).filter(|(m, (c, _))| m == c).count() == mark.chars().count();
+        let start = if starts("╰─ ") { 3 } else if starts("❯") { 2 } else { 0 };
+        // Further down a draft of several lines, or in a list or question of its own.
+        if start == 0 || self.y == 0 || self.rows[self.y - 1].first().is_some_and(|c| c.0 == '│') {
+            return InputBox::CutOff;
+        }
+        if self.x > start || !row.iter().skip(start).take(12).all(|(c, _)| is_blank(*c)) {
+            return InputBox::Draft;
+        }
+        let below = self.rows.get(self.y + 1);
+        let ends = below.is_none_or(|r| r.iter().all(|(c, _)| is_blank(*c)) || start == 2 && starts_with_rule(r));
+        if ends { InputBox::Empty } else { InputBox::Draft }
+    }
+
+    // OpenCode's box has no prompt mark; its placeholder is only grey:
+    //
+    //     ┃  Ask anything... "Fix broken tests"
+    //     ┃
+    //     ┃  Build · model
+    //     ╹▀▀▀▀▀
+    fn open_code_box(&self) -> InputBox {
+        let border = |row: &Row| row.iter().position(|(c, _)| !matches!(c, ' ' | '\0')).filter(|at| row[*at].0 == '┃');
+        let Some(edge) = self.rows.get(self.y).and_then(border) else { return InputBox::Unknown };
+        let end = self.rows[self.y..].iter().find(|r| border(r) != Some(edge));
+        if end.and_then(|r| r.get(edge)).is_none_or(|(c, _)| *c != '╹') {
+            return InputBox::Unknown;
+        }
+        let text = |y: usize| self.rows[y].iter().skip(edge + 1).map(|(c, _)| *c).collect::<String>().trim_matches(is_blank).to_string();
+        if self.x != edge + 3 || self.y == 0 || !text(self.y - 1).is_empty() {
+            return InputBox::Draft;
+        }
+        let written = text(self.y);
+        if written.starts_with("Ask anything") || written.is_empty() && text(self.y + 1).is_empty() { InputBox::Empty } else { InputBox::Draft }
+    }
+
     pub fn input_box(&self) -> InputBox {
         for y in (0..=self.y).rev() {
             let Some(row) = self.rows.get(y) else { return InputBox::Unknown };
@@ -122,6 +173,22 @@ pub mod tests {
             plain.chars().map(|c| (c, false)).chain(dim.chars().map(|c| (c, true))).collect()
         };
         Screen { rows: lines.iter().map(row).collect(), x, y }
+    }
+
+    #[test]
+    fn omps_and_open_codes_boxes() {
+        let omp = |lines: &[&str], x, y| screen(lines, x, y).read("omp");
+        assert_eq!(omp(&["────────", "❯             ⇧⇥ to change", "────────"], 2, 1), InputBox::Empty);
+        assert_eq!(omp(&["────────", "❯ hello", "────────"], 7, 1), InputBox::Draft);
+        assert_eq!(omp(&["╭── π ──╮", "╰─               ⇧⇥ hint ─╯", ""], 3, 1), InputBox::Empty);
+        assert_eq!(omp(&["╭── π ──╮", "╰─ hello         ⇧⇥ hint ─╯", ""], 8, 1), InputBox::Draft);
+        assert_eq!(omp(&["│ one", "╰─ two"], 6, 1), InputBox::CutOff);
+        let oc = |lines: &[&str], x, y| screen(&[lines, &["  ┃  Build · model", "  ╹▀▀▀"]].concat(), x, y).read("opencode");
+        assert_eq!(oc(&["  ┃", "  ┃", "  ┃"], 5, 1), InputBox::Empty);
+        assert_eq!(oc(&["  ┃", "  ┃  Ask anything... \"Fix\"", "  ┃"], 5, 1), InputBox::Empty);
+        assert_eq!(oc(&["  ┃", "  ┃  hello", "  ┃"], 5, 1), InputBox::Draft);
+        assert_eq!(oc(&["  ┃", "  ┃  hello", "  ┃  you"], 5, 2), InputBox::Draft);
+        assert_eq!(oc(&["  Search", "  ┃", "  ┃"], 5, 0), InputBox::Unknown);
     }
 
     fn read(lines: &[&str], x: usize, y: usize) -> InputBox {

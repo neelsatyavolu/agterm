@@ -95,7 +95,7 @@ public enum AgtermMCP {
         guard let promptFile else { return agent.command }
         let prompt = "\"$(cat \(ShellEscape.path(promptFile)))\""
         switch agent.id {
-        case "claude", "codex", "grok", "cursor-agent", "agl", "pi": return "\(agent.command) \(prompt)"
+        case "claude", "codex", "grok", "cursor-agent", "agl", "pi", "omp": return "\(agent.command) \(prompt)"
         case "gemini", "agy", "qwen": return "\(agent.command) -i \(prompt)"
         case "opencode": return "\(agent.command) --prompt \(prompt)"
         default: return nil

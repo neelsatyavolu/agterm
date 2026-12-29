@@ -13,7 +13,7 @@ struct PiTimeline {
     private(set) var context: Int?
 
     mutating func feed(_ line: String, start: Int) {
-        guard let value = JSONValue.parse(line), let type = value["type"]?.string, type != "session" else { return }
+        guard let value = JSONValue.parse(line), let type = value["type"]?.string, !["session", "title"].contains(type) else { return }
         let node = line.utf8.count > 256 * 1024 ? value.cappingStrings(at: 256 * 1024) : value
         let id = node["id"]?.string ?? "line-\(start)"
         guard nodes[id] == nil else { return }
@@ -45,7 +45,7 @@ struct PiTimeline {
         let msg = node["message"] ?? node
         let ts = msg["timestamp"]?.int ?? parseLogTimestamp(node["timestamp"]?.string ?? "")
         switch node["type"]?.string {
-        case "model_change": model = node["modelId"]?.string
+        case "model_change": model = Self.model(node)
         case "thinking_level_change": effort = node["thinkingLevel"]?.string
         case "compaction": context = nil
         case "branch_summary": text(node["summary"]?.string, id, "assistant", ts)
@@ -92,6 +92,11 @@ struct PiTimeline {
                     entry.body = timelineTruncate(patch, TimelineTools.diffBodyLimit)
                     (entry.additions, entry.deletions) = counts
                 }
+                // omp's edits name their file only in the result.
+                if entry.subject == nil, let path = (msg.pointer("/details/path") ?? msg.pointer("/details/editedPaths")?.array?.first)?.string {
+                    let more = (msg.pointer("/details/editedPaths")?.array?.count ?? 1) - 1
+                    entry.subject = TimelineTools.shortPath(path) + (more > 0 ? " and \(more) more" : "")
+                }
                 entry.endTs = ts
                 entries[index] = entry
             case "bashExecution":
@@ -105,7 +110,12 @@ struct PiTimeline {
         }
     }
 
-    private static func content(_ msg: JSONValue) -> String {
+    /// Pi names the model, omp `provider/model`.
+    static func model(_ change: JSONValue) -> String? {
+        change["modelId"]?.string ?? change["model"]?.string.map { $0.split(separator: "/", maxSplits: 1).last.map(String.init) ?? $0 }
+    }
+
+    static func content(_ msg: JSONValue) -> String {
         guard let blocks = msg["content"]?.array else { return msg["content"]?.string ?? "" }
         return blocks.compactMap { block in
             block["type"]?.string == "image" ? "[Image]" : block["text"]?.string

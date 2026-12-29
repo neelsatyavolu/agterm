@@ -147,6 +147,14 @@ done
         }
         return out + &format!("exec \"$real\" --extension {} \"$@\"\n", sh_word(&plan.args[1]));
     }
+    if agent == "omp" {
+        let flags = mcp::OMP_RESTRICTED.join("|");
+        out += &format!(r#"[ -t 0 ] && [ -t 1 ] || exec "$real" "$@"
+for arg do
+  case "${{arg%%=*}}" in {flags}) exec "$real" "$@" ;; esac
+done
+"#);
+    }
     // The agent reads the distro's settings, not Windows'. Choose the launch
     // plan here, once its actual home and working directory are known.
     out += &config_probe(agent, &server.node);
@@ -221,12 +229,23 @@ has_server agterm && own=1
 }
 
 fn start_agent(agent: &str, ctx: &Context) -> String {
-    if agent == "cursor-agent" {
-        if let Some(files) = launch::cursor_files(ctx) {
-            return cursor_start(&files);
+    if matches!(agent, "cursor-agent" | "omp") {
+        if let Some(files) = launch::plugin_files(agent, ctx) {
+            return plugin_start(agent, &files);
         }
     }
     let mut out = String::new();
+    if agent == "opencode" {
+        // As mcp::opencode_args.
+        out += r#"case "$("$real" --version 2>/dev/null)" in
+  [2-9].*|[1-9][0-9].*|*v[2-9].*|*v[1-9][0-9].*) alone=--standalone ;; *) alone= ;;
+esac
+for arg do
+  case "$arg" in --server|--server=*|--standalone) alone= ;; esac
+done
+[ -n "$alone" ] && set -- "$alone" "$@"
+"#;
+    }
     if let Some(plan) = launch::plan(agent, &[], ctx, |_| None) {
         for (key, value) in &plan.env {
             // Preserve inline settings and unrelated servers. Windows Node
@@ -254,13 +273,19 @@ fi
     out + "exec \"$real\" \"$@\"\n"
 }
 
-/// Writes Cursor's plugin to a folder of this tab's in the distro and starts Cursor with it, or
-/// without it when it can't be written.
-fn cursor_start(files: &[(&str, String)]) -> String {
+/// Writes Cursor's or omp's plugin to a folder of this tab's in the distro and starts the agent with
+/// it, or without it when it can't be written.
+fn plugin_start(agent: &str, files: &[(&str, String)]) -> String {
     let writes: Vec<String> = files.iter().map(|(name, text)| format!("printf '%s' {} > \"$plugin/{name}\"", sh_word(text))).collect();
+    let (name, folders, more) = match agent {
+        "omp" => ("omp", "\"$plugin/.claude-plugin\"", format!(
+            "for arg do\n  case \"$arg\" in --append-system-prompt|--append-system-prompt=*) exec \"$real\" --plugin-dir \"$plugin\" \"$@\" ;; esac\n  done\n  \
+             set -- --append-system-prompt \"$plugin/{}\" \"$@\"\n  ", mcp::OMP_INSTRUCTIONS)),
+        _ => ("cursor", "\"$plugin/.cursor-plugin\" \"$plugin/rules\"", String::new()),
+    };
     format!(
-        "plugin=\"${{XDG_CACHE_HOME:-$HOME/.cache}}/agterm/cursor-$AGTERM_TAB_ID\"\n\
-         if (umask 077; mkdir -p \"$plugin/.cursor-plugin\" \"$plugin/rules\" &&\n{}); then\n  \
+        "plugin=\"${{XDG_CACHE_HOME:-$HOME/.cache}}/agterm/{name}-$AGTERM_TAB_ID\"\n\
+         if (umask 077; mkdir -p {folders} &&\n{}); then\n  {more}\
          exec \"$real\" --plugin-dir \"$plugin\" \"$@\"\nfi\nexec \"$real\" \"$@\"\n",
         writes.join(" &&\n")
     )
@@ -462,6 +487,32 @@ mod tests {
         assert!(plugin.join(".cursor-plugin/plugin.json").exists() && plugin.join("rules/agterm.mdc").exists());
         assert_eq!(run(&home, &["login"]), ["login"]);
         assert_eq!(run(Path::new("/dev/null"), &["hi"]), ["hi"]);
+    }
+
+    /// omp's own wrapper stops without a terminal, so this runs the part after that.
+    #[cfg(unix)]
+    #[test]
+    fn omp_starts_with_a_plugin_and_opencode_with_a_server_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = |start: &str, version: &str, words: &[&str]| {
+            let real = dir.path().join("real");
+            write_program(&real, format!("#!/bin/sh\n[ \"$1\" = --version ] && {{ echo {version}; exit; }}\nprintf '%s\\n' \"$@\"\n")).unwrap();
+            let script = dir.path().join("start");
+            write_program(&script, format!("#!/bin/sh\nreal={}\n{start}", sh_word(real.to_str().unwrap()))).unwrap();
+            let out = std::process::Command::new(&script).args(words).env("HOME", dir.path()).env("AGTERM_TAB_ID", "t7").env_remove("XDG_CACHE_HOME").output().unwrap();
+            String::from_utf8(out.stdout).unwrap().lines().map(String::from).collect::<Vec<_>>()
+        };
+        let ctx = Context { tab_id: "t7".into(), node: Some("node".into()), bundle: Some("b.mjs".into()), ..Default::default() };
+        let omp = start_agent("omp", &ctx);
+        let plugin = dir.path().join(".cache/agterm/omp-t7");
+        let (plugin, file) = (plugin.to_str().unwrap(), plugin.join("instructions.md"));
+        assert_eq!(run(&omp, "19", &["fix it", "now"]), ["--append-system-prompt", file.to_str().unwrap(), "fix it", "now"].iter().fold(vec!["--plugin-dir", plugin], |mut all, a| { all.push(a); all }));
+        assert_eq!(run(&omp, "19", &["--append-system-prompt=x"]), ["--plugin-dir", plugin, "--append-system-prompt=x"]);
+        assert!(std::fs::read_to_string(file).unwrap().contains("agterm"));
+        let open_code = start_agent("opencode", &ctx);
+        assert_eq!(run(&open_code, "'opencode v2.6.7'", &["-c"]), ["--standalone", "-c"]);
+        assert_eq!(run(&open_code, "1.19.6", &["-c"]), ["-c"]);
+        assert_eq!(run(&open_code, "2.6.7", &["--server=x"]), ["--server=x"]);
     }
 
     #[test]

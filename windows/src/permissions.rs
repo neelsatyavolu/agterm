@@ -30,6 +30,7 @@ const RULES: &[Rule] = &[
     r("amp", &["--dangerously-allow-all"], &[]),
     r("qwen", &["--yolo"], &["-y", "--approval-mode"]),
     r("crush", &["--yolo"], &["-y"]),
+    r("omp", &["--auto-approve"], &["--approval-mode"]),
     r("copilot", &["--allow-all-tools"], &["--allow-tool", "--deny-tool", "--allow-all", "--yolo"]),
 ];
 

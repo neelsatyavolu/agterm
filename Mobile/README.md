@@ -1,6 +1,6 @@
 # agterm Remote
 
-The iPhone app for agterm. It shows the Mac's tabs as agterm draws them, each tab's live screen in the Mac's colors, and the prompts agents are waiting on as buttons. You can type replies, press keys a phone keyboard lacks (Esc, arrows, Tab, ⇧Tab, ^C) and stop an agent. Claude Code, Codex, Grok, agl, Antigravity, Pi, OpenCode, Kilo Code, Gemini CLI, Kimi Code, Droid, Cursor Agent, Cline, Auggie and Aider tabs also have a Chat view built from their transcripts.
+The iPhone app for agterm. It shows the Mac's tabs as agterm draws them, each tab's live screen in the Mac's colors, and the prompts agents are waiting on as buttons. You can type replies, press keys a phone keyboard lacks (Esc, arrows, Tab, ⇧Tab, ^C) and stop an agent. Claude Code, Codex, Grok, agl, Antigravity, Pi, Oh My Pi, OpenCode, Kilo Code, Gemini CLI, Kimi Code, Droid, Cursor Agent, Cline, Auggie and Aider tabs also have a Chat view built from their transcripts.
 
 Search the tab list by title, agent, folder or branch, or tap a status to narrow the list. The phone follows the system appearance and the terminal keeps the Mac's colors. Each tab keeps its own reply draft in memory until you send it, switch Macs or quit the app. If a connection drops before the Mac confirms a reply, check the tab before restoring and sending the reply again. Remote never resends it automatically.
 

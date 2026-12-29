@@ -19,6 +19,8 @@ public enum AgentCatalog {
         let program = (first as NSString).lastPathComponent
         if let name = names[program] { return name }
         guard interpreters.contains(program) || program.hasPrefix("python"), argv.count > 1 else { return nil }
+        // omp's package has Pi's name: …/node_modules/@oh-my-pi/pi-coding-agent/…
+        if argv[1].contains("/@oh-my-pi/") { return "omp" }
         // e.g. node …/node_modules/@google/gemini-cli/dist/index.js, or python …/bin/aider
         for component in (argv[1] as NSString).pathComponents.reversed() {
             if let name = names[component] { return name }

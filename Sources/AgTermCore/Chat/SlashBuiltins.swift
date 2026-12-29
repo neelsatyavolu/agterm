@@ -3,7 +3,8 @@ import Foundation
 /// The commands each agent has built in, as its own `/` menu describes them. Claude Code's
 /// come from its menu (v2.1), Codex's from its binary (0.167), Grok's from its user guide
 /// (`~/.grok/docs/user-guide/04-slash-commands.md`), agl's from `agl/src/tui/app.rs` and
-/// Antigravity's from the commands its binary names (agy 1.5).
+/// Antigravity's from the commands its binary names (agy 1.5). omp's and OpenCode's come from
+/// their menus (19.8 and 2.6).
 /// A command an older version lacks only gets an "unknown command" from the agent.
 enum SlashBuiltins {
     static func list(_ agent: TimelineFeed.Agent) -> [SlashCommand] {
@@ -14,6 +15,8 @@ enum SlashBuiltins {
         case .agl: agl
         case .agy: agy
         case .pi: pi
+        case .omp: omp
+        case .opencode: openCode
         default: []
         }
         return pairs.map { SlashCommand($0.0, $0.1) }
@@ -28,6 +31,35 @@ enum SlashBuiltins {
         ("share", "Share the session as a secret GitHub gist"), ("login", "Connect a provider"), ("logout", "Sign out"),
         ("changelog", "Show release notes"), ("hotkeys", "Show keyboard shortcuts"),
         ("reload", "Reload extensions, skills, prompts and themes"), ("quit", "Quit Pi"),
+    ]
+
+    static let omp: [(String, String)] = [
+        ("settings", "Open settings"), ("model", "Switch model for this session"), ("effort", "Set the thinking level"),
+        ("plan", "Toggle plan mode"), ("goal", "Toggle goal mode"), ("new", "Start a new session"),
+        ("resume", "Resume a different session"), ("clear", "Clear the context, keeping the session"),
+        ("compact", "Compact the session context"), ("shake", "Drop heavy content from context"),
+        ("handoff", "Compact with a handoff summary"), ("btw", "Ask a side question"),
+        ("tan", "Run a background agent on tangential work"), ("queue", "Queue a message for after the agent yields"),
+        ("retry", "Retry the last failed turn"), ("rename", "Rename this session"), ("move", "Move the session to another folder"),
+        ("wt", "Move this session into a new worktree"), ("branch", "Rewind to an earlier message"), ("fork", "Fork this session"),
+        ("tree", "Switch branches"), ("commit", "Commit only what this agent changed"), ("git", "Open the git view"),
+        ("todo", "View or change the todo list"), ("jobs", "Show background jobs"), ("agents", "Open the agents hub"),
+        ("context", "Show what fills the context"), ("usage", "Show provider usage and limits"), ("session", "Manage this session"),
+        ("tools", "Show the agent's tools"), ("mcp", "Manage MCP servers"), ("skills", "Manage skills"),
+        ("extensions", "Manage extensions"), ("plugins", "Manage plugins"), ("memory", "Inspect memory"),
+        ("copy", "Copy text or code from the conversation"), ("export", "Export the session to HTML"),
+        ("share", "Share the session with an encrypted link"), ("login", "Connect a provider"), ("logout", "Sign out"),
+        ("changelog", "Show release notes"), ("hotkeys", "Show keyboard shortcuts"), ("quit", "Quit omp"),
+    ]
+
+    static let openCode: [(String, String)] = [
+        ("models", "Switch model"), ("agents", "Switch agent"), ("new", "New session"), ("sessions", "Switch session"),
+        ("clear", "Clear session"), ("btw", "One-shot answer from the session's context"),
+        ("goal", "Keep working until an objective is met"), ("review", "Review changes"), ("init", "Set up AGENTS.md"),
+        ("diff", "Open diff viewer"), ("skills", "Skills"), ("mcps", "MCP servers"), ("plugins", "Plugins"),
+        ("connect", "Connect an integration"), ("cd", "Change working directory"), ("open", "Open session or project"),
+        ("status", "View status"), ("stats", "Usage statistics"), ("usage", "View usage"), ("settings", "Open settings"),
+        ("themes", "Switch theme"), ("reload", "Reload configuration"), ("help", "Help"), ("exit", "Exit the app"),
     ]
 
     static let claude: [(String, String)] = [

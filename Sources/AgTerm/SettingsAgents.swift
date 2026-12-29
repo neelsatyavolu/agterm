@@ -16,7 +16,7 @@ struct AgentsPane: View {
 
     /// Checked once when Settings opens.
     private static let mcpStatus: String = {
-        let base = "Claude Code, Codex, OpenCode, Kilo Code, Cursor Agent, Amp and Pi started in agterm get one MCP server, "
+        let base = "Claude Code, Codex, OpenCode, Kilo Code, Cursor Agent, Amp, Pi and Oh My Pi started in agterm get one MCP server, "
             + "`agterm`: it lets them see and message each other, ask other agents for a second opinion, share a memory for each "
             + "git repo, open and read tabs, and run commands on your paired computers. It doesn't replace or change MCP servers "
             + "you set up yourself. An agent can type only into tabs it opened. "

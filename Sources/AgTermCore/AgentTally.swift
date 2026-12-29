@@ -16,6 +16,11 @@ public struct AgentTally: Equatable, Sendable {
     /// The latest call's model.
     public private(set) var model: String?
 
+    /// What Pi or omp calls the conversation, and its first message for one without a name.
+    private var name: String?
+    private var firstPrompt: String?
+    public var title: String? { name ?? firstPrompt }
+
     private var edits = RecordedEdits()
     /// OpenCode's and Kilo's edits are read apart from their replies, which can fail on its own.
     public var readEdits = false
@@ -24,7 +29,7 @@ public struct AgentTally: Equatable, Sendable {
 
     /// Lines its edits changed, for agents that record them (not Gemini CLI and Kimi Code).
     public var lines: LineChange { edits.total }
-    public func recordsLines(_ agent: String) -> Bool { readEdits || ["pi", "droid"].contains(agent) }
+    public func recordsLines(_ agent: String) -> Bool { readEdits || ["pi", "omp", "droid"].contains(agent) }
 
     public var tokens: Int { calls.values.reduce(0) { $0 + $1.spec.pureInput + $1.spec.pureOutput } }
 
@@ -53,22 +58,22 @@ public struct AgentTally: Equatable, Sendable {
 
     // MARK: One agent's records
 
-    /// One line of a Pi, Gemini or Kimi conversation.
-    public mutating func feed(_ line: String, agent: String) {
+    /// One line of a Pi, omp, Gemini or Kimi conversation. `subagent` names the subagent of omp's that
+    /// wrote it: its tokens and edits count, its model and first message aren't the conversation's.
+    public mutating func feed(_ line: String, agent: String, subagent: String? = nil) {
         guard let v = JSONValue.parse(line) else { return }
         switch agent {
-        case "pi":
-            if v["type"]?.string == "model_change", let name = v["modelId"]?.string {
-                model = name
-                return
-            }
+        case "pi", "omp":
+            if subagent == nil { describe(pi: v) }
             guard let message = v["message"] else { return }
             edits.pi(message)
             guard message["role"]?.string == "assistant" else { return }
+            let own = model
+            defer { if subagent != nil { model = own } }
             let usage = message["usage"]
             let cost = usage?["cost"]
             let parts = ["input", "output", "cacheRead", "cacheWrite"].compactMap { cost?[$0]?.number }
-            add(v["id"]?.string ?? "\(calls.count)", message["model"]?.string,
+            add((subagent.map { $0 + "/" } ?? "") + (v["id"]?.string ?? "\(calls.count)"), message["model"]?.string,
                 Self.spec(usage, input: "input", output: ["output"], read: "cacheRead", write: "cacheWrite"),
                 usd: cost?["total"]?.number ?? (parts.count == 4 ? parts.reduce(0, +) : nil))
         case "droid":
@@ -86,6 +91,21 @@ public struct AgentTally: Equatable, Sendable {
         }
     }
 
+    /// The model and title a line of Pi's or omp's names. omp keeps the title on its first line, and
+    /// adds a line when it changes.
+    private mutating func describe(pi v: JSONValue) {
+        switch v["type"]?.string {
+        case "model_change": model = PiTimeline.model(v) ?? model
+        case "title", "title_change":
+            if let title = v["title"]?.string, !title.isBlank { name = title }
+        case "session_info": name = v["name"]?.string.flatMap { $0.isBlank ? nil : $0 }
+        case "message":
+            guard firstPrompt == nil, let message = v["message"], message["role"]?.string == "user" else { return }
+            firstPrompt = ConversationParser.promptTitle(PiTimeline.content(message))
+        default: break
+        }
+    }
+
     private mutating func gemini(_ message: JSONValue) {
         guard message["type"]?.string == "gemini", let id = message["id"]?.string, let tokens = message["tokens"] else { return }
         var spec = Self.spec(tokens, input: "input", output: ["output", "thoughts"], read: "cached", write: "")
@@ -96,14 +116,15 @@ public struct AgentTally: Equatable, Sendable {
 
     /// One of OpenCode's or Kilo's assistant messages.
     public mutating func add(openCode id: String, _ data: String) {
-        guard let v = JSONValue.parse(data), v["role"]?.string == "assistant", let tokens = v["tokens"] else { return }
+        // OpenCode 2 keeps the role beside the message.
+        guard let v = JSONValue.parse(data), v["role"]?.string ?? "assistant" == "assistant", let tokens = v["tokens"] else { return }
         var spec = Self.spec(tokens, input: "input", output: ["output"], read: "", write: "")
         spec.cacheRead = max(tokens.pointer("/cache/read")?.int ?? 0, 0)
         spec.cacheWrite = max(tokens.pointer("/cache/write")?.int ?? 0, 0)
         // Older versions count the reasoning in the output, and then the total has no room for it.
         let counted = spec.pureInput + spec.pureOutput + spec.cacheRead + spec.cacheWrite
         if tokens["total"]?.int != counted { spec.pureOutput += max(tokens["reasoning"]?.int ?? 0, 0) }
-        add(id, v["modelID"]?.string, spec, usd: v["cost"]?.number)
+        add(id, v["modelID"]?.string ?? v.pointer("/model/id")?.string, spec, usd: v["cost"]?.number)
     }
 
     /// One of its edits: what it says it added and removed, or a new file's text.

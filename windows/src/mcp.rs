@@ -8,12 +8,16 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// Agents agterm adds its server to.
-pub const SUPPORTED: [&str; 7] = ["claude", "codex", "opencode", "kilo", "amp", "cursor-agent", "pi"];
+pub const SUPPORTED: [&str; 8] = ["claude", "codex", "opencode", "kilo", "amp", "cursor-agent", "pi", "omp"];
 
 /// Explicit extensions load even with -ne. Never add tools to a restricted
 /// run or start the bridge in a machine-readable mode.
 pub const PI_RESTRICTED: &[&str] = &["--no-extensions", "-ne", "--no-tools", "-nt", "--tools", "-t", "--mode", "--print", "-p",
                                      "--export", "--list-models", "--help", "-h", "--version", "-v"];
+
+/// omp's runs without tools or a screen, which get nothing of agterm's.
+pub const OMP_RESTRICTED: &[&str] = &["--no-tools", "--only-mcp", "--mode", "--print", "-p", "--export", "--alias", "--help", "-h",
+                                      "--version", "-v"];
 
 /// Config files relative to the user's home and each project folder, respectively.
 /// WSL wrappers check the same paths inside the distro when the agent starts.
@@ -23,6 +27,7 @@ pub fn config_files(agent: &str) -> (&'static [&'static str], &'static [&'static
         "codex" => (&[".codex/config.toml"], &[".codex/config.toml"]),
         "cursor-agent" => (&[".cursor/mcp.json"], &[".cursor/mcp.json"]),
         "amp" => (&[".config/amp/settings.json", ".config/amp/settings.jsonc"], &[".amp/settings.json", ".amp/settings.jsonc"]),
+        "omp" => (&[".omp/agent/mcp.json", ".omp/agent/.mcp.json"], &[".omp/mcp.json", ".omp/.mcp.json", "mcp.json", ".mcp.json"]),
         "opencode" => (
             &[".config/opencode/opencode.json", ".config/opencode/opencode.jsonc", ".config/opencode/config.json"],
             &["opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"],
@@ -49,7 +54,17 @@ const CODEX_UTILITY: &[&str] = &["login", "logout", "mcp", "mcp-server", "app-se
                                  "apply", "a", "cloud", "features", "help", "update", "doctor", "review"];
 const OPENCODE_UTILITY: &[&str] = &["completion", "acp", "mcp", "attach", "run", "debug", "providers", "auth", "agent",
                                     "upgrade", "uninstall", "serve", "models", "stats", "export", "import", "github",
-                                    "pr", "session", "web"];
+                                    "pr", "session", "web",
+                                    // OpenCode 2's.
+                                    "api", "plugin", "mini", "service", "reload", "machine", "pair", "update"];
+const OMP_UTILITY: &[&str] = &["acp", "agents", "anonymize", "auth", "auth-broker", "auth-gateway", "bash", "bench",
+                               "browser-relay", "cleanse", "clip", "collab", "commit", "completions", "compress",
+                               "config", "debug", "dry-balance", "find", "gallery", "gc", "git", "grep", "grievances",
+                               "if-bench", "images", "install", "join", "login", "models", "mv", "play", "plugin",
+                               "predict", "ps", "read", "render", "render-system", "say", "search", "secrets",
+                               "session", "setup", "sh", "share", "shell", "size-bench", "skill", "spot", "ssh",
+                               "stats", "stream", "tiny-models", "token", "toks", "ttsr", "update", "usage",
+                               "wm-bench"];
 const CURSOR_UTILITY: &[&str] = &["login", "logout", "status", "update", "mcp"];
 const GROK_UTILITY: &[&str] = &["clone", "completions", "doctor", "du", "export", "help", "inspect", "leader", "login", "logout",
                                 "mcp", "memory", "models", "plugin", "sessions", "setup", "trace", "update", "usage", "version",
@@ -64,6 +79,7 @@ pub fn utility_commands(agent: &str) -> &'static [&'static str] {
         "opencode" | "kilo" => OPENCODE_UTILITY,
         "amp" => AMP_UTILITY,
         "pi" => &["install", "remove", "uninstall", "update", "list", "config", "help"],
+        "omp" => OMP_UTILITY,
         "cursor-agent" => CURSOR_UTILITY,
         "grok" => GROK_UTILITY,
         "gemini" | "qwen" => &["mcp", "extensions"],
@@ -75,7 +91,8 @@ pub fn utility_commands(agent: &str) -> &'static [&'static str] {
 
 /// False for `mcp`, `login`, --help, --version and the like.
 pub fn starts_session(agent: &str, args: &[String]) -> bool {
-    if agent == "pi" && args.iter().any(|arg| PI_RESTRICTED.contains(&arg.split('=').next().unwrap_or(""))) {
+    let restricted = match agent { "pi" => PI_RESTRICTED, "omp" => OMP_RESTRICTED, _ => &[] };
+    if args.iter().any(|arg| restricted.contains(&arg.split('=').next().unwrap_or(""))) {
         return false;
     }
     let Some(first) = args.first() else { return true };
@@ -99,13 +116,46 @@ pub fn cursor_files(servers: &[Server], instructions: &str) -> [(&'static str, S
     ]
 }
 
-/// The plugin written to `dir`, and the arguments that load it.
-pub fn cursor_args(user: &[String], servers: &[Server], instructions: &str, dir: &Path) -> Option<Vec<String>> {
-    for (name, text) in cursor_files(servers, instructions) {
+/// omp: agterm's plugin, in Claude Code's format, and the instructions beside it.
+pub fn omp_files(servers: &[Server], instructions: &str) -> [(&'static str, String); 3] {
+    [
+        (".claude-plugin/plugin.json", json!({"name": "agterm", "version": "1.0.0", "description": "Project memory and other agents, from agterm"}).to_string()),
+        (".mcp.json", json!({"mcpServers": standard(servers)}).to_string()),
+        (OMP_INSTRUCTIONS, format!("{instructions}\n")),
+    ]
+}
+
+pub const OMP_INSTRUCTIONS: &str = "instructions.md";
+
+/// `--append-system-prompt` takes a file. Yours replaces agterm's: omp may not take two.
+pub fn omp_args(user: &[String], servers: &[Server], instructions: &str, dir: &Path) -> Option<Vec<String>> {
+    write_files(dir, &omp_files(servers, instructions))?;
+    let mut args = vec!["--plugin-dir".into(), dir.to_str()?.into()];
+    if !user.iter().any(|a| a.split('=').next() == Some("--append-system-prompt")) {
+        args.extend(["--append-system-prompt".into(), dir.join(OMP_INSTRUCTIONS).to_str()?.into()]);
+    }
+    Some([args, user.to_vec()].concat())
+}
+
+/// OpenCode 2 starts one server that every later run shares, with the first one's config and tab, so
+/// each tab gets its own, unless you chose the server.
+pub fn opencode_args(user: Vec<String>, major_version: u32) -> Vec<String> {
+    let chosen = user.iter().any(|a| matches!(a.split('=').next(), Some("--server" | "--standalone")));
+    if major_version < 2 || chosen { user } else { [vec!["--standalone".into()], user].concat() }
+}
+
+fn write_files(dir: &Path, files: &[(&str, String)]) -> Option<()> {
+    for (name, text) in files {
         let path = dir.join(name);
         std::fs::create_dir_all(path.parent()?).ok()?;
         std::fs::write(path, text).ok()?;
     }
+    Some(())
+}
+
+/// The plugin written to `dir`, and the arguments that load it.
+pub fn cursor_args(user: &[String], servers: &[Server], instructions: &str, dir: &Path) -> Option<Vec<String>> {
+    write_files(dir, &cursor_files(servers, instructions))?;
     Some([vec!["--plugin-dir".into(), dir.to_str()?.into()], user.to_vec()].concat())
 }
 
@@ -244,6 +294,22 @@ mod tests {
         assert_eq!(oc["mcp"]["consult"]["command"][1], r"C:\a\consult.mjs");
         assert_eq!(oc["instructions"][0], "i.md");
         assert_eq!(inline_config_variable("kilo"), Some("KILO_CONFIG_CONTENT"));
+    }
+
+    #[test]
+    fn omp_gets_a_plugin_and_opencode_a_server_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_str().unwrap().to_string();
+        let args = omp_args(&s(&["-c"]), &[consult()], "hi", dir.path()).unwrap();
+        assert_eq!(args[..3], [s(&["--plugin-dir"]), vec![path], s(&["--append-system-prompt"])].concat());
+        assert_eq!(std::fs::read_to_string(&args[3]).unwrap(), "hi\n");
+        let config: Value = serde_json::from_slice(&std::fs::read(dir.path().join(".mcp.json")).unwrap()).unwrap();
+        assert_eq!(config["mcpServers"]["consult"]["env"]["AGMUX_THREAD_ID"], "tab-1");
+        assert_eq!(omp_args(&s(&["--append-system-prompt=x"]), &[consult()], "hi", dir.path()).unwrap().len(), 3);
+        assert!(!starts_session("omp", &s(&["-c", "--print"])) && !starts_session("omp", &s(&["models"])) && starts_session("omp", &[]));
+        assert_eq!(opencode_args(s(&["-c"]), 2), s(&["--standalone", "-c"]));
+        assert_eq!(opencode_args(s(&["-c"]), 1), s(&["-c"]));
+        assert_eq!(opencode_args(s(&["--server=http://x"]), 2), s(&["--server=http://x"]));
     }
 
     #[test]

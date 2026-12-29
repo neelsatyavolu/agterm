@@ -43,6 +43,8 @@ pub struct Subject<'a> {
     pub tab: &'a str,
     pub agent: &'a str,
     pub path: Option<&'a Path>,
+    /// Its name in a database that holds them all (OpenCode).
+    pub conversation: Option<&'a str>,
     pub cwd: &'a str,
     /// The home folder the agent runs with, and its WSL distro.
     pub home: &'a Path,
@@ -120,10 +122,11 @@ impl Chat {
         }
         self.loaded = Some(Instant::now());
         let (shared, loading, repaint, cwd) = (self.shared.clone(), self.loading.clone(), repaint.clone(), s.cwd.to_string());
+        let conversation = s.conversation.unwrap_or_default().to_string();
         std::thread::spawn(move || {
             // The feed is out of the lock while it's read: a file in WSL can take a moment.
             let mut feed = std::mem::take(&mut shared.lock().unwrap().feed);
-            let read = feed.read(&source.0, &source.1, &cwd);
+            let read = if source.0 == "opencode" { feed.read_open_code(&source.1, &conversation, &cwd) } else { feed.read(&source.0, &source.1, &cwd) };
             let built = Some((feed.version, live));
             let old = { let s = shared.lock().unwrap(); (s.built, s.source.clone()) };
             let changed = old != (built, Some(source.clone()));

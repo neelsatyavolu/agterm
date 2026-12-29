@@ -4,7 +4,7 @@ use crate::prices::{self, Service};
 use crate::codex_usage::{Added, Counter};
 use crate::context;
 use crate::lines::{self, Change, Lines};
-use crate::records;
+use crate::{open_code, records};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -28,6 +28,8 @@ pub struct Usage {
     pub context: Option<(u64, u64)>,
     /// Lines added and removed, when the conversation says; when not, the tab counts them with git.
     pub lines: Option<(u64, u64)>,
+    /// What Pi or omp calls the conversation, or its first message.
+    pub title: Option<String>,
 }
 
 impl Usage {
@@ -97,13 +99,14 @@ struct Reader {
     /// Codex: the speed it's set to.
     service: Service,
     lines: Lines,
+    first_prompt: Option<String>,
 }
 
 impl Reader {
     fn follow(&mut self, agent: &str, path: &Path) -> Option<()> {
         match agent {
             "codex" => self.read(path, Reader::codex, &[b"token_count", b"token_usage_record", b"turn_context", b"session_meta", b"thread_settings", b"patch_apply_end", b"FileChange"]),
-            "pi" => self.read(path, Reader::pi, &[b"\"usage\"", b"toolResult", b"toolCall"]),
+            "pi" | "omp" => self.read(path, Reader::pi, &[b"\"usage\"", b"toolResult", b"toolCall", b"\"title", b"session_info", b"\"user\""]),
             "droid" => self.read(path, |r, line| r.lines.droid(&line["message"]), &[b"tool_result", b"\"Create\""]),
             "gemini" => self.read(path, Reader::gemini, &[b"\"tokens\""]),
             "kimi" => self.read(path, Reader::kimi, &[b"usage.record"]),
@@ -181,6 +184,7 @@ impl Reader {
     fn pi(&mut self, line: &Value) {
         let (message, usage) = (&line["message"], &line["message"]["usage"]);
         self.lines.pi(message);
+        self.describe_pi(line);
         if message["role"] != "assistant" {
             return;
         }
@@ -188,6 +192,22 @@ impl Reader {
         let usd = usage["cost"]["total"].as_f64().filter(|c| *c > 0.0);
         let id = line["id"].as_str().map(String::from).unwrap_or_else(|| format!("line {}", self.replies.len()));
         self.reply(id, &message["model"], counts, usd);
+    }
+
+    /// omp keeps the title on its first line and adds a line when it changes; Pi has one from `/name`.
+    fn describe_pi(&mut self, line: &Value) {
+        let text = |value: &Value| value.as_str().filter(|t| !t.trim().is_empty()).map(String::from);
+        match line["type"].as_str() {
+            Some("title" | "title_change") => self.usage.title = text(&line["title"]).or(self.usage.title.take()),
+            Some("session_info") => self.usage.title = text(&line["name"]),
+            _ if self.first_prompt.is_none() && line["message"]["role"] == "user" => {
+                let said = crate::chat::tools::text(&line["message"]["content"]);
+                // A command's name says less than what follows it.
+                let said = if said.starts_with('/') { said.split_once(char::is_whitespace).map_or("", |(_, rest)| rest) } else { &said };
+                self.first_prompt = said.trim().lines().next().map(|l| l.trim().chars().take(200).collect());
+            }
+            _ => {}
+        }
     }
 
     /// Gemini writes the whole conversation again when it changes an earlier message.
@@ -385,9 +405,9 @@ impl Meter {
                     stored.edits.insert(index.to_string(), change);
                 }
             } else {
-                stored.turns = records::open_code_turns(path, id)?;
+                stored.turns = open_code::turns(path, id)?;
                 // Its replies still count without them, and git says what changed.
-                let edits = records::open_code_edits(path, id, stored.next);
+                let edits = open_code::edits(path, id, stored.next);
                 stored.unread = edits.is_none();
                 for (edit, at, change) in edits.unwrap_or_default() {
                     stored.next = stored.next.max(at);
@@ -427,6 +447,7 @@ impl Meter {
             }
             // Its subagents and workflow agents write their own files beside it.
             "claude" => find_conversations(&path.with_extension("").join("subagents"), &mut files),
+            "omp" => find_conversations(&path.with_extension(""), &mut files),
             _ => return None,
         }
         let mut usage: Option<Usage> = None;
@@ -436,7 +457,7 @@ impl Meter {
             self.readers.entry(file.clone()).or_default().follow(agent, file);
         }
         for reader in files.iter().filter_map(|f| self.readers.get(f)) {
-            usage.get_or_insert_with(|| reader.usage.clone());
+            usage.get_or_insert_with(|| Usage { title: reader.usage.title.clone().or(reader.first_prompt.clone()), ..reader.usage.clone() });
             for turn in reader.replies.values() {
                 let kept = replies.entry(&turn.id).or_insert(turn);
                 if turn.counts.iter().sum::<u64>() > kept.counts.iter().sum() {
@@ -448,7 +469,7 @@ impl Meter {
         replies.values().for_each(|turn| usage.add(turn));
         // Priced each time, as a new price list can arrive while the tab is open.
         files.iter().filter_map(|f| self.readers.get(f)).flat_map(|r| r.counter.billed(&r.turns)).for_each(|turn| usage.add(turn));
-        if matches!(agent, "claude" | "codex" | "pi") {
+        if matches!(agent, "claude" | "codex" | "pi" | "omp") {
             usage.lines = Some(lines::total(files.iter().filter_map(|f| self.readers.get(f)).map(|r| &r.lines)));
         }
         Some(usage)
@@ -501,6 +522,22 @@ mod tests {
         assert_eq!(meter.read("claude", &path).unwrap().tokens, 4610, "a workflow agent's reply counts, a copied one doesn't");
         meter.keep(&[]);
         assert!(meter.readers.is_empty());
+    }
+
+    #[test]
+    fn omps_title_and_subagents() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("o.jsonl");
+        let reply = |id: &str, model: &str| format!("{}\n", json!({"type": "message", "id": id, "message": {"role": "assistant", "model": model, "usage": {"input": 10, "output": 5, "cost": {"total": 0.5}}}}));
+        let user = format!("{}\n", json!({"type": "message", "id": "u", "message": {"role": "user", "content": [{"type": "text", "text": "/plan Fix the login\nplease"}]}}));
+        std::fs::write(&path, format!("{}\n{user}{}", json!({"type": "title", "title": ""}), reply("a", "big"))).unwrap();
+        std::fs::create_dir_all(dir.path().join("o")).unwrap();
+        std::fs::write(dir.path().join("o/Helper.jsonl"), user.replace("Fix", "Other") + &reply("b", "small")).unwrap();
+        let mut meter = Meter::default();
+        let usage = meter.read("omp", &path).unwrap();
+        assert_eq!((usage.tokens, usage.cost, usage.model.as_deref(), usage.title.as_deref()), (30, 1.0, Some("big"), Some("Fix the login")));
+        std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(format!("{}\n", json!({"type": "title_change", "title": "Login fix"})).as_bytes()).unwrap();
+        assert_eq!(meter.read("omp", &path).unwrap().title.as_deref(), Some("Login fix"));
     }
 
     #[test]
@@ -619,7 +656,7 @@ mod tests {
             let none = std::collections::HashSet::new();
             let found = match place.0 {
                 "agy" => records::antigravity(&home, &running, &none),
-                "opencode" | "kilo" => records::open_code(place.0, &home, &running, &none),
+                "opencode" | "kilo" => open_code::find(place.0, &home, &running, &none),
                 _ => finder.find(place.0, &home, &running, &none),
             };
             let usage = found.as_ref().and_then(|c| if matches!(place.0, "agy" | "opencode" | "kilo") { meter.stored(place.0, &c.path, &c.id) } else { meter.read(place.0, &c.path) });

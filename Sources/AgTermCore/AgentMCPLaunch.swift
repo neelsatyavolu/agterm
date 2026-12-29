@@ -6,13 +6,16 @@ import Foundation
 /// - OpenCode and Kilo merge an inline config from OPENCODE_CONFIG_CONTENT / KILO_CONFIG_CONTENT
 ///   over theirs (MCP servers by name; `instructions` lists are joined).
 /// - Cursor Agent loads a local plugin from `--plugin-dir`: its mcp.json and an always-on rule.
+///   OpenCode 2 starts one server that every later run shares, with the first one's config and tab, so
+///   it also gets `--standalone`.
+/// - omp loads a Claude Code plugin from `--plugin-dir`, and `--append-system-prompt` takes a file.
 /// - Amp takes `--mcp-config <json>`, which doesn't need approval.
 /// Not wired, as none has a per-launch way to add a server: Grok (its GROK_CONFIG overlay can't
 /// set MCP servers), Gemini CLI (its settings overrides must be owned by root), Factory Droid,
 /// Kimi Code, and Cline (only by replacing its whole MCP settings file).
 public enum AgentMCPLaunch {
     /// Agents agterm adds its MCP servers to.
-    public static let supported: Set<String> = ["claude", "codex", "opencode", "kilo", "cursor-agent", "amp", "pi"]
+    public static let supported: Set<String> = ["claude", "codex", "opencode", "kilo", "cursor-agent", "amp", "pi", "omp"]
 
     /// Pi loads one extension per interactive session. Keep automation and restricted tool sets intact.
     public static func pi(userArgs: [String], extensionPath: String) -> [String]? {
@@ -21,6 +24,37 @@ public enum AgentMCPLaunch {
         guard AgentKind.named("pi")?.startsSession(userArgs) == true,
               !userArgs.contains(where: { skip.contains(String($0.prefix { $0 != "=" })) || $0 == extensionPath }) else { return nil }
         return ["--extension", extensionPath] + userArgs
+    }
+
+    /// Arguments for `omp`, loading agterm's plugin from `pluginDir`. Nil to run it unchanged.
+    public static func omp(userArgs: [String], pluginDir: String, instructionsFile: String?) -> [String]? {
+        let skip: Set<String> = ["--no-tools", "--only-mcp", "--mode", "--print", "-p", "--export", "--alias", "--help", "--version"]
+        let names = userArgs.map { String($0.prefix { $0 != "=" }) }
+        guard AgentKind.named("omp")?.startsSession(userArgs) == true, !names.contains(where: skip.contains) else { return nil }
+        // Yours replaces agterm's: omp may not take two.
+        let instructions = names.contains("--append-system-prompt") ? nil : instructionsFile
+        return ["--plugin-dir", pluginDir] + (instructions.map { ["--append-system-prompt", $0] } ?? []) + userArgs
+    }
+
+    /// The files of agterm's omp plugin, by path inside the plugin folder.
+    public static func ompPlugin(servers: [MCPServer]) -> [String: String] {
+        var files: [String: String] = [:]
+        files[".claude-plugin/plugin.json"] = json(["name": "agterm", "version": "1.0.0", "description": "Project memory and other agents, from agterm"])
+        files[".mcp.json"] = json(["mcpServers": standardServers(servers)])
+        return files
+    }
+
+    /// Arguments that keep an OpenCode 2 session, and so its tab, on a server of its own. Nil when you
+    /// chose the server, and for OpenCode 1, which has no such flag.
+    public static func openCode(userArgs: [String], majorVersion: Int) -> [String]? {
+        let chosen = userArgs.contains { ["--server", "--standalone"].contains(String($0.prefix { $0 != "=" })) }
+        guard majorVersion >= 2, !chosen, AgentKind.named("opencode")?.startsSession(userArgs) == true else { return nil }
+        return ["--standalone"] + userArgs
+    }
+
+    /// The major version in what a CLI prints for `--version` ("v24.1.0", "opencode v2.6.7"); 0 for none.
+    public static func majorVersion(_ printed: String) -> Int {
+        printed.range(of: #"\d+(?=\.\d)"#, options: .regularExpression).flatMap { Int(printed[$0]) } ?? 0
     }
 
     /// The variable OpenCode or Kilo reads an inline config from, nil for other agents.
@@ -96,6 +130,9 @@ public enum AgentMCPLaunch {
         case "amp":
             return files([".config/amp/settings.json", ".config/amp/settings.jsonc"],
                          [".amp/settings.json", ".amp/settings.jsonc"], key: "amp.mcpServers")
+        case "omp":
+            return files([".omp/agent/mcp.json", ".omp/agent/.mcp.json"],
+                         [".omp/mcp.json", ".omp/.mcp.json", "mcp.json", ".mcp.json"], key: "mcpServers")
         case "cursor-agent":
             return files([".cursor/mcp.json"], [".cursor/mcp.json"], key: "mcpServers")
         default:

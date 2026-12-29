@@ -4,7 +4,7 @@ import Foundation
 
 /// `AGTERM_RECORDS_CHECK=<list>` separated by commas: reads this Mac's own agent records the way a
 /// tab does and prints the figures, to compare with the agent's. `opencode:/some/folder` (or `kilo`,
-/// `pi`, `gemini`, `kimi`, `droid`, `cursor-agent`, `cline`, `auggie`, `aider`) reads the newest
+/// `pi`, `omp` with a session file for the folder, `gemini`, `kimi`, `droid`, `cursor-agent`, `cline`, `auggie`, `aider`) reads the newest
 /// conversation there and counts its Chat rows by kind, `claude:<session ID>` one of
 /// Claude Code's. `=1` instead runs two stand-in Pis in one folder and checks that each tab shows
 /// its own figures in the sidebar; they write to a folder of their own in `~/.pi`, removed after.
@@ -18,7 +18,7 @@ extension SelfTest {
         var left = wanted.count
         func show(_ name: [String], _ usage: AgentUsage?) {
             let figures = usage.map { "\($0.model ?? "-") \($0.tokens) tokens $\($0.costUSD)\($0.costIncomplete ? "+" : "") +\($0.added) -\($0.removed)" }
-            print("records:", name[0], name[1], figures ?? "nothing")
+            print("records:", name[0], name[1], figures ?? "nothing", usage?.transcriptTitle ?? "")
             left -= 1
             if left == 0 { exit(0) }
         }
@@ -26,7 +26,9 @@ extension SelfTest {
             if name[0] == "claude" {
                 transcripts.claude(sessionID: name[1]) { show(name, $0) }
             } else {
-                transcripts.other(tabID: name.joined(), .init(agent: name[0], cwd: name[1], since: .distantPast)) { read in
+                var target = AgentConversation.Target(agent: name[0], cwd: name[1], since: .distantPast)
+                if name[0] == "omp" { target.piSessionFile = name[1] }
+                transcripts.other(tabID: name.joined(), target) { read in
                     if let read { showChat(name, id: read.id, file: read.file) }
                     show(name, read?.usage)
                 }
@@ -36,9 +38,9 @@ extension SelfTest {
 
     /// The Chat view's rows for a conversation: how many of each kind, tools by what they show.
     private static func showChat(_ name: [String], id: String, file: URL?) {
-        guard let agent = TimelineFeed.Agent(rawValue: name[0]), agent.isFoundByRecord else { return }
+        guard let agent = TimelineFeed.Agent(rawValue: name[0]), agent.isFoundByRecord || agent == .omp else { return }
         var target = TranscriptFollower.Target(agent: agent, cwd: name[1])
-        (target.recordID, target.recordFile) = (id, file)
+        (target.recordID, target.recordFile, target.piFile) = (id, file, id)
         let follower = TranscriptFollower()
         let start = Date()
         follower.refresh(target)

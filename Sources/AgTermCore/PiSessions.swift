@@ -86,9 +86,11 @@ public final class PiSessions {
         if headers[file]?.created != created {
             guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
             defer { try? handle.close() }
-            guard let start = try? handle.read(upToCount: 4096), let line = start.split(separator: 10, maxSplits: 1).first,
-                  let header = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-                  header["type"] as? String == "session", let id = header["id"] as? String else { return nil }
+            // omp keeps the title on a line above the header.
+            guard let start = try? handle.read(upToCount: 8192),
+                  let header = start.split(separator: 10, maxSplits: 2).prefix(2).lazy
+                      .compactMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }).first(where: { $0["type"] as? String == "session" }),
+                  let id = header["id"] as? String else { return nil }
             headers[file] = (created, id, header["cwd"] as? String)
         }
         return AgentConversation(id: file.path, created: created, changed: changed, files: [file])

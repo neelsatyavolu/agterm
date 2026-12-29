@@ -31,6 +31,8 @@ public struct ParsedTitle: Equatable, Sendable {
 public enum TitleParser {
     private static let idleMarkers: Set<Character> = ["✳"]
     private static let openCodePrefix = "OC | "
+    /// OpenCode's name for a conversation until its first reply: "New session - 2026-12-29T06:50:57.392Z".
+    private static let openCodeUntitled = "New session - 20"
     private static let grokName = "grok"
     private static let grokSuffix = " - grok"
     private static let grokWaiting = "⚠ Action Required"
@@ -54,7 +56,11 @@ public enum TitleParser {
         }
 
         // OpenCode: "OC | Fix login bug".
-        if trimmed.hasPrefix(openCodePrefix) { return ParsedTitle(topic: String(trimmed.dropFirst(openCodePrefix.count)), activity: .unknown) }
+        if trimmed.hasPrefix(openCodePrefix) {
+            let title = String(trimmed.dropFirst(openCodePrefix.count))
+            return ParsedTitle(topic: isUntitled(title) ? "" : title, activity: .unknown)
+        }
+        if let topic = droppingPi(trimmed) { return ParsedTitle(topic: topic, activity: .unknown) }
 
         let activity: TitleActivity
         if idleMarkers.contains(first) {
@@ -69,7 +75,17 @@ public enum TitleParser {
             return ParsedTitle(topic: droppingStatus(trimmed), activity: .unknown)
         }
         let topic = trimmed.dropFirst().trimmingCharacters(in: .whitespaces)
-        return ParsedTitle(topic: droppingGrok(droppingStatus(topic)), activity: activity)
+        return ParsedTitle(topic: droppingPi(topic) ?? droppingGrok(droppingStatus(topic)), activity: activity)
+    }
+
+    /// A name that only says when the conversation began.
+    public static func isUntitled(_ title: String) -> Bool { title.hasPrefix(openCodeUntitled) }
+
+    /// Pi's `π - Fix login - folder` and omp's `π: Fix login` (`π > folder` as it starts), without the π.
+    private static func droppingPi(_ title: String) -> String? {
+        guard title.hasPrefix("π"), let mark = title.dropFirst().first(where: { $0 != " " }), ":>-".contains(mark),
+              let start = title.firstIndex(of: mark) else { return title == "π" ? "" : nil }
+        return title[title.index(after: start)...].trimmingCharacters(in: .whitespaces)
     }
 
     /// True for titles that say when the agent needs you (Grok's). Such an agent's bell isn't a

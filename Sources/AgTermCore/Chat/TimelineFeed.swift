@@ -5,13 +5,13 @@ import Foundation
 /// poll; a file that got shorter or was replaced needs a new feed.
 public struct TimelineFeed {
     public enum Agent: String, Sendable {
-        case claude, codex, grok, agl, agy, pi, opencode, kilo, gemini, kimi, droid, cline, auggie, aider
+        case claude, codex, grok, agl, agy, pi, omp, opencode, kilo, gemini, kimi, droid, cline, auggie, aider
         case cursor = "cursor-agent"
 
         /// Its conversation is found by `AgentRecords`, which matches a tab to what the agent saved.
         public var isFoundByRecord: Bool {
             switch self {
-            case .claude, .codex, .grok, .agl, .agy, .pi: false
+            case .claude, .codex, .grok, .agl, .agy, .pi, .omp: false
             case .opencode, .kilo, .gemini, .kimi, .droid, .cline, .auggie, .aider, .cursor: true
             }
         }
@@ -81,11 +81,11 @@ public struct TimelineFeed {
         return used
     }
 
-    /// Pi's /tree can jump to an ancestor older than a large file's visible tail.
+    /// Pi's (and omp's) /tree can jump to an ancestor older than a large file's visible tail.
     /// Recover the branch once, reading in chunks and skipping embedded image bytes.
     public mutating func recoverPiBranch(in file: URL) {
-        guard agent == .pi, startOffset > 0, pi.missingBranch else { return }
-        var full = TimelineFeed(agent: .pi)
+        guard agent == .pi || agent == .omp, startOffset > 0, pi.missingBranch else { return }
+        var full = TimelineFeed(agent: agent)
         guard let end = TranscriptFile.read(file.path, from: 0, line: { line in
             full.pi.feed(line, start: full.offset)
             full.offset += line.utf8.count + 1
@@ -154,7 +154,7 @@ public struct TimelineFeed {
         case .grok:
             grok.feed(line)
             model = grok.model
-        case .pi:
+        case .pi, .omp:
             pi.feed(line, start: start)
         case .agl:
             agl.feed(line)
@@ -201,7 +201,7 @@ public struct TimelineFeed {
             }
         case .grok:
             entries = grok.entries
-        case .pi:
+        case .pi, .omp:
             entries = pi.entries
             model = pi.model
             effort = pi.effort

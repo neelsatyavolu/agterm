@@ -274,7 +274,7 @@ fn type_past_draft(link: &Link, agent: &str, message: &[u8], still_there: &dyn F
         pause(300);
         return Ok(());
     }
-    match screen.input_box() {
+    match screen.read(agent) {
         InputBox::Empty | InputBox::Unknown => {}
         InputBox::CutOff => return Err(Some(WRITING.into())),
         InputBox::Draft => {
@@ -285,7 +285,7 @@ fn type_past_draft(link: &Link, agent: &str, message: &[u8], still_there: &dyn F
             (link.write)(clear.to_vec());
             let emptied = (0..10).any(|_| {
                 pause(100);
-                (link.screen)().input_box() == InputBox::Empty
+                (link.screen)().read(agent) == InputBox::Empty
             });
             if !emptied {
                 return Err(Some(WRITING.into()));
@@ -313,7 +313,7 @@ fn type_past_draft(link: &Link, agent: &str, message: &[u8], still_there: &dyn F
     // in its box. On an empty box Enter does nothing.
     for _ in 0..2 {
         pause(500);
-        if yours || (link.screen)().input_box() != InputBox::Draft || !still_there() || (link.asking)() {
+        if yours || (link.screen)().read(agent) != InputBox::Draft || !still_there() || (link.asking)() {
             break;
         }
         (link.write)(b"\r".to_vec());

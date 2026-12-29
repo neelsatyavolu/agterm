@@ -3,7 +3,7 @@ import Foundation
 /// An agent that can take over another agent's conversation: started interactively with a
 /// first message that points it at the brief.
 public enum HandoffTarget: String, CaseIterable, Sendable {
-    case claude, codex, grok, gemini, pi
+    case claude, codex, grok, gemini, pi, omp, opencode
 
     public var title: String { AgentKind.named(rawValue)?.title ?? rawValue }
 
@@ -13,6 +13,7 @@ public enum HandoffTarget: String, CaseIterable, Sendable {
         let escaped = ShellEscape.path(prompt)
         switch self {
         case .gemini: return "gemini -i " + escaped
+        case .opencode: return "opencode --prompt " + escaped
         default: return rawValue + " " + escaped
         }
     }

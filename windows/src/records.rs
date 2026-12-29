@@ -2,10 +2,9 @@
 //! model, tokens and cost, the same as the Mac app's `AgentRecords`, `AgentTally` and `AgyUsage`.
 //! SQLite can't follow a WSL distribution's while its agent writes, so those are read from a copy.
 
-use crate::changes::diff::count_lines;
 use crate::conversations::{named, resumed, same_folder, Conversation, Running};
 use crate::lines::{self, Change};
-use crate::usage::{count, stamp, Stamp, Turn};
+use crate::usage::{stamp, Stamp, Turn};
 use rusqlite::{Connection, OpenFlags, Row};
 use serde_json::Value;
 use std::cell::RefCell;
@@ -32,7 +31,7 @@ fn in_wsl(path: &Path) -> bool {
     text.starts_with(r"\\wsl.localhost\") || text.starts_with(r"\\wsl$\")
 }
 
-fn open(path: &Path) -> Option<Connection> {
+pub(crate) fn open(path: &Path) -> Option<Connection> {
     if in_wsl(path) { open_copy(path) } else { open_here(path) }
 }
 
@@ -97,7 +96,7 @@ fn open_here(path: &Path) -> Option<Connection> {
     Some(db)
 }
 
-fn rows<T>(db: &Connection, sql: &str, bind: impl rusqlite::Params, read: impl FnMut(&Row) -> rusqlite::Result<T>) -> Option<Vec<T>> {
+pub(crate) fn rows<T>(db: &Connection, sql: &str, bind: impl rusqlite::Params, read: impl FnMut(&Row) -> rusqlite::Result<T>) -> Option<Vec<T>> {
     let mut statement = db.prepare(sql).ok()?;
     let found = statement.query_map(bind, read).ok()?.collect::<Result<Vec<T>, _>>().ok();
     found
@@ -108,61 +107,6 @@ fn rows<T>(db: &Connection, sql: &str, bind: impl rusqlite::Params, read: impl F
 pub fn database(agent: &str, home: &Path) -> PathBuf {
     let data = std::env::var_os("XDG_DATA_HOME").filter(|_| !in_wsl(home)).map(PathBuf::from).unwrap_or_else(|| home.join(".local").join("share"));
     data.join(agent).join(format!("{agent}.db"))
-}
-
-/// The conversation named on the command line, or the newest this run started in its folder.
-pub fn open_code(agent: &str, home: &Path, running: &Running, taken: &HashSet<String>) -> Option<Conversation> {
-    let path = database(agent, home);
-    let sql = "SELECT id, directory, time_created, time_updated FROM session WHERE parent_id IS NULL AND (time_updated >= ?1 OR id = ?2) ORDER BY time_updated DESC LIMIT 200";
-    let start = running.start.saturating_sub(2) as i64 * 1000;
-    let name = named(running).unwrap_or_default();
-    let all = rows(&open(&path)?, sql, (start, name), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))?;
-    let mine: Vec<_> = all.into_iter().filter(|(id, folder, _)| same_folder(folder, &running.cwd) && !taken.contains(id)).collect();
-    let own = mine.iter().filter(|(_, _, created)| *created >= start && running.started((*created / 1000) as u64)).max_by_key(|(_, _, created)| *created);
-    let named = mine.iter().find(|(id, _, _)| id == name);
-    let latest = mine.first().filter(|_| resumed(running) && !name.starts_with("ses_"));
-    own.or(named).or(latest).map(|(id, _, _)| Conversation { id: id.clone(), path })
-}
-
-/// The replies in a conversation and its subagents'.
-pub fn open_code_turns(database: &Path, session: &str) -> Option<Vec<Turn>> {
-    let sql = "WITH RECURSIVE family(id) AS (SELECT ?1 UNION SELECT s.id FROM session s JOIN family f ON s.parent_id = f.id) \
-               SELECT id, data FROM message WHERE session_id IN (SELECT id FROM family) AND json_extract(data, '$.role') = 'assistant' ORDER BY time_created, id";
-    let all = rows(&open(database)?, sql, [session], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-    Some(all.into_iter().filter_map(|(id, data)| open_code_turn(id, &serde_json::from_str(&data).ok()?)).collect())
-}
-
-/// An edit's ID, when it was last written, and what it changed.
-pub type Edit = (String, i64, Change);
-
-/// The edits in a conversation and its subagents' written since `since` (milliseconds). A new
-/// file's says nothing but its text.
-pub fn open_code_edits(database: &Path, session: &str, since: i64) -> Option<Vec<Edit>> {
-    let sql = "WITH RECURSIVE family(id) AS (SELECT ?1 UNION SELECT s.id FROM session s JOIN family f ON s.parent_id = f.id) \
-               SELECT id, time_updated, \
-               COALESCE(json_extract(data, '$.state.metadata.filediff.additions'), 0) + COALESCE((SELECT SUM(COALESCE(json_extract(e.value, '$.additions'), json_extract(e.value, '$.filediff.additions'))) FROM json_each(COALESCE(json_extract(data, '$.state.metadata.files'), json_extract(data, '$.state.metadata.results'), '[]')) e), 0), \
-               COALESCE(json_extract(data, '$.state.metadata.filediff.deletions'), 0) + COALESCE((SELECT SUM(COALESCE(json_extract(e.value, '$.deletions'), json_extract(e.value, '$.filediff.deletions'))) FROM json_each(COALESCE(json_extract(data, '$.state.metadata.files'), json_extract(data, '$.state.metadata.results'), '[]')) e), 0), \
-               CASE WHEN json_extract(data, '$.tool') = 'write' AND json_extract(data, '$.state.metadata.filediff') IS NULL THEN json_extract(data, '$.state.input.content') END \
-               FROM part WHERE session_id IN (SELECT id FROM family) AND time_updated >= ?2 \
-               AND json_extract(data, '$.type') = 'tool' AND json_extract(data, '$.state.status') = 'completed' \
-               AND json_extract(data, '$.tool') IN ('edit', 'multiedit', 'write', 'apply_patch', 'patch')";
-    rows(&open(database)?, sql, (session, since), |r| {
-        let written = r.get::<_, Option<String>>(4)?.map(|text| (count_lines(text.as_bytes()) as u64, 0));
-        Ok((r.get(0)?, r.get(1)?, written.unwrap_or((r.get::<_, u32>(2)?.into(), r.get::<_, u32>(3)?.into()))))
-    })
-}
-
-fn open_code_turn(id: String, message: &Value) -> Option<Turn> {
-    let tokens = &message["tokens"];
-    let (input, mut output) = (count(tokens, "input"), count(tokens, "output"));
-    let (read, write) = (count(&tokens["cache"], "read"), count(&tokens["cache"], "write"));
-    // Older versions count the reasoning in the output, and then the total has no room for it.
-    if tokens["total"].as_u64() != Some(input + output + read + write) {
-        output += count(tokens, "reasoning");
-    }
-    let usd = message["cost"].as_f64().filter(|c| *c > 0.0);
-    (input + output + read + write > 0 || usd.is_some())
-        .then(|| Turn { id, model: message["modelID"].as_str().unwrap_or_default().into(), counts: [input, output, read, write, 0], usd, ..Turn::default() })
 }
 
 // MARK: Antigravity
@@ -355,6 +299,7 @@ pub(crate) fn parts(data: &[u8], wanted: u64) -> Vec<&[u8]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::open_code;
     use serde_json::json;
 
     fn running(argv: &[&str], cwd: &str, start: u64) -> Running {
@@ -377,14 +322,14 @@ mod tests {
         say("3", "sub", json!({"role": "assistant", "modelID": "claude-opus-5", "cost": 0, "tokens": {"total": 1300, "input": 1000, "output": 100, "reasoning": 200, "cache": {"read": 0, "write": 0}}}));
         say("4", "old", json!({"role": "assistant", "modelID": "x", "cost": 9, "tokens": {}}));
         let none = HashSet::new();
-        let found = open_code("opencode", home.path(), &running(&["opencode"], "/r", 400), &none).unwrap();
+        let found = open_code::find("opencode", home.path(), &running(&["opencode"], "/r", 400), &none).unwrap();
         assert_eq!(found.id, "a");
-        assert_eq!(open_code("opencode", home.path(), &running(&["opencode"], "/r", 400), &HashSet::from(["a".into()])), None);
-        assert_eq!(open_code("opencode", home.path(), &running(&["opencode", "-s", "ses_quiet"], "/r", 800), &none), None);
+        assert_eq!(open_code::find("opencode", home.path(), &running(&["opencode"], "/r", 400), &HashSet::from(["a".into()])), None);
+        assert_eq!(open_code::find("opencode", home.path(), &running(&["opencode", "-s", "ses_quiet"], "/r", 800), &none), None);
         db.execute("INSERT INTO session VALUES ('ses_quiet', NULL, '/r', 1000, 2000)", []).unwrap();
-        assert_eq!(open_code("opencode", home.path(), &running(&["opencode", "-s", "ses_quiet"], "/r", 800), &none).unwrap().id, "ses_quiet");
-        assert_eq!(open_code("opencode", home.path(), &running(&["opencode", "-c"], "/r", 800), &none).unwrap().id, "old");
-        let turns = open_code_turns(&found.path, "a").unwrap();
+        assert_eq!(open_code::find("opencode", home.path(), &running(&["opencode", "-s", "ses_quiet"], "/r", 800), &none).unwrap().id, "ses_quiet");
+        assert_eq!(open_code::find("opencode", home.path(), &running(&["opencode", "-c"], "/r", 800), &none).unwrap().id, "old");
+        let turns = open_code::turns(&found.path, "a").unwrap();
         assert_eq!(turns.iter().map(|t| (t.counts[0], t.counts[1], t.usd)).collect::<Vec<_>>(), [(100, 10, Some(0.5)), (1000, 300, None)]);
 
         let edit = |id: &str, session: &str, at: i64, tool: &str, status: &str, metadata: Value| {
@@ -399,7 +344,7 @@ mod tests {
         edit("p5", "a", 50, "write", "completed", json!({"exists": false}));
         edit("p6", "a", 60, "read", "completed", json!({}));
         edit("p7", "b", 60, "edit", "completed", json!({"filediff": counts}));
-        let edits = |since| open_code_edits(&found.path, "a", since).unwrap().into_iter().map(|(id, _, change)| (id, change)).collect::<HashMap<_, _>>();
+        let edits = |since| open_code::edits(&found.path, "a", since).unwrap().into_iter().map(|(id, _, change)| (id, change)).collect::<HashMap<_, _>>();
         assert_eq!(edits(0), HashMap::from([("p1", (3, 1)), ("p3", (7, 1)), ("p4", (3, 1)), ("p5", (2, 0))].map(|(id, c)| (id.to_string(), c))));
         assert_eq!(edits(40).len(), 2);
 

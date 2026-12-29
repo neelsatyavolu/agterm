@@ -133,7 +133,7 @@ final class TranscriptDiff {
         }
     }
 
-    /// OpenCode, Kilo, Pi, Gemini, Kimi and Droid: the conversation this run is in, and its ID.
+    /// OpenCode, Kilo, Pi, omp, Gemini, Kimi and Droid: the conversation this run is in, and its ID.
     func other(tabID: String, _ target: AgentConversation.Target, completion: @escaping ((id: String, file: URL?, usage: AgentUsage?)?) -> Void) {
         run(key: "other:" + tabID, completion: completion) {
             guard let (id, file, tally) = self.records.read(target) else { return nil }
@@ -143,6 +143,7 @@ final class TranscriptDiff {
             result.countsLines = tally.recordsLines(target.agent)
             result.model = tally.model
             result.tokens = tally.tokens
+            result.transcriptTitle = tally.title
             (result.costUSD, result.costIncomplete) = (cost.usd, cost.incomplete)
             return (id, file, result)
         }

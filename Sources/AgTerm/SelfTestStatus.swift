@@ -76,7 +76,9 @@ extension SelfTest {
         let commands = ["claude": "command claude --no-chrome --model haiku --permission-mode default",
                         "codex": "codex --disable hooks -c check_for_update_on_startup=false -c model_reasoning_effort=low"
                             + (steps ? " -s read-only -a on-request -c approvals_reviewer=user" : "")]
-        let ask = ["agy": "agy --mode accept-edits --settings '{\"toolPermission\":\"request-review\"}'"]
+        let ask = ["agy": "agy --mode accept-edits --settings '{\"toolPermission\":\"request-review\"}'",
+                   "omp": "omp --approval-mode always-ask",
+                   "opencode": "OPENCODE_CONFIG_CONTENT='{\"permission\":{\"bash\":\"ask\",\"shell\":\"ask\"}}' opencode"]
         let long = "Without using any tools, write 300 numbered lines, each a different animal."
         let script: [(at: Double, what: String, keys: String?)] = steps
             ? [(14, long, nil), (23, "interrupt", "\u{1b}"), (28, "Run this exact shell command: touch /private/tmp/agterm-status-check", nil),
@@ -108,12 +110,25 @@ extension SelfTest {
             }
             if let window = controller.window { snapshot(window, outDir + "/status-live.png") }
             controller.toggleTabsOnLeft()
+            // The other place for tabs, in both themes.
+            let chosen = Preferences.shared.appearance.themeID
+            for theme in ["ink", "paper"] {
+                Preferences.shared.update { $0.themeID = theme }
+                try? await Task.sleep(for: .milliseconds(500))
+                if let window = controller.window { snapshot(window, outDir + "/status-live-\(theme).png") }
+            }
+            Preferences.shared.update { $0.themeID = chosen }
             exit(0)
         }
     }
 
     @MainActor private static func liveStep(_ agent: String, _ tab: TerminalSession, _ what: String, keys: String?) {
-        if let keys { return tab.view.send(txt: keys) }
+        if let keys {
+            tab.view.send(txt: keys)
+            // OpenCode asks for a second Esc.
+            if agent == "opencode", what == "interrupt" { after(0.4) { tab.view.send(txt: keys) } }
+            return
+        }
         if what == "quit" { return tab.foregroundGroup.map { _ = killpg($0, SIGTERM) } ?? print("live", agent, "has no process") }
         guard let delivery = AgentDelivery(to: tab) else { return print("live", agent, "isn't running") }
         Task { @MainActor in

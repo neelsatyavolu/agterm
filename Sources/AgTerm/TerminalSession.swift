@@ -266,6 +266,8 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
             guard let file = record.file else { return nil }
             return AgentResume.continueCommandLine(agent: "pi", argv: info.argv, conversation: file)
         }
+        // One it hasn't written yet has nothing to come back to.
+        if agentName == "omp", !isCloud, let file = currentOmpSession(), !FileManager.default.fileExists(atPath: file) { return nil }
         let codexID = isCloud ? info.codexSessionID : codexRollout.flatMap(ProcInfo.firstLine).flatMap(AgentResume.codexSessionID)
         return AgentResume.commandLine(argv: info.argv, claudeSessionID: info.claudeSessionID, prompt: prompt)
             ?? codexResume(argv: info.argv, sessionID: codexID, prompt: prompt)
@@ -279,6 +281,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         switch agentName {
         case "agy": return foregroundGroup.flatMap(AgyConversations.open)?.deletingPathExtension().lastPathComponent
         case "pi": return piSessionFile ?? agentRecordID
+        case "omp": return currentOmpSession()
         case "grok": return agentConversationID
         default: return agentRecordID
         }
@@ -389,9 +392,12 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         if let name { return name }
         if let reportedTitle { return reportedTitle }
         if needsTranscriptTitle, let transcriptTitle { return transcriptTitle }
-        if !parsedTitle.topic.isEmpty {
-            return agentName == "codex" ? CodexSessionTitle.withoutFolder(parsedTitle.topic, cwd: cwd) : parsedTitle.topic
+        let said = switch agentName {
+        case "codex": CodexSessionTitle.withoutFolder(parsedTitle.topic, cwd: cwd)
+        case "pi", "omp": PiTitle.topic(parsedTitle.topic, cwd: cwd)
+        default: parsedTitle.topic
         }
+        if !said.isEmpty { return said }
         // Not its program's name, which can be "grok-1.0.120-macos-aarch64" or "node".
         if let agentName { return agentName }
         if let name = foregroundName, name != shellName { return name }
@@ -604,7 +610,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         // Until now its output was all there was to go by, and drawing itself isn't a turn to call done.
         if first, signals.program.busy == false { signals.lastWorking = nil }
         // A report without a title mid-turn doesn't rename the tab; one at rest does (a new conversation).
-        if let title = signals.program.root?.title {
+        if let title = signals.program.root?.title, !TitleParser.isUntitled(title) {
             reportedTitle = title
         } else if signals.program.busy != true {
             reportedTitle = nil
@@ -628,13 +634,19 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
     /// doesn't say (Codex), what its screen asks.
     var waitingFor: String? {
         guard status == .waiting else { return nil }
-        return signals.program.waiting(now: Date())?.message ?? askedOnScreen
+        let said = signals.program.waiting(now: Date())?.message
+        // OpenCode only says "Permission needs input".
+        return agentName == "opencode" ? askedOnScreen ?? said : said ?? askedOnScreen
     }
 
     private var askedOnScreen: String?
 
     /// Its agent is waiting for you to pick an answer, right now.
-    var isAsking: Bool { agentName != nil && PermissionPrompt.isVisible(screenText().components(separatedBy: "\n")) }
+    var isAsking: Bool {
+        // omp's list of answers has no numbers to go by, but it reports every question.
+        if agentName == "omp", signals.program.waiting(now: Date()) != nil { return true }
+        return agentName != nil && PermissionPrompt.isVisible(screenText().components(separatedBy: "\n"))
+    }
 
     /// An agent waiting on a permission prompt is "needs you", even in the tab you're looking at.
     private func updatePrompt() {
@@ -672,6 +684,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         agentRecordID = nil
         agentRecordFile = nil
         piRecord = nil
+        ompSession = nil
         agentBaseline = nil
         agentBaselineRequested = false
         agentDiff = nil
@@ -700,7 +713,15 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         return record
     }
 
-    var piSessionFile: String? { piRecord?.file }
+    /// The session file omp has open, which exists from its first message on.
+    private var ompSession: String?
+    private func currentOmpSession() -> String? {
+        guard let since = agentRunningSince, let pid = foregroundJob, let tty = ProcInfo.terminal(pid: pid) else { return nil }
+        let folder = OmpSessions.agentDir(home: URL(fileURLWithPath: NSHomeDirectory()), argv: foreground?.argv ?? [])
+        return OmpSessions.current(agentDir: folder, tty: tty, since: since)
+    }
+
+    var piSessionFile: String? { piRecord?.file ?? ompSession }
     var piModel: String? { piRecord?.model }
     var piContext: ContextUse? {
         guard let used = piRecord?.used, let window = piRecord?.window, window > 0 else { return nil }
@@ -721,6 +742,15 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
             guard record.file != nil else { return nil }
             target.piSessionFile = record.file
         }
+        if agentName == "omp" {
+            let file = currentOmpSession()
+            if file != ompSession {
+                (agentRecordID, agentUsage, agentDiff, ompSession) = (nil, nil, nil, file)
+                updateTranscriptTitle(nil)
+            }
+            guard let file else { return nil }
+            target.piSessionFile = file
+        }
         return target
     }
 
@@ -732,6 +762,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         agentRecordID = read.id
         agentRecordFile = read.file
         if let usage = read.usage { updateAgentUsage(usage) }
+        if needsTranscriptTitle { updateTranscriptTitle(read.usage?.transcriptTitle) }
     }
 
     var needsTranscriptTitle: Bool {
@@ -739,6 +770,7 @@ final class TerminalSession: NSObject, AgentTerminalViewDelegate {
         case "claude": ClaudeSessionTitle.isGeneric(parsedTitle.topic)
         case "codex": CodexSessionTitle.isGeneric(parsedTitle.topic, cwd: cwd)
         case "agy": parsedTitle.topic.isEmpty
+        case "pi", "omp": PiTitle.topic(parsedTitle.topic, cwd: cwd).isEmpty
         default: false
         }
     }
