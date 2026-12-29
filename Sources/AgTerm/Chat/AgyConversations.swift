@@ -13,10 +13,17 @@ enum AgyConversations {
 
     static var folder: URL { home.appendingPathComponent("conversations") }
 
-    /// The conversation a running agy has open: it holds its database open for as long as it's on.
+    /// The conversation a running agy is in. It holds the database open only while it works; at rest
+    /// it still holds `presence/<id>.lock`, so a tab agterm finds again after a restart has its details.
     static func open(group: pid_t) -> URL? {
-        ProcInfo.openFiles(group: group) { $0.contains("/antigravity-cli/conversations/") && $0.hasSuffix(".db") }
-            .first.map(URL.init(fileURLWithPath:))
+        let files = ProcInfo.openFiles(group: group) {
+            ($0.contains("/antigravity-cli/conversations/") && $0.hasSuffix(".db")) || ($0.contains("/antigravity-cli/presence/") && $0.hasSuffix(".lock"))
+        }.map(URL.init(fileURLWithPath:))
+        if let database = files.first(where: { $0.pathExtension == "db" }) { return database }
+        return files.map { lock in
+            lock.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("conversations")
+                .appendingPathComponent(lock.deletingPathExtension().lastPathComponent + ".db")
+        }.filter { FileManager.default.fileExists(atPath: $0.path) }.max { changed($0) < changed($1) }
     }
 
     /// The newest conversation started in `cwd` and written since `since`, for when the process

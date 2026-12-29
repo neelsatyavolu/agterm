@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.7 — 2026-12-29
+
+- Fixed: Antigravity tabs show their title, model, tokens, cost and lines changed as soon as agterm opens. They stayed empty until you sent a message.
+- Fixed: An Antigravity tab that agterm reopens goes back to its own conversation, not the latest one in its folder.
+
 ## 1.8.6 — 2026-12-29
 
 - Added: Antigravity tabs show its logo on Mac.

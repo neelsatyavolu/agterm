@@ -1,5 +1,6 @@
 #if DEBUG
 import AgTermCore
+import AgTermSessionKit
 import AppKit
 import SQLite3
 
@@ -10,7 +11,9 @@ extension SelfTest {
     static func statusCheck(_ controller: MainWindowController, outDir: String) {
         let folder = outDir + "/status/antigravity-cli/conversations"
         try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        let database = folder + "/check.db"
+        let database = folder + "/check.db", lock = outDir + "/status/antigravity-cli/presence/check.lock"
+        try? FileManager.default.createDirectory(atPath: (lock as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: lock, contents: nil)
         if let source = ProcessInfo.processInfo.environment["AGTERM_STATUS_AGY_DB"] {
             try? FileManager.default.removeItem(atPath: database)
             try? FileManager.default.copyItem(atPath: source, toPath: database)
@@ -46,7 +49,7 @@ extension SelfTest {
             }
             controller.toggleTabsOnLeft()
             try? await Task.sleep(for: .seconds(2))
-            tab.view.send(txt: "clear; \(fake) \(database)\r")
+            tab.view.send(txt: "clear; \(fake) \(database) \(lock)\r")
             check("working, with its title", await until(6) { tab.status == .working && tab.topic == "Plan the café trip" })
             check("agterm answered its question about support", tab.screenText().contains("ANSWERED"))
             check("needs you, with what it asked", await until(6) { tab.status == .waiting && tab.waitingFor == "Tea or coffee?" })
@@ -65,8 +68,12 @@ extension SelfTest {
                 check("the conversation's name, not what it reports", await until(3) { tab.agentUsage?.transcriptTitle.map { $0 == tab.topic } ?? false })
                 print("status: title", tab.topic)
                 print("status: read", tab.agentUsage.map { "\($0)" } ?? "nothing")
-                try? await Task.sleep(for: .seconds(1))
                 snapshot(window, outDir + "/status-done-paper.png")
+                // At rest it closes the database, and only its lock says which conversation it's in.
+                check("the conversation of one at rest", await until(6) {
+                    guard let group = tab.foregroundGroup, ProcInfo.openFiles(group: group, matching: { $0.hasSuffix("check.db") }).isEmpty else { return false }
+                    return AgyConversations.open(group: group)?.lastPathComponent == "check.db"
+                })
             }
             check("nothing left after it quits", await until(12) { tab.agentName == nil && tab.topic != "Plan the café trip" && tab.signals.program.records.isEmpty })
             Preferences.shared.update { $0.themeID = theme }
@@ -160,7 +167,8 @@ extension SelfTest {
     static void say(const char *s) { printf("\033]7501;%s\033\\", s); fflush(stdout); }
     int main(int argc, char **argv) {
         struct termios was, raw;
-        if (argc > 1) open(argv[1], O_RDONLY);
+        int database = argc > 1 ? open(argv[1], O_RDONLY) : -1;
+        if (argc > 2) open(argv[2], O_RDONLY);
         tcgetattr(0, &was); raw = was; cfmakeraw(&raw); raw.c_cc[VMIN] = 0; raw.c_cc[VTIME] = 20; tcsetattr(0, TCSANOW, &raw);
         say("?");
         char reply[256] = {0}; read(0, reply, 255);
@@ -175,7 +183,9 @@ extension SelfTest {
         usleep(200000);
         // What it reports after a turn that wrote a plan: "Approve plan".
         say("state=blocked:kind=permission:app=antigravity:title=UGxhbiB0aGUgY2Fmw6kgdHJpcA==:msg=QXBwcm92ZSBwbGFu");
-        sleep(9);
+        sleep(6);
+        close(database);
+        sleep(5);
         tcsetattr(0, TCSANOW, &was);
         return 0;
     }
