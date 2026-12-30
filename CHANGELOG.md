@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.8 — 2026-12-30
+
+- Fixed: A tab from another computer fills your Mac window as soon as you open it or come back to the window. Before, it could leave empty space at the bottom until you typed. Typing on the other computer still gives the tab that window's size.
+
 ## 1.8.7 — 2026-12-29
 
 - Fixed: Antigravity tabs show their title, model, tokens, cost and lines changed as soon as agterm opens. They stayed empty until you sent a message.

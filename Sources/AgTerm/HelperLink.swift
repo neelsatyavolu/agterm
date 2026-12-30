@@ -47,11 +47,13 @@ final class HelperLink: PtyLink {
     private var writer: PtyWriter?
     /// Main queue: ended, detached, or the exit was delivered.
     private var closed = false
-    /// Another window gave the tab its size; typing here takes it back.
+    /// Another window gave the tab its size; typing here, or coming back to this window, takes it back.
     private(set) var sizeTaken = false
     /// A PC tab starts passive, even on older PCs which don't announce their grid until it changes.
     var onPeerSize: ((WindowSize?) -> Void)?
     var takeSize: (() -> winsize?)?
+    /// When this connection last drew something; nil until its first screen arrives.
+    private(set) var lastDrawn: Date?
 
     // Shared with the read queue, under `lock`.
     private let lock = NSLock()
@@ -118,6 +120,12 @@ final class HelperLink: PtyLink {
         }
         var size = size
         _ = PseudoTerminalHelpers.setWinSize(masterPtyDescriptor: ptyFd, windowSize: &size)
+    }
+
+    /// Gives the tab this window's size, as typing does.
+    func claimSize() {
+        guard !closed, sizeTaken else { return }
+        resendSize()
     }
 
     private func resendSize() {
@@ -322,8 +330,11 @@ final class HelperLink: PtyLink {
             if resume { current.resumeReading() }
             if chunk.bytes.isEmpty {
                 sizeTaken = true
+                // Without a size, it marks a new connection.
+                if chunk.size == nil { lastDrawn = nil }
                 onPeerSize?(chunk.size)
             } else {
+                lastDrawn = Date()
                 onData?(chunk.bytes)
             }
             if DispatchTime.now().uptimeNanoseconds - start >= Self.timeSlice {

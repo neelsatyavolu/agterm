@@ -58,8 +58,7 @@ extension SelfTest {
         await pause(3)
         let standIn = pairing.host == "127.0.0.1" && FileManager.default.fileExists(atPath: "\(outDir)/worker.log")
         guard let pane = session.view.superview as? PcTerminalPane, let link = session.view.link as? HelperLink else { return false }
-        report("just looking leaves the PC in charge", link.sizeTaken)
-        if standIn { report("the initial screen includes its grid", pane.grid != nil) }
+        report("opening a tab gives it this window's size", !link.sizeTaken && pane.grid == nil && pane.bounds == session.view.frame)
         session.view.send(txt: standIn ? "echo typed-$((40+2))\r" : "echo typed-$(40+2)-$((40+2))\r")
         guard await wait("typing reaches it", until: { screen().contains("typed-42") || screen().contains("-42\n") }) else { return false }
         await pause(0.5)
@@ -139,6 +138,10 @@ extension SelfTest {
             guard await wait("typing takes back the Mac grid", until: {
                 !link.sizeTaken && other.sizeTaken && terminal.cols != 166 && screen().contains("own-9")
             }) else { return false }
+            other.write(Array("echo more-$((3+4))\r".utf8)[...])
+            guard await wait("the other window takes it again", until: { link.sizeTaken && terminal.cols == 166 }) else { return false }
+            NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+            guard await wait("coming back to this window takes it back", seconds: 4, until: { !link.sizeTaken && terminal.cols != 166 }) else { return false }
             window.setContentSize(NSSize(width: 1100, height: 680))
         }
         Preferences.shared.update { $0.themeID = "paper" }
@@ -156,7 +159,7 @@ extension SelfTest {
             snapshot(window, "\(outDir)/pc-reconnecting.png")
             guard await wait("it comes back by itself", until: { computer.connected }) else { return false }
             await pause(2)
-            report("reconnecting starts passive", (computer.session?.view.link as? HelperLink)?.sizeTaken == true)
+            report("reconnecting keeps this window's size", (computer.session?.view.link as? HelperLink)?.sizeTaken == false)
             computer.session?.view.send(txt: "echo again-$((50+5))\r")
             guard await wait("typing works again", until: { screen().contains("again-55") }) else { return false }
         }

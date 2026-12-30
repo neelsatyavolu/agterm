@@ -159,7 +159,7 @@ final class SharedTabs {
     }
 }
 
-/// One tab on another Mac's screen. It draws at this window's grid until someone types there; the
+/// One tab on another Mac's screen. It draws at this window's grid until that Mac asks for its own; the
 /// terminal here then takes that grid, scaled to fit, until you type here or the other Mac leaves.
 private final class TabViewer {
     /// Past this many unsent bytes the other Mac is too far behind: it gets a fresh screen once it catches up.

@@ -24,8 +24,10 @@ Methods (`windows/src/mac_view.rs`; the worker refuses any other): `window.tabs 
 - On This Mac nothing is connected, so the menu shows a PC's tab count only while you're on it.
 
 ## Size
-The PC sends the grid size before the first screen and again after reconnecting. Watching, scrolling
-and resizing the Mac window leave the PC grid alone; the wheel still reaches a program that scrolls by itself. Typing gives the tab the typing window’s size.
+The PC sends the grid size before the first screen and again after reconnecting. Opening a tab
+on the Mac gives it the Mac window's size once that first screen is drawn (`PcTerminalPane.claimSize`), so it fills
+the window. Typing in the other window takes the size; after that, scrolling and resizing the Mac window leave
+the grid alone until you type on the Mac or come back to its window. The wheel still reaches a program that scrolls by itself.
 The other window scales the display down if needed. When the Mac disconnects while it controls the
 size, the worker restores the most recent size it saw from the other window. A PC running 1.7.0
 doesn’t send an initial grid, so the Mac may wrap differently until it sees a resize.
@@ -50,7 +52,7 @@ allows one window per tab. So it hands the connection to the app's window over a
 (`WindowSocket`, `SharedTabs`), and the window passes on what the tab prints and takes what's typed. With
 `start: true` the worker opens agterm first.
 
-While the other Mac's typing sets a tab's size, `TerminalView.fixedGrid` draws that size scaled to fit here;
+While the other Mac sets a tab's size, `TerminalView.fixedGrid` draws that size scaled to fit here;
 typing here takes the size back. The list is only looked at while a Mac is watching. Macs before 1.8.1 answer
 tasks but not `hello`, so the other Mac says to update agterm there.
 
