@@ -10,7 +10,8 @@ This copy is from agmux branch `feat/agterm-mcp`, commit 6016b558. It's under ag
 here), not agterm's MIT license.
 
 For a rebuild, use a clean copy of the sidecar at that commit. From its directory, apply
-`patch -p1 < /path/to/agterm/scripts/agterm-mcp.patch`, run `npm ci && npm test && npm run build` and copy
+`patch -p1 < /path/to/agterm/scripts/agterm-mcp.patch`, run `npm install && npm test && npm run build` (the patch
+moves consult-mcp past the version in the lock file, so `npm ci` refuses) and copy
 `dist/agterm-mcp.bundle.mjs` here. Check that it still reads memory written by the version before it.
 
 

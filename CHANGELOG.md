@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.9 — 2026-12-30
+
+- Fixed: Agents can ask Gemini models for a second opinion through Antigravity whatever your Antigravity settings are. agterm refused unless they were read-only; now each question is limited to reading instead.
+- Fixed: Asking Antigravity with both a model and an effort works when the model's name already has a level in it.
+- Added: The list of agents to ask shows Antigravity's models.
+
 ## 1.8.8 — 2026-12-30
 
 - Fixed: A tab from another computer fills your Mac window as soon as you open it or come back to the window. Before, it could leave empty space at the bottom until you typed. Typing on the other computer still gives the tab that window's size.

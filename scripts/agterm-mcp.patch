@@ -11,3 +11,8 @@
 +      if (process.platform === "win32" && /^room RPC connection failed: connect (EPERM|EACCES) /.test(message)) {
 +        throw new Error("Windows denied access to agterm. Reopen agterm on the PC without Run as administrator, then retry.");
 +      }
+--- a/package.json
++++ b/package.json
+@@ -17 +17 @@
+-    "consult-mcp": "1.0.3"
++    "consult-mcp": "1.2.4"
